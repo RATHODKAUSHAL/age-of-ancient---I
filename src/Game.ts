@@ -1,15 +1,19 @@
 import * as THREE from 'three';
+import { type Place, Sound, type Effect } from './audio/Sound';
+import { AnimalView } from './render/AnimalView';
 import { CameraRig } from './render/CameraRig';
 import { BuildingView, Ghost } from './render/BuildingView';
 import { CaravanView } from './render/CaravanView';
 import { NodeView } from './render/NodeView';
-import { Ground } from './render/scenery';
-import { UnitView } from './render/UnitView';
+import { Ground, Meadow } from './render/scenery';
+import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
-import { BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, type GuardKind, NODES, RECIPES } from './sim/defs';
+import { ANIMALS, BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, type GuardKind, type NodeKind, NODES, RECIPES, SIZE_NAMES } from './sim/defs';
+import { Terrain } from './sim/map';
 import { type SavedGame, writeSave } from './storage';
-import { distanceTo, TICKS_PER_SECOND, type Unit, World } from './sim/world';
-import { useHud } from './ui/store';
+import { distanceTo, isField, TICKS_PER_SECOND, type Unit, type WorkTarget, World } from './sim/world';
+import { Tutorial } from './tutorial';
+import { pushHudState, useHud } from './ui/store';
 
 const TICK = 1 / TICKS_PER_SECOND;
 const DRAG_THRESHOLD = 5;
@@ -19,7 +23,14 @@ const AUTOSAVE_SECONDS = 15;
 const NOBODY = new Set<number>();
 export const SPEEDS = [0, 1, 2, 4];
 
-type Target = { type: 'node' | 'building'; id: number };
+type Target = { type: WorkTarget; id: number };
+const GATHERING: Record<NodeKind, string> = {
+  tree: 'Cutting wood', bush: 'Picking jujube', stone: 'Breaking stone', clay: 'Digging clay', copper: 'Mining copper',
+};
+const STROKES: Record<ToolKind, Effect> = {
+  axe: 'chop', pick: 'pick', shovel: 'dig', hoe: 'dig', hammer: 'hammer', basket: 'rustle',
+  spear: 'throw', bow: 'throw', sling: 'throw', knife: 'clash', club: 'clash',
+};
 interface Pixel {
   x: number;
   y: number;
@@ -38,6 +49,17 @@ export class Game {
   readonly world: World;
   readonly selected = new Set<number>();
   readonly rig: CameraRig;
+  readonly sound = new Sound();
+  /** Small pictures of the buildings, for the menu. */
+  readonly thumbnails: Record<BuildingKind, string>;
+  private tutorial: Tutorial;
+  /** Camera travel since the lessons began. */
+  private looked = 0;
+  private lastView = new THREE.Vector3();
+  private heard = { notice: 0, raid: 'quiet', trading: false, angry: new Set<number>() };
+  private water = 0;
+  private animals: AnimalView;
+  private meadow: Meadow;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private sun = new THREE.DirectionalLight('#fff0d4', 2.6);
@@ -72,6 +94,7 @@ export class Game {
   private accumulator = 0;
   private hudTimer = 0;
   private frames = 0;
+  private frameTime = 0;
 
   constructor(
     private host: HTMLElement,
@@ -98,6 +121,15 @@ export class Game {
     this.shotView = new ShotView(this.ground);
     this.nodes = new NodeView(this.world, this.ground);
     this.buildings = new BuildingView(this.world, this.ground);
+    this.thumbnails = this.buildings.thumbnails(this.renderer);
+    this.animals = new AnimalView(this.ground);
+    this.meadow = new Meadow(this.world.map, this.ground);
+    const stroke: UnitView['onStroke'] = (u, tool) => this.sound.play(tool ? STROKES[tool] : 'dig', this.placeOf(u.x, u.z));
+    this.view.onStroke = stroke;
+    this.raiderView.onStroke = stroke;
+    this.nodes.onFall = (n) => this.sound.play('fall', this.placeOf(n.x, n.z));
+    this.tutorial = new Tutorial(options.autosave && !options.saved);
+    this.heard.notice = this.world.notices.at(-1)?.id ?? 0;
     this.ghost = new Ghost(this.ground);
     this.caravan = new CaravanView(this.ground);
     this.outline = new THREE.LineLoop(
@@ -112,7 +144,9 @@ export class Game {
     this.marker.visible = false;
     this.scene.add(
       this.ground.group,
+      this.meadow.group,
       this.nodes.group,
+      this.animals.group,
       this.buildings.group,
       this.view.group,
       this.caravan.group,
@@ -132,6 +166,8 @@ export class Game {
     this.resize();
     if (options.saved) this.rig.lookAt(options.saved.camera.x, options.saved.camera.z);
     else this.goHome();
+    this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
+    useHud.setState({ muted: this.sound.muted });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.bindInput();
     this.pushHud();
@@ -151,6 +187,7 @@ export class Game {
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
     this.buildings.dispose();
+    this.sound.dispose();
     this.sun.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -170,6 +207,67 @@ export class Game {
     const ok = writeSave({ world: this.world.save(), goals: [...this.reached], camera: { x, z } });
     if (ok) this.savedTick = this.world.tick;
     useHud.setState({ saving: ok ? 'on' : 'failed' });
+  }
+
+  toggleSound() {
+    this.sound.setMuted(!this.sound.muted);
+    useHud.setState({ muted: this.sound.muted });
+  }
+
+  startTutorial() {
+    this.looked = 0;
+    this.tutorial.restart();
+    this.pushHud();
+  }
+
+  stopTutorial() {
+    this.tutorial.stop();
+    this.pushHud();
+  }
+
+  /** How a sound at this spot reaches a listener at the middle of the view. */
+  private placeOf(x: number, z: number): Place {
+    const dx = x - this.rig.target.x;
+    const dz = z - this.rig.target.z;
+    const reach = this.rig.reach;
+    // The camera looks along the map's diagonal.
+    const across = (dx - dz) * Math.SQRT1_2;
+    return {
+      pan: THREE.MathUtils.clamp(across / (reach * 1.6), -0.8, 0.8),
+      near: Math.max(0, 1 - Math.hypot(dx, dz) / (reach * 2.2)) * THREE.MathUtils.clamp(34 / reach, 0.35, 1),
+    };
+  }
+
+  /** Turns what changed since the last look into sound. */
+  private listen() {
+    const { world, heard, sound } = this;
+    const { state } = world.raids;
+    const raid = state.raiders.length ? 'here' : state.from ? 'warning' : 'quiet';
+    const trading = world.caravan?.phase === 'trading';
+    const latest = world.notices.at(-1);
+    if (raid !== heard.raid && raid !== 'quiet') sound.play('horn');
+    else if (trading && !heard.trading) sound.play('traders');
+    else if (latest && latest.id > heard.notice) sound.play(latest.tone);
+    heard.raid = raid;
+    heard.trading = trading;
+    heard.notice = latest?.id ?? heard.notice;
+    for (const a of world.wildlife.animals.values()) {
+      if (a.angry === null || a.dead) heard.angry.delete(a.id);
+      else if (!heard.angry.has(a.id)) {
+        heard.angry.add(a.id);
+        sound.voice(a.kind, this.placeOf(a.x, a.z));
+      }
+    }
+    const { size, terrain } = world.map;
+    let wet = 0;
+    for (let dz = -12; dz <= 12; dz += 4) {
+      for (let dx = -12; dx <= 12; dx += 4) {
+        const x = Math.floor(this.rig.target.x + dx);
+        const z = Math.floor(this.rig.target.z + dz);
+        if (x >= 0 && z >= 0 && x < size && z < size && terrain[z * size + x] >= Terrain.Water) wet++;
+      }
+    }
+    this.water = Math.min(1, wet / 14);
   }
 
   trade(offer: number) {
@@ -234,6 +332,7 @@ export class Game {
       for (const u of crew) this.selected.add(u.id);
     }
     this.inspected = null;
+    this.sound.play('click');
     this.placing = kind;
     this.pushHud();
   }
@@ -296,10 +395,18 @@ export class Game {
 
     this.rig.update(dt, this.host.clientWidth, this.host.clientHeight);
     const alpha = this.accumulator / TICK;
-    this.view.update(this.world.units, this.selected, alpha, dt, this.rig.camera);
-    this.raiderView.update(this.world.raids.state.raiders, NOBODY, alpha, dt, this.rig.camera);
+    // Nothing moves while the game is paused.
+    const moving = this.speed ? dt : 0;
+    this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera);
+    this.raiderView.update(this.world.raids.state.raiders, NOBODY, alpha, moving, this.rig.camera);
+    this.animals.update(this.world.wildlife.animals, alpha, moving);
+    this.meadow.update(this.world.buildings);
+    this.ground.flow(moving, this.world.flood);
+    this.sound.ambience(dt, this.water);
+    this.looked += this.lastView.distanceTo(this.lastView.clone().set(this.rig.target.x, this.rig.zoomed, this.rig.target.z));
+    this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
     this.shotView.update(this.world.raids.shots, dt);
-    this.nodes.update();
+    this.nodes.update(moving);
     this.buildings.update();
     this.caravan.update(this.world.caravan, this.accumulator / TICK, dt);
     this.ground.setFlood(this.world.flood);
@@ -319,11 +426,15 @@ export class Game {
     this.saveTimer += dt;
     if (this.saveTimer >= AUTOSAVE_SECONDS) this.save();
     this.frames++;
+    this.frameTime += dt;
+    if (this.frameTime >= 1) {
+      useHud.setState({ fps: Math.round(this.frames / this.frameTime) });
+      this.frames = 0;
+      this.frameTime = 0;
+    }
     this.hudTimer += dt;
     if (this.hudTimer >= 0.25) {
-      useHud.setState({ fps: Math.round(this.frames / this.hudTimer) });
       this.hudTimer = 0;
-      this.frames = 0;
       this.pushHud();
     }
   }
@@ -355,7 +466,7 @@ export class Game {
       note = `${count} pieces: ${price} bricks${price > world.stock.bricks ? ', more than you have' : ''}`;
     }
     if (!note && !BUILDINGS[this.placing].floodproof && this.world.inFloodZone({ ...tile, w, d })) {
-      note = this.placing === 'farm' ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
+      note = isField(this.placing) ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
     }
     if (useHud.getState().placingNote !== note) useHud.setState({ placingNote: note });
   }
@@ -373,6 +484,10 @@ export class Game {
     if (t.type === 'node') {
       const n = this.world.nodes.get(t.id);
       return n ? this.nodes.bounds(n, box) : null;
+    }
+    if (t.type === 'animal') {
+      const a = this.world.wildlife.animals.get(t.id);
+      return a ? this.animals.bounds(a, box) : null;
     }
     const b = this.world.buildings.get(t.id);
     return b ? this.buildings.bounds(b, box) : null;
@@ -400,14 +515,17 @@ export class Game {
     const raids = world.raids.state;
     if (this.inspected && !this.boundsOf(this.inspected)) this.inspected = null;
     const b = this.inspected?.type === 'building' ? world.buildings.get(this.inspected.id) : undefined;
-    const n = this.inspected?.type === 'node' ? world.nodes.get(this.inspected.id) : undefined;
-    useHud.setState({
+    const workers = units.filter((u) => u.kind === 'villager').length;
+    if (this.tutorial.update({ world, selectedVillagers: workers, looked: this.looked })) this.sound.play('good');
+    this.listen();
+    pushHudState({
       stock: { ...world.stock },
       people: world.units.length,
       housing: world.housing,
       idle: world.units.filter((u) => u.kind === 'villager' && u.task.type === 'idle').length,
       guards: world.units.filter((u) => u.kind !== 'villager').length,
-      workers: units.filter((u) => u.kind === 'villager').length,
+      workers,
+      lesson: this.tutorial.current,
       title: roster(units),
       raid: {
         on: raids.on,
@@ -418,14 +536,14 @@ export class Game {
       },
       hungry: world.hungry,
       copperTools: world.copperTools,
-      seconds: world.seconds,
+      seconds: Math.floor(world.seconds),
       speed: this.speed,
       selected: units.length,
       doing: describe(units, world),
       building: b
-        ? { building: { ...b }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b) }
+        ? { building: { ...b, crop: b.crop && { ...b.crop } }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b) }
         : null,
-      node: n ? { name: NODES[n.kind].name, amount: n.amount, resource: NODES[n.kind].resource } : null,
+      thing: this.inspectedThing(),
       placing: this.placing,
       notices: world.notices.slice(-4),
       goals: this.goals(),
@@ -436,6 +554,26 @@ export class Game {
         secondsLeft: Math.max(0, Math.ceil((world.caravan.leaveAt - world.tick) / TICKS_PER_SECOND)),
       },
     });
+  }
+
+  /** What to say about the resource or animal being looked at. */
+  private inspectedThing(): { name: string; text: string } | null {
+    if (this.inspected?.type === 'node') {
+      const n = this.world.nodes.get(this.inspected.id)!;
+      const { name, resource, amounts, fell } = NODES[n.kind];
+      const cut = fell && n.fell <= 0;
+      return {
+        name: cut ? `Felled ${SIZE_NAMES[n.size].toLowerCase()} ${name}` : `${SIZE_NAMES[n.size]} ${name}`,
+        text: `${n.amount} of ${amounts[n.size]} ${resource} left. Select villagers, then right-click it.`,
+      };
+    }
+    if (this.inspected?.type === 'animal') {
+      const a = this.world.wildlife.animals.get(this.inspected.id)!;
+      const { name, food, damage } = ANIMALS[a.kind];
+      if (a.dead) return { name, text: `${a.amount} of ${food} food left to carry home.` };
+      return { name, text: `Gives ${food} food. ${damage ? 'It fights back: send at least 3 hunters.' : 'Easy to hunt.'} Select villagers, then right-click it.` };
+    }
+    return null;
   }
 
   private goals() {
@@ -488,6 +626,9 @@ export class Game {
         this.order(p);
       }
     }, { signal });
+    // Browsers allow sound only after the player has clicked or pressed something.
+    window.addEventListener('pointerdown', () => this.sound.wake(), { signal, capture: true });
+    window.addEventListener('keydown', () => this.sound.wake(), { signal, capture: true });
     window.addEventListener('pointermove', (e) => {
       const p = this.localPoint(e);
       this.pointer = p;
@@ -533,16 +674,16 @@ export class Game {
       else if (e.code === 'KeyX') this.stopSelected();
       else if (e.code === 'KeyE') this.selectAll();
       else if (e.code === 'KeyG') this.selectGuards();
-      else if (e.code === 'KeyB') useHud.setState({ menu: useHud.getState().menu === 'village' ? 'defence' : 'village' });
+      else if (e.code === 'KeyM') this.toggleSound();
       else if (e.code === 'KeyT') this.train();
       else if (e.code === 'KeyU') this.upgrade();
       else if (e.code === 'Period') this.nextIdle();
       else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         if (!e.repeat) this.setSpeed(this.speed ? 0 : 1);
-      } else if (/^Digit[1-9]$/.test(e.code)) {
-        const menu: readonly BuildingKind[] = BUILD_MENUS[useHud.getState().menu];
-        const kind = menu[Number(e.code[5]) - 1];
+      } else if (/^Digit\d$/.test(e.code)) {
+        const menu: readonly BuildingKind[] = BUILD_MENUS[e.shiftKey ? 'defence' : 'village'];
+        const kind = menu[(Number(e.code[5]) + 9) % 10];
         if (kind) this.startPlacing(kind);
       } else if (e.code === 'Escape') {
         if (this.placing) {
@@ -606,6 +747,10 @@ export class Game {
       const yard = this.world.tradingYard();
       if (cart && yard && this.rayAt({ x, y }).intersectsBox(cart)) this.inspected = { type: 'building', id: yard.id };
       else this.inspected = this.targetAt({ x, y });
+      if (this.inspected?.type === 'animal') {
+        const a = this.world.wildlife.animals.get(this.inspected.id)!;
+        if (!a.dead) this.sound.voice(a.kind);
+      }
     }
     this.pushHud();
   }
@@ -639,7 +784,7 @@ export class Game {
     return caster.ray;
   }
 
-  /** The building or resource under a point on screen, nearest to the camera first. */
+  /** The building, resource or animal under a point on screen, nearest to the camera first. */
   private targetAt(p: Pixel): Target | null {
     const ray = this.rayAt(p);
     const box = new THREE.Box3();
@@ -658,6 +803,10 @@ export class Game {
       this.nodes.bounds(n, box);
       test('node', n.id);
     }
+    for (const a of this.world.wildlife.animals.values()) {
+      this.animals.bounds(a, box);
+      test('animal', a.id);
+    }
     for (const b of this.world.buildings.values()) {
       this.buildings.bounds(b, box);
       test('building', b.id);
@@ -670,6 +819,7 @@ export class Game {
     const tile = this.ghostTile(kind);
     if (!tile || this.world.placementProblem(kind, tile.x, tile.z)) return;
     this.world.issue({ type: 'build', unitIds: [...this.selected], kind, ...tile });
+    this.sound.play('place');
     if (!keepGoing) this.stopPlacing();
   }
 
@@ -680,6 +830,7 @@ export class Game {
     if (!start || !end) return;
     const unitIds = [...this.selected];
     for (const t of wallLine(start, end)) this.world.issue({ type: 'build', unitIds, kind: 'wall', ...t });
+    this.sound.play('place');
     if (!keepGoing) this.stopPlacing();
   }
 
@@ -708,6 +859,7 @@ export class Game {
       this.showMarker(x, z);
       return;
     }
+    this.sound.play('click');
     const target = this.targetAt(p);
     const hit = this.ground.pick(this.rayAt(p));
     if (target) {
@@ -758,10 +910,16 @@ function describe(units: Unit[], world: World): string {
     else if (task.type === 'attack') text = 'Fighting';
     else if (task.type === 'move') text = 'Walking';
     else if (task.type === 'gather') {
-      text = { tree: 'Cutting wood', bush: 'Picking jujube', goat: 'Hunting', clay: 'Digging clay', copper: 'Mining copper' }[task.kind];
+      text = GATHERING[task.kind];
+    } else if (task.type === 'hunt') {
+      text = world.wildlife.animals.get(task.id)?.dead ? 'Collecting meat' : 'Hunting';
     } else if (task.type === 'farm') {
-      const farm = world.buildings.get(task.id);
-      text = !u.working && !u.path.length && farm && distanceTo(farm, u.x, u.z) < 0.5 ? 'Waiting for the flood to pass' : 'Farming';
+      const field = world.buildings.get(task.id);
+      const there = field && !u.path.length && distanceTo(field, u.x, u.z) < 0.5;
+      const stage = field?.crop?.stage;
+      text = there && !u.working
+        ? stage === 'grow' ? 'Waiting for the crop to grow' : 'Waiting for the flood to pass'
+        : stage === 'sow' ? 'Sowing' : stage === 'ripe' ? 'Harvesting' : 'Farming';
     } else if (task.type === 'craft') {
       const shop = world.buildings.get(task.id);
       text = !u.working && !u.path.length ? 'Waiting for materials' : ((shop && RECIPES[shop.kind]?.doing) ?? 'Working');

@@ -1,4 +1,5 @@
 /** Helpers shared by the tests. Not part of the game. */
+import { expect } from 'vitest';
 import { type BuildingKind, BUILDINGS, type NodeKind } from './defs';
 import { isWalkable } from './map';
 import { type Building, type Unit, World } from './world';
@@ -95,4 +96,14 @@ export function playerTurn(world: World) {
     }
     world.step();
   }
+}
+
+export function expectGreatBath(seed: number) {
+  const world = new World(seed);
+  let done = 0;
+  run(world, 1500, () => {
+    if (!done && world.has('greatBath')) done = world.seconds;
+    if (!done) playerTurn(world);
+  });
+  expect(done, JSON.stringify({ stock: world.stock, people: world.units.length })).toBeGreaterThan(300);
 }

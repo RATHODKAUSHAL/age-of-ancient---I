@@ -56,6 +56,10 @@ export class CameraRig {
     );
   }
 
+  get zoomed(): number {
+    return this.distance;
+  }
+
   /** Ground tiles visible from the middle to the top of the screen, roughly. */
   get reach(): number {
     return (this.distance * Math.tan(THREE.MathUtils.degToRad(LENS / 2))) / Math.sin(PITCH);

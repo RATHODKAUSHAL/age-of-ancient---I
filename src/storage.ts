@@ -43,3 +43,21 @@ export function setAsideSave() {
     // Nothing more we can do without storage.
   }
 }
+
+export type Setting = 'sound' | 'tutorial';
+
+export function readSetting(name: Setting): string | null {
+  try {
+    return localStorage.getItem(`age-of-ancients:${name}`);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSetting(name: Setting, value: string) {
+  try {
+    localStorage.setItem(`age-of-ancients:${name}`, value);
+  } catch {
+    // The setting lasts until the page closes.
+  }
+}

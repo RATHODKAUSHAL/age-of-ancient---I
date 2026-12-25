@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { FLOOD_REACH, type GameMap, Terrain } from '../sim/map';
 import { noise } from '../sim/rng';
+import type { Building } from '../sim/world';
+import { groundGrain, ripples, rock, tint } from './textures';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const HEIGHT: Record<Terrain, number> = {
   [Terrain.Grass]: 0,
@@ -25,6 +28,7 @@ export class Ground {
   readonly group = new THREE.Group();
   private heights: Float32Array;
   private water: THREE.Mesh;
+  private waves: THREE.Texture;
 
   constructor(private map: GameMap) {
     const { size, terrain, riverDist } = map;
@@ -32,6 +36,7 @@ export class Ground {
     this.heights = new Float32Array(n * n);
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
+    const uvs = new Float32Array(n * n * 2);
     const color = new THREE.Color();
     for (let z = 0; z < n; z++) {
       for (let x = 0; x < n; x++) {
@@ -49,6 +54,7 @@ export class Ground {
         const i = z * n + x;
         this.heights[i] = h / count;
         color.multiplyScalar((0.88 + noise(x / 2.5, z / 2.5, 5) * 0.22) / count);
+        uvs.set([x / 5, z / 5], i * 2);
         positions.set([x, this.heights[i], z], i * 3);
         colors.set([color.r, color.g, color.b], i * 3);
       }
@@ -63,17 +69,21 @@ export class Ground {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geometry.setIndex(index);
     geometry.computeVertexNormals();
-    const land = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const land = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true, map: groundGrain() }));
     land.receiveShadow = true;
 
+    this.waves = ripples();
+    this.waves.repeat.set(size / 7, size / 7);
     this.water = new THREE.Mesh(
       new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2),
       new THREE.MeshPhongMaterial({
-        color: '#3a87a0',
+        color: '#4a9db5',
+        map: this.waves,
         transparent: true,
-        opacity: 0.74,
+        opacity: 0.8,
         shininess: 60,
         specular: '#446666',
       }),
@@ -113,6 +123,12 @@ export class Ground {
     return this.water.position.y;
   }
 
+  /** The river runs from north to south; it hurries when in flood. */
+  flow(dt: number, flood: number) {
+    this.waves.offset.y = (this.waves.offset.y + dt * (0.035 + flood * 0.09)) % 1;
+    this.waves.offset.x = Math.sin(this.waves.offset.y * Math.PI * 2) * 0.03;
+  }
+
   /** 0 is the normal river, 1 the height of the flood. */
   setFlood(level: number) {
     this.water.position.y = WATER_LEVEL + (FLOOD_LEVEL - WATER_LEVEL) * level;
@@ -146,3 +162,69 @@ export class Ground {
   }
 }
 
+/** Grass, wild flowers and pebbles. They have no effect on the game and vanish under buildings. */
+export class Meadow {
+  readonly group = new THREE.Group();
+  private kinds: { mesh: THREE.InstancedMesh; spots: { x: number; z: number; matrix: THREE.Matrix4 }[] }[] = [];
+  private seen = '';
+
+  constructor(map: GameMap, ground: Ground) {
+    const blade = (x: number, z: number, h: number, lean: number, color: string) =>
+      tint(new THREE.ConeGeometry(0.028, h, 3).rotateZ(lean).translate(x, h / 2, z), color);
+    const painted = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const tuft = mergeGeometries([
+      blade(0, 0, 0.32, 0.1, '#8f9a45'), blade(0.07, 0.03, 0.24, -0.35, '#a3a64f'), blade(-0.07, 0.02, 0.26, 0.4, '#7d8c3c'),
+      blade(0.02, -0.07, 0.22, 0.2, '#b0ab58'),
+    ]);
+    const blossom = (color: string) => mergeGeometries([
+      blade(0, 0, 0.2, 0, '#7d8c3c'), blade(0.06, 0.04, 0.15, -0.3, '#7d8c3c'),
+      tint(new THREE.IcosahedronGeometry(0.05, 0).scale(1, 0.6, 1).translate(0, 0.21, 0), color),
+      tint(new THREE.IcosahedronGeometry(0.04, 0).scale(1, 0.6, 1).translate(0.09, 0.16, 0.04), color),
+    ]);
+    const pebbles = mergeGeometries([[0, 0, 0.07], [0.12, 0.05, 0.045], [-0.06, 0.11, 0.035]].map(([x, z, r]) =>
+      new THREE.IcosahedronGeometry(r, 0).scale(1, 0.6, 1).translate(x, r * 0.35, z)));
+    const list: [THREE.BufferGeometry, THREE.Material, number, number, (t: Terrain) => number][] = [
+      [tuft, painted, 11, 2, (t) => (t === Terrain.Grass ? 0.62 : t === Terrain.Dry ? 0.08 : 0)],
+      [blossom('#e9573f'), painted, 12, 1, (t) => (t === Terrain.Grass ? 0.05 : 0)],
+      [blossom('#f0c844'), painted, 13, 1, (t) => (t === Terrain.Grass ? 0.06 : 0)],
+      [pebbles, new THREE.MeshLambertMaterial({ map: rock(34, 10), flatShading: true }), 14, 1, (t) => (t === Terrain.Bank ? 0.35 : t === Terrain.Dry ? 0.05 : 0)],
+    ];
+    const { size, terrain } = map;
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const [geometry, material, seed, perTile, chance] of list) {
+      const spots: { x: number; z: number; matrix: THREE.Matrix4 }[] = [];
+      for (let i = 0; i < size * size * perTile; i++) {
+        const tile = Math.floor(i / perTile);
+        if (noise(i, 1, seed) >= chance(terrain[tile] as Terrain)) continue;
+        const x = (tile % size) + noise(i, 2, seed);
+        const z = Math.floor(tile / size) + noise(i, 3, seed);
+        const s = 0.75 + noise(i, 4, seed) * 0.6;
+        spots.push({ x, z, matrix: new THREE.Matrix4().compose(
+          new THREE.Vector3(x, ground.heightAt(x, z), z),
+          new THREE.Quaternion().setFromAxisAngle(up, noise(i, 5, seed) * 6.3),
+          new THREE.Vector3(s, s, s),
+        ) });
+      }
+      const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, spots.length));
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.kinds.push({ mesh, spots });
+    }
+  }
+
+  update(buildings: Map<number, Building>) {
+    const list = [...buildings.values()];
+    const key = list.map((b) => b.id).join();
+    if (key === this.seen && key) return;
+    this.seen = key;
+    for (const { mesh, spots } of this.kinds) {
+      mesh.count = 0;
+      for (const s of spots) {
+        if (list.some((b) => s.x > b.x - 0.1 && s.x < b.x + b.w + 0.1 && s.z > b.z - 0.1 && s.z < b.z + b.d + 0.1)) continue;
+        mesh.setMatrixAt(mesh.count++, s.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+}

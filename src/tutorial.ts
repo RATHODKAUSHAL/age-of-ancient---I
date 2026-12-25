@@ -1,0 +1,105 @@
+import type { BuildingKind } from './sim/defs';
+import type { World } from './sim/world';
+import { readSetting, writeSetting } from './storage';
+
+/** What the lessons can see of the game. */
+export interface Scene {
+  world: World;
+  selectedVillagers: number;
+  /** How far the player has moved or zoomed the camera since the lessons began. */
+  looked: number;
+}
+
+export interface Lesson {
+  title: string;
+  text: string;
+  /** The building to point out in the menu. */
+  build?: BuildingKind;
+  /** Missing on the last lesson, which the player closes. */
+  done?: (s: Scene) => boolean;
+}
+
+const working = (w: World, test: (task: World['units'][number]['task']) => boolean) => w.units.some((u) => test(u.task));
+
+export const LESSONS: Lesson[] = [
+  {
+    title: 'Look around',
+    text: 'Move the view with W A S D, or push the mouse against the screen edge. The wheel zooms.',
+    done: (s) => s.looked > 5,
+  },
+  {
+    title: 'Choose your villagers',
+    text: 'Hold the left mouse button and drag a box around some of them. Press E to choose all.',
+    done: (s) => s.selectedVillagers > 0,
+  },
+  {
+    title: 'Cut down a tree',
+    text: 'With villagers chosen, right-click a tree. Small trees give 30 wood, medium 60 and big 100.',
+    done: ({ world }) => working(world, (t) => t.type === 'gather' && t.kind === 'tree'),
+  },
+  {
+    title: 'Find food',
+    text: 'Send others to a jujube bush or a wild goat or pig: choose them, then right-click it. Tigers, lions and elephants fight back.',
+    done: ({ world }) => working(world, (t) => t.type === 'hunt' || (t.type === 'gather' && t.kind === 'bush')),
+  },
+  {
+    title: 'Lay out a farm',
+    text: 'Pick Farm in the menu on the right and place it on the green plain by the river. Each harvest gives 50 food, then the farmers sow again.',
+    build: 'farm',
+    done: ({ world }) => [...world.buildings.values()].some((b) => b.kind === 'farm'),
+  },
+  {
+    title: 'Build a small house',
+    text: 'More people need more homes. It costs 30 wood and 10 stone. Right-click grey rocks to get stone.',
+    build: 'house',
+    // The village begins with two.
+    done: ({ world }) => [...world.buildings.values()].filter((b) => b.kind === 'house' && b.progress >= 1).length > 2,
+  },
+  {
+    title: 'Welcome a villager',
+    text: 'Press T, or click the storehouse and choose Welcome villager. It costs 40 food.',
+    done: ({ world }) => [...world.buildings.values()].some((b) => b.queue > 0),
+  },
+  {
+    title: 'You are ready',
+    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build a guardhouse in time. Your goals are listed here from now on.',
+  },
+];
+
+/** Walks a new player through the first minutes, one lesson at a time. */
+export class Tutorial {
+  private step: number | null = null;
+
+  constructor(newVillage: boolean) {
+    const saved = readSetting('tutorial');
+    if (saved === 'done') return;
+    const step = Number(saved);
+    if (saved !== null && LESSONS[step]) this.step = step;
+    else if (newVillage) this.step = 0;
+  }
+
+  get current(): number | null {
+    return this.step;
+  }
+
+  restart() {
+    this.go(0);
+  }
+
+  stop() {
+    this.step = null;
+    writeSetting('tutorial', 'done');
+  }
+
+  /** Moves on when the current lesson is done. True if it did. */
+  update(scene: Scene): boolean {
+    if (this.step === null || !LESSONS[this.step].done?.(scene)) return false;
+    this.go(this.step + 1);
+    return true;
+  }
+
+  private go(step: number) {
+    this.step = step;
+    writeSetting('tutorial', String(step));
+  }
+}

@@ -1,55 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, type BuildingKind, YEAR } from '../sim/defs';
+import { BUILDINGS, type BuildingKind, CROPS } from '../sim/defs';
 import { noise } from '../sim/rng';
-import type { Building, World } from '../sim/world';
+import { type Building, isField, type World } from '../sim/world';
 import type { Ground } from './scenery';
-
-function paint(size: number, draw: (c: CanvasRenderingContext2D) => void): THREE.Texture {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  draw(canvas.getContext('2d')!);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
-function bricks(hue: number, saturation: number, light: number): THREE.Texture {
-  return paint(128, (c) => {
-    c.fillStyle = `hsl(${hue + 6} ${saturation * 0.6}% ${light}%)`;
-    c.fillRect(0, 0, 128, 128);
-    for (let row = 0; row < 8; row++) {
-      for (let col = -1; col < 4; col++) {
-        // Wrap the half brick at the edge so the pattern repeats without a seam.
-        const shade = noise((col + 4) % 4, row, 9);
-        c.fillStyle = `hsl(${hue + shade * 8} ${saturation + shade * 8}% ${light - 2 + shade * 10}%)`;
-        c.fillRect(col * 32 + (row % 2) * 16 + 1, row * 16 + 1, 30, 14);
-      }
-    }
-  });
-}
-
-/** Fine strokes: upright for reed walls and thatch, scattered for mud plaster. */
-function strokes(base: string, hue: number, light: number, upright: boolean): THREE.Texture {
-  return paint(128, (c) => {
-    c.fillStyle = base;
-    c.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 420; i++) {
-      const a = noise(i, 0, 21);
-      const b = noise(i, 7, 22);
-      c.fillStyle = `hsl(${hue + a * 8} 38% ${light + (b - 0.5) * 26}% / 0.5)`;
-      if (upright) c.fillRect(Math.floor(a * 64) * 2, b * 128 - 24, 2, 48);
-      else c.fillRect(a * 124, b * 126, 4 + a * 5, 2);
-    }
-    if (upright) {
-      c.fillStyle = 'rgb(80 52 28 / 0.45)';
-      c.fillRect(0, 40, 128, 3);
-      c.fillRect(0, 104, 128, 3);
-    }
-  });
-}
+import { bricks, paint, soil, strokes, tint } from './textures';
 
 const FACES = (w: number, h: number, d: number) => [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
 
@@ -58,6 +13,25 @@ function wallShape(): THREE.BufferGeometry {
   return mergeGeometries([
     new THREE.BoxGeometry(1, 1.35, 0.98).translate(0, 0.35, 0),
     new THREE.BoxGeometry(0.55, 0.24, 0.55).translate(0, 1.14, 0),
+  ]);
+}
+
+/** A few stalks with heavy golden ears. */
+function wheat(): THREE.BufferGeometry {
+  return mergeGeometries([[-0.05, 0, 0.12], [0.05, 0.03, -0.1], [0, -0.05, 0.02]].flatMap(([x, z, lean]) => [
+    tint(new THREE.CylinderGeometry(0.012, 0.018, 0.46, 3).rotateZ(lean).translate(x, 0.23, z), '#a8a04a'),
+    tint(new THREE.ConeGeometry(0.045, 0.2, 5).rotateZ(lean).translate(x - lean * 0.48, 0.52, z), '#e2b548'),
+  ]));
+}
+
+/** A leafy plant with blossoms of several colours. */
+function flowers(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tint(new THREE.IcosahedronGeometry(0.15, 0).scale(1, 0.7, 1).translate(0, 0.1, 0), '#5f8a3c'),
+    ...[[0, 0.36, 0, '#e8483c'], [0.12, 0.28, 0.06, '#f4c23a'], [-0.1, 0.3, 0.08, '#f2ecff'], [0.02, 0.26, -0.13, '#d65a9a']].flatMap(([x, y, z, color]) => [
+      tint(new THREE.CylinderGeometry(0.008, 0.01, y as number, 3).translate(x as number, (y as number) / 2, z as number), '#5f8a3c'),
+      tint(new THREE.IcosahedronGeometry(0.06, 0).scale(1, 0.55, 1).translate(x as number, y as number, z as number), color as string),
+    ]),
   ]);
 }
 
@@ -75,17 +49,16 @@ export class BuildingView {
     timber: new THREE.MeshLambertMaterial({ color: '#7a5434' }),
     dark: new THREE.MeshLambertMaterial({ color: '#3a281c' }),
     pot: new THREE.MeshLambertMaterial({ color: '#a4553a' }),
-    soil: new THREE.MeshLambertMaterial({ color: '#8d6b45' }),
-    fertile: new THREE.MeshLambertMaterial({ color: '#5c4630' }),
-    crop: new THREE.MeshLambertMaterial({ color: '#ffffff' }),
+    soil: new THREE.MeshLambertMaterial({ map: soil(30, 42) }),
+    fertile: new THREE.MeshLambertMaterial({ map: soil(26, 27) }),
+    crop: new THREE.MeshLambertMaterial({ vertexColors: true }),
     water: new THREE.MeshPhongMaterial({ color: '#3f97a3', shininess: 80 }),
     plot: new THREE.MeshLambertMaterial({ color: '#a99a7c' }),
   };
-  private cropShape = new THREE.ConeGeometry(0.11, 0.55, 4).translate(0, 0.27, 0);
-  private cropColor = new THREE.Color();
+  private plants = { farm: wheat(), garden: flowers() };
   private hammer = new THREE.SpriteMaterial({
     depthTest: false,
-    map: paint(64, (c) => {
+    map: paint(64, 64, (c) => {
       c.fillStyle = '#4a2f1e';
       c.beginPath();
       c.arc(32, 32, 28, 0, Math.PI * 2);
@@ -149,7 +122,7 @@ export class BuildingView {
         this.views.set(b.id, view);
       }
       view.model.visible = b.progress > 0;
-      view.model.scale.y = b.kind === 'farm' ? 1 : Math.max(0.04, b.progress);
+      view.model.scale.y = isField(b.kind) ? 1 : Math.max(0.04, b.progress);
       view.plot.visible = b.progress < 1;
       view.badge.visible = b.progress < 1 || b.hp < 100;
       view.badge.position.y = BuildingView.height(b) + 0.7;
@@ -163,7 +136,7 @@ export class BuildingView {
       (m as THREE.MeshLambertMaterial).map?.dispose();
       m.dispose();
     }
-    this.cropShape.dispose();
+    for (const p of Object.values(this.plants)) p.dispose();
   }
 
   private drop(root: THREE.Group) {
@@ -177,24 +150,86 @@ export class BuildingView {
     });
   }
 
-  /** Crops sprout after the flood, ripen to gold and are cut before the next one. */
-  private grow(crops: THREE.InstancedMesh, b: Building) {
-    const season = (this.world.seconds % YEAR) / YEAR;
-    crops.visible = b.progress >= 1;
-    crops.scale.y = 0.35 + Math.min(1, season * 1.7) * 0.85;
-    this.cropColor.set('#7c8f3c').lerp(new THREE.Color('#d8b04a'), Math.min(1, Math.max(0, season * 2 - 0.5)));
-    (crops.material as THREE.MeshLambertMaterial).color.copy(this.cropColor);
+  /** Bare after sowing, then green shoots, then ripe plants that vanish row by row as they are picked. */
+  private grow(plants: THREE.InstancedMesh, b: Building) {
+    const crop = b.crop!;
+    const total = plants.instanceMatrix.count;
+    const material = plants.material as THREE.MeshLambertMaterial;
+    plants.visible = b.progress >= 1 && crop.stage !== 'sow';
+    if (crop.stage === 'ripe') {
+      plants.count = Math.ceil((total * crop.food) / CROPS[b.kind]!.food);
+      plants.scale.y = 1;
+      material.color.set('#ffffff');
+    } else {
+      plants.count = total;
+      plants.scale.y = 0.12 + crop.progress * 0.88;
+      material.color.set('#7fae4a').lerp(new THREE.Color('#ffffff'), Math.max(0, crop.progress * 2 - 1));
+    }
   }
 
   static height(b: { kind: BuildingKind; level: number }): number {
-    return { storehouse: 1.8, house: [1.4, 1.75, 2.3][b.level - 1], farm: 0.4, brickyard: 1, kiln: 1.5, tradingYard: 1.5, guardhouse: 1.8, tower: 3, wall: 1.25, gate: 1.9, well: 0.6, granary: 1.9, greatBath: 1.8 }[b.kind];
+    return { storehouse: 1.8, house: [1.4, 1.75, 2.3][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1, kiln: 1.5, tradingYard: 1.5, guardhouse: 1.8, tower: 3, wall: 1.25, gate: 1.9, well: 0.6, granary: 1.9, greatBath: 1.8 }[b.kind];
   }
 
   bounds(b: Building, out: THREE.Box3): THREE.Box3 {
     const y = this.baseHeight(b);
     out.min.set(b.x, y - 0.3, b.z);
-    out.max.set(b.x + b.w, y + Math.max(0.15, BuildingView.height(b) * (b.kind === 'farm' ? 0.4 : b.progress)), b.z + b.d);
+    out.max.set(b.x + b.w, y + Math.max(0.15, BuildingView.height(b) * (isField(b.kind) ? 0.4 : b.progress)), b.z + b.d);
     return out;
+  }
+
+  /** Small pictures of every building for the menu, drawn once with the real models. */
+  thumbnails(renderer: THREE.WebGLRenderer, size = 112): Record<BuildingKind, string> {
+    const target = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
+    const scene = new THREE.Scene();
+    const sun = new THREE.DirectionalLight('#fff0d4', 2.8);
+    sun.position.set(-3, 5, 2);
+    scene.add(sun, new THREE.HemisphereLight('#dfeaf2', '#8a7350', 1.7));
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext('2d')!;
+    const pixels = new Uint8Array(size * size * 4);
+    const pictures = {} as Record<BuildingKind, string>;
+    const gamma = Uint8ClampedArray.from({ length: 256 }, (_, i) => 255 * (i / 255) ** (1 / 2.2));
+    for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+      const { w, d } = BUILDINGS[kind];
+      const sample = {
+        id: -1, kind, x: 0, z: 0, w, d, level: 1, progress: 1, hp: 100, fertile: false,
+        crop: isField(kind) ? { stage: 'ripe', progress: 0, food: CROPS[kind]!.food } : null,
+      } as unknown as Building;
+      const { root, plot, badge, crops } = this.create(sample, '');
+      this.group.remove(root);
+      plot.visible = badge.visible = false;
+      if (crops) this.grow(crops, sample);
+      root.position.set(0, 0, 0);
+      scene.add(root);
+      const h = BuildingView.height({ kind, level: 1 });
+      const reach = Math.max((w + d) * 0.38, h * 0.62 + (w + d) * 0.16);
+      camera.left = camera.bottom = -reach;
+      camera.right = camera.top = reach;
+      camera.updateProjectionMatrix();
+      camera.position.set(-10, 9 + h / 2, 10);
+      camera.lookAt(0, h * 0.42, 0);
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+      const image = context.createImageData(size, size);
+      for (let i = 0; i < size * size; i++) {
+        const from = ((size - 1 - Math.floor(i / size)) * size + (i % size)) * 4;
+        for (let k = 0; k < 3; k++) image.data[i * 4 + k] = gamma[pixels[from + k]];
+        image.data[i * 4 + 3] = pixels[from + 3];
+      }
+      context.putImageData(image, 0, 0);
+      pictures[kind] = canvas.toDataURL();
+      scene.remove(root);
+      this.drop(root);
+    }
+    renderer.setRenderTarget(null);
+    target.dispose();
+    return pictures;
   }
 
   private baseHeight(b: Building): number {
@@ -212,14 +247,18 @@ export class BuildingView {
     badge.renderOrder = 5;
     root.add(model, plot, badge);
     let crops: THREE.InstancedMesh | undefined;
-    if (b.kind === 'farm') {
-      const rows = 8;
-      crops = new THREE.InstancedMesh(this.cropShape, this.materials.crop.clone(), rows * 11);
+    if (isField(b.kind)) {
+      const spacing = b.kind === 'farm' ? { x: 0.33, z: 0.45 } : { x: 0.42, z: 0.42 };
+      const cols = Math.floor((b.w - 0.3) / spacing.x);
+      const rows = Math.floor((b.d - 0.3) / spacing.z) + 1;
+      crops = new THREE.InstancedMesh(this.plants[b.kind as 'farm' | 'garden'], this.materials.crop.clone(), rows * cols);
       const matrix = new THREE.Matrix4();
-      for (let i = 0; i < rows * 11; i++) {
-        const row = Math.floor(i / 11);
-        const col = i % 11;
-        matrix.makeRotationY(i * 1.3).setPosition((col - 5) * 0.33 + noise(i, 1, 4) * 0.12, 0, (row - 3.5) * 0.45);
+      for (let i = 0; i < rows * cols; i++) {
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        const size = 0.85 + noise(i, 2, 4) * 0.35;
+        matrix.makeRotationY(i * 1.3).scale(new THREE.Vector3(size, size, size));
+        matrix.setPosition((col - (cols - 1) / 2) * spacing.x + noise(i, 1, 4) * 0.1, 0, (row - (rows - 1) / 2) * spacing.z);
         crops.setMatrixAt(i, matrix);
       }
       crops.position.y = 0.1;
@@ -365,6 +404,12 @@ export class BuildingView {
     } else if (b.kind === 'farm') {
       box(b.fertile ? 'fertile' : 'soil', b.w - 0.1, 0.4, b.d - 0.1, 0, -0.33, 0);
       for (let i = 0; i < 8; i++) box(b.fertile ? 'fertile' : 'soil', b.w - 0.3, 0.07, 0.2, 0, 0.07, (i - 3.5) * 0.45);
+    } else if (b.kind === 'garden') {
+      box(b.fertile ? 'fertile' : 'soil', b.w - 0.15, 0.4, b.d - 0.15, 0, -0.31, 0);
+      for (const s of [-1, 1]) {
+        box('mudbrick', b.w - 0.06, 0.3, 0.1, 0, -0.1, s * (b.d / 2 - 0.08));
+        box('mudbrick', 0.1, 0.3, b.d - 0.06, s * (b.w / 2 - 0.08), -0.1, 0);
+      }
     } else if (b.kind === 'well') {
       put('brick', new THREE.CylinderGeometry(0.4, 0.42, 0.75, 18).translate(0, 0.08, 0));
       put('water', new THREE.CircleGeometry(0.28, 18).rotateX(-Math.PI / 2).translate(0, 0.46, 0));
