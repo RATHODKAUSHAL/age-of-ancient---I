@@ -71,7 +71,7 @@ export const NEW_FISH_EVERY = 20;
 
 export type BuildingKind = 'center' | 'bridge' | 'woodWall' | 'woodTower' | 'storehouse' | 'house' | 'farm' | 'garden' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
   | 'guardhouse' | 'tower' | 'wall' | 'gate' | 'market' | 'cattleShed' | 'temple' | 'windmill'
-  | 'cottonField' | 'weaver' | 'beadMaker' | 'shellCutter' | 'coppersmith' | 'sealCutter' | 'road' | 'drain';
+  | 'cottonField' | 'weaver' | 'beadMaker' | 'shellCutter' | 'coppersmith' | 'sealCutter' | 'road' | 'drain' | 'canal' | 'dock';
 export interface BuildingDef {
   name: string;
   w: number;
@@ -90,9 +90,10 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   center: { name: 'Main building', w: 5, d: 4, cost: { wood: 120, stone: 60 }, work: 70, strength: 900, stores: RESOURCES, floodproof: true, about: 'The heart of the village. New villagers come from here, and goods are stored here.' },
   bridge: { name: 'Bridge', w: 8, d: 2, cost: { wood: 40 }, work: 24, floodproof: true, about: 'Crosses the river, so everyone can reach the other side.' },
   house: { name: 'Small house', w: 3, d: 2, cost: { wood: 30, stone: 10 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
-  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 grain. One farmer ploughs with oxen, two sow. Only on the plain by the water. Flood soil makes it grow faster.' },
+  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 grain. One farmer ploughs with oxen, two sow. Needs moist ground: near the river or a canal. Flood soil makes it grow faster.' },
+  canal: { name: 'Canal', w: 1, d: 1, cost: { wood: 1 }, work: 3, floodproof: true, about: 'Brings river water anywhere. Drag from the river to dry land: fields and homes within 4 steps get water. People can step across.' },
   garden: { name: 'Garden', w: 2, d: 2, cost: { wood: 10 }, work: 7, about: 'Flowers and fruit: 30 food, then it is planted again. Grows anywhere.' },
-  cottonField: { name: 'Cotton field', w: 3, d: 3, cost: { wood: 15 }, work: 9, about: 'Gives 30 cotton for the weaver, then it is sown again. Only on the plain by the water.' },
+  cottonField: { name: 'Cotton field', w: 3, d: 3, cost: { wood: 15 }, work: 9, about: 'Gives 30 cotton for the weaver, then it is sown again. Needs moist ground: near the river or a canal.' },
   weaver: { name: 'Weaver', w: 3, d: 2, cost: { bricks: 15, wood: 30 }, work: 20, about: 'Up to 4 weavers turn 2 cotton into 1 cloth. Towns of 25 people and more want cloth.' },
   beadMaker: { name: 'Bead maker', w: 3, d: 2, cost: { bricks: 20, wood: 25 }, work: 20, about: 'Heats, chips and drills stone into beads, the most wanted goods of all.' },
   shellCutter: { name: 'Shell cutter', w: 3, d: 2, cost: { wood: 30, stone: 15 }, work: 18, about: 'Saws sea shells into bangles. Only close to the water, where the shells are.' },
@@ -104,6 +105,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   brickyard: { name: 'Brickyard', w: 3, d: 3, cost: { wood: 40 }, work: 18, about: 'Up to 4 workers turn clay into bricks.' },
   kiln: { name: 'Potter\'s kiln', w: 3, d: 3, cost: { bricks: 20, wood: 30 }, work: 22, about: 'Up to 4 potters turn clay and firewood into pottery.' },
   tradingYard: { name: 'Trading yard', w: 4, d: 3, cost: { bricks: 25, wood: 50 }, work: 30, about: 'Caravans from distant lands come here to barter.' },
+  dock: { name: 'Boat landing', w: 5, d: 3, cost: { wood: 70 }, work: 32, floodproof: true, about: 'Stands half in the water. Build fishing boats and trade ships here. Each worker sends out one fishing boat.' },
   well: { name: 'Well', w: 1, d: 1, cost: { stone: 15 }, work: 10, floodproof: true, about: 'Gives water to homes that are far from the river.' },
   granary: { name: 'Granary', w: 6, d: 5, cost: { bricks: 50, wood: 40 }, work: 50, stores: ['food'], floodproof: true, about: 'Baked brick, safe from floods. Takes in food. Your people eat a quarter less.' },
   greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, stone: 40, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
@@ -120,9 +122,9 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
 };
 export const BUILD_MENUS = {
   homes: ['house', 'well', 'road', 'drain', 'center'],
-  food: ['farm', 'garden', 'cattleShed', 'granary', 'windmill', 'cottonField'],
+  food: ['farm', 'canal', 'garden', 'cattleShed', 'granary', 'windmill', 'cottonField'],
   crafts: ['brickyard', 'kiln', 'storehouse', 'weaver', 'beadMaker', 'shellCutter', 'coppersmith', 'sealCutter'],
-  trade: ['market', 'tradingYard', 'bridge'],
+  trade: ['market', 'tradingYard', 'dock', 'bridge'],
   city: ['temple', 'greatBath'],
   defence: ['guardhouse', 'woodWall', 'wall', 'woodTower', 'tower', 'gate'],
 } satisfies Record<string, BuildingKind[]>;
@@ -146,8 +148,10 @@ export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 
 export const HOMES: Partial<Record<BuildingKind, number>> = { center: 8, guardhouse: 10 };
 export const isWall = (kind: BuildingKind) => kind === 'wall' || kind === 'woodWall';
 export const isStreet = (kind: BuildingKind) => kind === 'road' || kind === 'drain';
+/** Part of the ground: nobody has to walk around it, and raiders leave it alone. */
+export const isLow = (kind: BuildingKind) => isStreet(kind) || kind === 'canal';
 /** Drawn as a line, one tile after the other. */
-export const isLine = (kind: BuildingKind) => isWall(kind) || isStreet(kind);
+export const isLine = (kind: BuildingKind) => isWall(kind) || isLow(kind);
 /** Walking on a street, compared to open ground. */
 export const STREET_PACE = 1.35;
 export const CARRY = 10;
@@ -232,6 +236,41 @@ export const TRADERS: { name: string; offers: { give: Cost; get: Cost }[] }[] = 
     { give: { pottery: 10 }, get: { gold: 14 } },
   ] },
 ];
+
+/** Fields and homes this close to a canal with water in it have enough of it. */
+export const CANAL_REACH = 4;
+
+export type BoatKind = 'fishing' | 'ship';
+/** `most` is for one landing. */
+export const BOATS: Record<BoatKind, { name: string; cost: Cost; time: number; pace: number; most: number }> = {
+  fishing: { name: 'Fishing boat', cost: { wood: 45 }, time: 12, pace: 1, most: 3 },
+  ship: { name: 'Trade ship', cost: { wood: 110 }, time: 24, pace: 1.5, most: 2 },
+};
+/** `fish` for one trip of a fishing boat, which casts its net for `cast` seconds. A ship and a cart hold goods worth so much gold. */
+export const VOYAGE = { fish: 18, cast: 14, ship: 30, cart: 15, trust: 0.05, trustMost: 0.5 };
+
+export type PartnerName = 'river' | 'khetri' | 'timber' | 'coast' | 'magan' | 'dilmun' | 'gulf';
+/** Places the village can send its own goods to. The names are those of ROUTES in story/sites.ts, `asks` is the same place in REQUESTERS. */
+export const PARTNERS: Record<PartnerName, {
+  name: string;
+  bySea: boolean;
+  age: 1 | 2 | 3;
+  /** Seconds beyond the map. */
+  time: number;
+  /** Compared to what things are worth. */
+  pays: number;
+  wants: Resource[];
+  gives: Resource[];
+  asks?: number;
+}> = {
+  river: { name: 'the towns along the Indus', bySea: true, age: 1, time: 35, pays: 1.25, wants: ['bricks', 'fish', 'pottery', 'wood', 'bangles', 'vessels'], gives: ['food', 'cotton', 'clay', 'gold'], asks: 6 },
+  khetri: { name: 'the Aravalli hills', bySea: false, age: 1, time: 40, pays: 1.35, wants: ['food', 'pottery', 'cloth', 'bangles'], gives: ['copper', 'stone'], asks: 3 },
+  timber: { name: 'the Himalayan foothills', bySea: false, age: 2, time: 50, pays: 1.45, wants: ['food', 'fish', 'pottery', 'cloth', 'bangles'], gives: ['wood', 'gold'], asks: 4 },
+  coast: { name: 'the Makran coast', bySea: true, age: 2, time: 45, pays: 1.35, wants: ['food', 'pottery', 'cloth', 'copper'], gives: ['bangles', 'fish'] },
+  magan: { name: 'Magan', bySea: true, age: 2, time: 60, pays: 1.5, wants: ['cloth', 'beads', 'pottery', 'food', 'bangles'], gives: ['copper'], asks: 1 },
+  dilmun: { name: 'Dilmun', bySea: true, age: 2, time: 75, pays: 1.6, wants: ['pottery', 'cloth', 'beads', 'vessels'], gives: ['gold'], asks: 0 },
+  gulf: { name: 'Ur', bySea: true, age: 3, time: 110, pays: 2, wants: ['beads', 'cloth', 'wood', 'vessels'], gives: ['gold'], asks: 2 },
+};
 
 /** What people want, from the day the village has so many of them. `weight` is how much each counts. */
 export const NEEDS = {

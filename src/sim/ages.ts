@@ -43,13 +43,13 @@ export const TECHS = {
   moulds: { name: 'Brick moulds', age: 1, cost: { wood: 40, clay: 30 }, time: 25, about: 'Every brick is 1 by 2 by 4. Brickyards work a third faster.' },
   wheel: { name: 'Fast wheel', age: 2, cost: { wood: 60, stone: 30 }, time: 30, about: 'Potters work a third faster.' },
   weights: { name: 'Stone weights', age: 2, cost: { stone: 60, pottery: 8 }, time: 30, about: 'Exact cubes that everyone trusts. The market keeps 5% instead of 15%.' },
-  carts: { name: 'Better ox carts', age: 2, cost: { wood: 100, meat: 20 }, time: 35, about: 'Caravans come sooner and make each swap 5 times instead of 3.' },
+  carts: { name: 'Better ox carts', age: 2, cost: { wood: 100, meat: 20 }, time: 35, about: 'Caravans come sooner and make each swap 5 times, not 3. Your own cart holds half as much again.' },
   wells: { name: 'Brick-lined wells', age: 2, cost: { bricks: 60 }, time: 30, about: 'Wedge-shaped bricks hold a deep shaft. A well serves homes 15 steps away, not 10.' },
   banks: { name: 'Flood banks', age: 2, cost: { clay: 60, bricks: 50 }, time: 35, about: 'The flood does only half the damage.' },
   drill: { name: 'Bow drill', age: 3, cost: { wood: 60, copper: 20, cloth: 5 }, time: 40, about: 'Beads, bangles and seals are made a third faster.' },
   furnace: { name: 'Hotter furnaces', age: 3, cost: { bricks: 80, clay: 40 }, time: 40, about: 'Coppersmiths work a third faster.' },
   signs: { name: 'Signs on seals', age: 3, cost: { seals: 4, gold: 10 }, time: 45, about: 'Bundles can be told apart. Requests pay a fifth more.' },
-  sails: { name: 'Ships with the monsoon', age: 3, cost: { wood: 150, cloth: 20 }, time: 45, about: 'Three requests can wait at a time, and new ones come sooner.' },
+  sails: { name: 'Ships with the monsoon', age: 3, cost: { wood: 150, cloth: 20 }, time: 45, about: 'Your ships return a quarter sooner. Three requests can wait at a time, and new ones come sooner.' },
   festivals: { name: 'Festivals', age: 4, cost: { food: 150, cloth: 10, gold: 15 }, time: 40, about: 'Music, dice and food for all. Everyone is 10% happier.' },
 } satisfies Record<string, TechDef>;
 export type TechName = keyof typeof TECHS;

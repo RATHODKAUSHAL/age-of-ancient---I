@@ -65,9 +65,13 @@ export class MinimapView {
       c.fillStyle = color;
       for (const p of list) c.fillRect(p.x - (p.w ? 0 : r), p.z - (p.w ? 0 : r), p.w ?? r * 2, p.d ?? r * 2);
     };
-    dots('#5a2413', world.buildings.values(), 0);
+    const all = [...world.buildings.values()];
+    dots('#5a2413', all.filter((b) => b.kind !== 'canal'), 0);
+    dots('#4f9fb8', all.filter((b) => b.kind === 'canal' && b.progress >= 1), 0);
     dots('#fff6d8', world.units, 1.3);
     if (world.caravan) dots('#7fe0ff', [world.caravan], 2.4);
+    dots('#ffffff', world.fleet.state.boats, 1.1);
+    dots('#ffd95a', world.fleet.state.voyages.filter((v) => v.phase !== 'away'), 2.4);
     dots('#ff3b1f', world.raids.state.raiders, 2);
     const { from } = world.raids.state;
     if (from) dots('#ff3b1f', [from], 4);

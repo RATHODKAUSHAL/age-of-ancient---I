@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Building, Caravan, Unit } from '../sim/world';
+import type { Building, Unit } from '../sim/world';
 import { type Gait, moveBeast } from './AnimalView';
 import { type Beast, ox } from './beasts';
 import { DISTANT, type Window } from './CameraRig';
@@ -75,7 +75,7 @@ export class OxenView {
     this.rig.show(this.body, row, this.matrix, COATS[coat % COATS.length]);
   }
 
-  update(world: { units: Unit[]; buildings: Map<number, Building> }, people: { position(id: number): { x: number; y: number; z: number; facing: number } | undefined }, cart: (Pick<Caravan, 'x' | 'z'> & { facing: number }) | null, dt: number, window: Window) {
+  update(world: { units: Unit[]; buildings: Map<number, Building> }, people: { position(id: number): { x: number; y: number; z: number; facing: number } | undefined }, carts: { x: number; z: number; facing: number }[], dt: number, window: Window) {
     this.rig.begin(window.zoom > DISTANT);
     this.ploughs.count = 0;
     const near = (x: number, z: number) => Math.hypot(x - window.x, z - window.z) < window.r;
@@ -90,7 +90,7 @@ export class OxenView {
       team(`p${u.id}`, at.x, at.z, at.facing, AHEAD, u.id);
       this.ploughs.setMatrixAt(this.ploughs.count++, this.matrix.makeRotationY(at.facing).setPosition(at.x, this.ground.heightAt(at.x, at.z) + 0.05, at.z));
     }
-    if (cart && near(cart.x, cart.z)) team('cart', cart.x, cart.z, cart.facing, 0.75, 1);
+    carts.forEach((c, i) => near(c.x, c.z) && team(`cart${i}`, c.x, c.z, c.facing, 0.75, 1 + i));
     for (const b of world.buildings.values()) {
       if (!b.herd || b.progress < 1 || !near(b.x + 2, b.z + 2)) continue;
       for (let i = 0; i < b.herd; i++) {

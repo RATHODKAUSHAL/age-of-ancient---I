@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { type Game, SPEEDS } from '../Game';
 import { SEASON_NAMES } from '../sim/climate';
 import {
-  BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, FINE_GOODS, type FighterKind, FLOOD, GUARD_KINDS, GUARDS, HERD, HOMES, type HouseLevel, HOUSES,
+  BOATS, type BoatKind, BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, FINE_GOODS, type FighterKind, FLOOD, GUARD_KINDS, GUARDS, HERD, HOMES, type HouseLevel, HOUSES,
   isLine, MENU_NAMES, RECIPES, RESOURCE_NAMES, RESOURCES, type Resource, shortOf, type Stock, VILLAGER, WORKPLACE_SLOTS, YEAR,
 } from '../sim/defs';
 import { SITES } from '../story/sites';
@@ -13,6 +13,7 @@ import { Mood, Needs, Requests } from './City';
 import { anyIconUrl, iconUrl, menuIconUrl, peopleIconUrl, skyIconUrl } from './icons';
 import { MainMenu } from './MainMenu';
 import { Market } from './Market';
+import { Partners, Voyages } from './Partners';
 import { Minimap } from './Minimap';
 import { Rings } from './Rings';
 import { StoryPage } from './StoryPage';
@@ -63,6 +64,7 @@ export function Hud({ game, onRestart, onLeave }: { game: Game; onRestart: () =>
         <Guide game={game} />
         <RaidButton game={game} />
         <TradersButton game={game} />
+        <Voyages game={game} />
         <Notices />
       </div>
       <Goods />
@@ -79,6 +81,7 @@ export function Hud({ game, onRestart, onLeave }: { game: Game; onRestart: () =>
         <Toolbar game={game} />
       </div>
       <MarketWindow game={game} />
+      <Partners game={game} />
       <TrainBar game={game} />
       <AgesWindow game={game} />
       <StoryPage game={game} />
@@ -353,7 +356,7 @@ function TrainButton(props: { kind: FighterKind; cost: Cost; time: number; count
 
 function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
   const { people, housing, copperTools, caravan, age } = useHudFields('people', 'housing', 'copperTools', 'caravan', 'age');
-  const { building: b, workers, hasWater, floodZone } = info;
+  const { building: b, workers, hasWater, floodZone, dry, boats } = info;
   const def = BUILDINGS[b.kind];
   const ready = b.progress >= 1;
   const name = b.kind === 'house' ? HOUSES[b.level].name : def.name;
@@ -371,10 +374,17 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
       grow: `Growing: ${Math.floor(b.crop.progress * 100)}%.`,
       ripe: `Ripe: ${b.crop.food} of ${crop.food} ${crop.gives ? RESOURCE_NAMES[crop.gives] : 'grain'} left.`,
     }[b.crop.stage]);
+    if (dry) lines.push('Too dry to grow. Dig a canal from the river to bring water.');
     if (b.fertile) lines.push('Flood soil: grows faster.');
   }
   if (ready && b.herd !== undefined) lines.push(`${b.herd} of ${HERD.most} animals.${b.herd === 0 ? ' Herders will bring a new one.' : ''}`);
   if (ready && (crop || RECIPES[b.kind])) lines.push(`${workers} of ${crop?.slots ?? WORKPLACE_SLOTS} workers.`);
+  if (ready && b.kind === 'dock') {
+    const fishing = boats.fishing - (b.hull?.kind === 'fishing' ? 1 : 0);
+    lines.push(`${b.ships ?? 0} trade ${b.ships === 1 ? 'ship' : 'ships'}, ${fishing} fishing ${fishing === 1 ? 'boat' : 'boats'}, ${workers} at work.`);
+    if (b.hull) lines.push(`${BOATS[b.hull.kind].name} being built: ${Math.floor(b.hull.progress * 100)}%`);
+    else if (boats.fishing > workers) lines.push('Right-click the landing with villagers: each sends out one boat.');
+  }
   if (floodZone && !crop && !def.floodproof) lines.push('Stands on flood land.');
   if (b.queue) {
     lines.push(b.arriving >= 1 && people >= housing
@@ -392,6 +402,10 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
       <div className="row">
         {ready && b.kind === 'center' && !copperTools && <Action onClick={() => game.makeTools()} cost={COPPER_TOOLS.cost}>Copper tools</Action>}
         {ready && b.kind === 'tradingYard' && caravan?.phase === 'trading' && <Offers game={game} />}
+        {ready && b.kind === 'dock' && (Object.keys(BOATS) as BoatKind[]).map((kind) => (
+          <Action key={kind} onClick={() => game.buildBoat(kind)} cost={BOATS[kind].cost} disabled={!!b.hull || boats[kind] >= BOATS[kind].most}>{BOATS[kind].name} {boats[kind]}/{BOATS[kind].most}</Action>
+        ))}
+        {ready && (b.kind === 'dock' || b.kind === 'tradingYard') && <Action onClick={() => game.showPartners(true, b.kind === 'dock' ? 'river' : 'khetri')}>{b.kind === 'dock' ? 'Send a ship' : 'Send a cart'}</Action>}
         {ready && !!b.herd && <Action onClick={() => game.slaughter()}>Take one for <Icon resource="meat" />{HERD.meat}</Action>}
         {ready && next && b.upgrading === null && (
           <Action onClick={() => game.upgrade()} cost={next.cost} hotkey="U" disabled={!hasWater || nextAge > age}>

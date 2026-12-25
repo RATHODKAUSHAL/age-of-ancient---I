@@ -4,6 +4,7 @@ import { type Channel, type Effect, type Place, Sound } from './audio/Sound';
 import { AnimalView } from './render/AnimalView';
 import { CameraRig } from './render/CameraRig';
 import { BuildingView, Ghost } from './render/BuildingView';
+import { BoatView, secondsLeft } from './render/BoatView';
 import { CaravanView } from './render/CaravanView';
 import { MinimapView } from './render/MinimapView';
 import { Mountains } from './render/Mountains';
@@ -14,7 +15,7 @@ import { Sky } from './render/Sky';
 import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
 import type { Age, Difficulty, TechName } from './sim/ages';
-import { ANIMALS, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isStreet, isWall, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
+import { ANIMALS, type BoatKind, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isLow, isStreet, isWall, PARTNERS, type PartnerName, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
 import { hourOf, seasonAt } from './sim/climate';
 import { CORE_OFFSET, Terrain } from './sim/map';
 import type { SiteId } from './sim/sites';
@@ -36,7 +37,7 @@ const AUTOSAVE_SECONDS = 15;
 /** Quiet time between two chapters of the story. */
 const CHAPTER_GAP = 15;
 const NOBODY = new Set<number>();
-/** Stands in for the man who drives the traders' cart. He is only drawn. */
+/** Stand in for the men who drive the carts. They are only drawn. */
 const DRIVER = 999_999;
 export const SPEEDS = [0, 1, 2, 4];
 
@@ -119,6 +120,9 @@ export class Game {
   private lastIdle = 0;
   private reached: Set<string>;
   private caravan: CaravanView;
+  /** The village's own carts on their way to trade partners. */
+  private carts: CaravanView[];
+  private boats: BoatView;
   private saveTimer = 0;
   private savedTick = -1;
   private marker: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -177,6 +181,8 @@ export class Game {
     this.heard.asked = this.world.city.state.asked;
     this.ghost = new Ghost(this.ground);
     this.caravan = new CaravanView(this.ground);
+    this.carts = Array.from({ length: 4 }, () => new CaravanView(this.ground));
+    this.boats = new BoatView(this.ground);
     this.outline = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints([[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, z]) => new THREE.Vector3(x, 0, z))),
       new THREE.LineBasicMaterial({ color: '#fff3b0', depthTest: false, transparent: true }),
@@ -198,6 +204,8 @@ export class Game {
       this.buildings.group,
       this.view.group,
       this.caravan.group,
+      ...this.carts.map((c) => c.group),
+      this.boats.group,
       this.raiderView.group,
       this.shotView.mesh,
       this.ghost.mesh,
@@ -225,7 +233,7 @@ export class Game {
     this.sky.dayAndNight = choices.dayAndNight;
     this.sky.weather = choices.weather;
     this.applyGraphics(choices.graphics);
-    useHud.setState({ ...choices, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null });
+    useHud.setState({ ...choices, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null, partnersOpen: false });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.bindInput();
     this.pushHud();
@@ -385,7 +393,7 @@ export class Game {
     this.rig.releaseAll();
     this.cancelDrag();
     if (next !== 'lost') this.sound.play('good');
-    useHud.setState({ moment: next, agesOpen: false });
+    useHud.setState({ moment: next, agesOpen: false, partnersOpen: false });
   }
 
   /** Opens the next chapter once the village has earned it, but never in the middle of something. */
@@ -470,6 +478,27 @@ export class Game {
 
   sell(give: Resource, get: Resource, amount: number) {
     this.world.issue({ type: 'sell', give, get, amount });
+    this.sound.play('coins');
+  }
+
+  buildBoat(kind: BoatKind) {
+    if (this.inspected?.type === 'building') this.world.issue({ type: 'boat', id: this.inspected.id, kind });
+    this.sound.play('click');
+  }
+
+  /** Opens the map of trade partners, at one of its routes, or closes it. */
+  showPartners(open: boolean, partner = useHud.getState().partner) {
+    if (open && !useHud.getState().partnersOpen) {
+      this.stopPlacing();
+      this.rig.releaseAll();
+      useHud.setState({ agesOpen: false });
+    }
+    useHud.setState({ partnersOpen: open, partner });
+    this.sound.play('click');
+  }
+
+  sendGoods(partner: PartnerName, give: Resource, amount: number, get: Resource) {
+    this.world.issue({ type: 'send', partner, give, amount, get });
     this.sound.play('coins');
   }
 
@@ -633,10 +662,15 @@ export class Game {
     this.sky.update(this.world.seconds, dt, moving, this.rig);
     this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera, window);
     this.caravan.update(this.world.caravan, alpha, moving);
-    this.raiderView.update([...this.world.raids.state.raiders, ...this.driver()], NOBODY, alpha, moving, this.rig.camera, window);
-    this.oxen.update(this.world, this.view, this.caravan.place, moving, window);
+    const onLand = this.world.fleet.state.voyages.filter((v) => !v.swims && v.phase !== 'away');
+    this.carts.forEach((c, i) => c.update(onLand[i] ?? null, alpha, moving));
+    const carts = [this.caravan, ...this.carts].flatMap((c) => c.place ?? []);
+    this.raiderView.update([...this.world.raids.state.raiders, ...carts.map((c, i) => this.driver(c, i))], NOBODY, alpha, moving, this.rig.camera, window);
+    this.oxen.update(this.world, this.view, carts, moving, window);
     this.animals.update(this.world.wildlife.animals, alpha, moving, window);
     this.meadow.update(this.world.buildings, window);
+    this.boats.update(this.world, alpha, moving, window);
+    this.ground.dig(this.world.canalsDug);
     this.ground.flow(moving, this.world.flood);
     this.ground.tread(moving, this.world.units, this.world.buildings);
     this.sound.ambience(dt, this.water, speed ? this.sky.wet : 0, this.sky.night);
@@ -676,20 +710,18 @@ export class Game {
     }
   }
 
-  private driver(): Unit[] {
-    const cart = this.caravan.place;
-    if (!cart) return [];
+  private driver(cart: NonNullable<CaravanView['place']>, n: number): Unit {
     // He walks beside the oxen.
     const at = (dx: number, dz: number) => ({
       x: cart.x + Math.cos(cart.facing) * dx + Math.sin(cart.facing) * dz,
       z: cart.z - Math.sin(cart.facing) * dx + Math.cos(cart.facing) * dz,
     });
     const { x, z } = at(0.72, 0.9);
-    const path = this.world.caravan?.path.length ? [at(0.72, 3)] : [];
-    return [{
-      id: DRIVER, kind: 'villager', x, z, prevX: x, prevZ: z, path, repaths: 0, nextRepathTick: 0, closest: 0, stalled: 0, hp: 30, cooldown: 0,
+    const path = cart.moving ? [at(0.72, 3)] : [];
+    return {
+      id: DRIVER + n, kind: 'villager', x, z, prevX: x, prevZ: z, path, repaths: 0, nextRepathTick: 0, closest: 0, stalled: 0, hp: 30, cooldown: 0,
       post: { x, z }, task: { type: path.length ? 'move' : 'idle' }, dropId: null, carry: null, work: 0, tries: 0, spot: -1, working: false, focus: null,
-    }];
+    };
   }
 
   /** The tile a building of this kind would start on if centred under the pointer. */
@@ -723,6 +755,7 @@ export class Game {
     if (!note && !BUILDINGS[this.placing].floodproof && this.world.inFloodZone({ ...tile, w, d })) {
       note = isField(this.placing) ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
     }
+    if (placing === 'canal' && !problem && !world.joinsWater(tiles)) note = note ? `${note}. Dry until it joins the river` : 'Dry until it joins the river';
     if (useHud.getState().placingNote !== note) useHud.setState({ placingNote: note });
   }
 
@@ -861,11 +894,16 @@ export class Game {
       selected: units.length,
       doing: describe(units, world),
       building: b
-        ? { building: { ...b, crop: b.crop && { ...b.crop } }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b) }
+        ? { building: { ...b, crop: b.crop && { ...b.crop } }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b), dry: world.isDry(b), boats: { fishing: world.fleet.count(b, 'fishing'), ship: world.fleet.count(b, 'ship') } }
         : null,
       placing: this.placing,
       notices: world.notices.slice(-4),
       goals: this.goals(),
+      fleet: {
+        voyages: world.fleet.state.voyages.map((v) => ({ id: v.id, partner: v.partner, phase: v.phase, get: Object.keys(v.get)[0] as Resource, seconds: secondsLeft(world, v) })),
+        trust: byPartner((name) => world.fleet.trust(name)),
+        problems: byPartner((name) => world.fleet.problem(name)),
+      },
       caravan: world.caravan && {
         name: world.caravan.name,
         phase: world.caravan.phase,
@@ -887,15 +925,18 @@ export class Game {
       goal('Plant a farm by the river', world.has('farm')),
       goal('Stack 30 bricks', world.stock.bricks >= 30),
       goal('Grow to 12 villagers', world.units.length >= 12),
+      goal('Dig 10 tiles of canal', all.filter((b) => b.kind === 'canal' && b.progress >= 1).length >= 10),
       goal('Raise 3 mud-brick houses', all.filter((b) => b.kind === 'house' && b.level >= 2).length >= 3),
       goal('Fire 10 pots', world.stock.pottery >= 10),
       goal('Make 3 trades', world.trades >= 3),
       goal('Become a town', world.progress.state.age >= 2),
+      goal('Send your first ship or cart to a trade partner', world.fleet.voyages >= 1),
       goal('Reach 75% happiness with 15 people', world.units.length >= 15 && world.city.state.happiness >= 75),
       goal('Answer 3 requests from afar', world.city.state.answered >= 3),
       goal('Learn 3 new things', world.progress.state.known.length >= 3),
       goal('Lay 20 tiles of street', all.filter((b) => isStreet(b.kind) && b.progress >= 1).length >= 20),
       goal('Weave 10 cloth', world.stock.cloth >= 10),
+      goal('Trade with 3 partners', Object.keys(world.fleet.state.trust).length >= 3),
       goal('Raise a courtyard house', all.some((b) => b.level === 3)),
       goal('Become a city', world.progress.state.age >= 3),
       goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length >= 4),
@@ -989,7 +1030,7 @@ export class Game {
       else if (e.code === 'KeyX') this.stopSelected();
       else if (e.code === 'KeyE') this.selectAll();
       else if (e.code === 'KeyG') this.selectGuards();
-      else if (e.code === 'KeyC') useHud.setState((s) => ({ agesOpen: !s.agesOpen }));
+      else if (e.code === 'KeyC') useHud.setState((s) => ({ agesOpen: !s.agesOpen, partnersOpen: false }));
       else if (e.code === 'KeyM') this.toggleSound();
       else if (e.code === 'KeyT') this.train();
       else if (e.code === 'KeyU') this.upgrade();
@@ -1009,6 +1050,10 @@ export class Game {
           if (name) this.openCategory(name);
         }
       } else if (e.code === 'Escape') {
+        if (useHud.getState().partnersOpen) {
+          this.showPartners(false);
+          return;
+        }
         if (useHud.getState().agesOpen) {
           useHud.setState({ agesOpen: false });
           return;
@@ -1197,7 +1242,7 @@ export class Game {
     const target = this.targetAt(p);
     const hit = this.ground.pick(this.rayAt(p));
     const crossing = target?.type === 'building' ? this.world.buildings.get(target.id) : undefined;
-    if (target && !(crossing && (crossing.kind === 'bridge' || isStreet(crossing.kind)) && crossing.progress >= 1 && crossing.hp >= 100)) {
+    if (target && !(crossing && (crossing.kind === 'bridge' || isLow(crossing.kind)) && crossing.progress >= 1 && (crossing.hp >= 100 || crossing.kind === 'canal'))) {
       this.world.issue({ type: 'work', unitIds, target: target.type, id: target.id });
       const box = this.boundsOf(target)!;
       this.showMarker((box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2);
@@ -1226,6 +1271,8 @@ function wallLine(a: { x: number; z: number }, b: { x: number; z: number }) {
   }
   return tiles;
 }
+
+const byPartner = <T,>(get: (name: PartnerName) => T) => Object.fromEntries((Object.keys(PARTNERS) as PartnerName[]).map((name) => [name, get(name)])) as Record<PartnerName, T>;
 
 /** "Archer", or "2 villagers, 3 spearmen". */
 function roster(units: Unit[]): string {
@@ -1257,7 +1304,8 @@ function describe(units: Unit[], world: World): string {
         : u.ploughing ? 'Ploughing with oxen' : stage === 'sow' ? 'Sowing' : stage === 'ripe' ? 'Harvesting' : 'Farming';
     } else if (task.type === 'craft') {
       const shop = world.buildings.get(task.id);
-      if (shop?.kind === 'market') text = !u.working && !u.path.length ? 'Waiting for goods to sell' : 'Selling at the market';
+      if (shop?.kind === 'dock') text = !u.working && u.path.length ? 'Walking to the landing' : world.fleet.count(shop, 'fishing') ? 'Working with the boats' : 'Waiting for a fishing boat';
+      else if (shop?.kind === 'market') text = !u.working && !u.path.length ? 'Waiting for goods to sell' : 'Selling at the market';
       else text = !u.working && !u.path.length ? 'Waiting for materials' : ((shop && RECIPES[shop.kind]?.doing) ?? 'Working');
     }
     else if (task.type === 'build') text = 'Building';

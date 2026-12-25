@@ -46,7 +46,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'Lay out a farm',
-    text: 'Open Food in the bar at the bottom, pick Farm and place it on the green plain by the water. One farmer ploughs with oxen, the others sow. Each harvest gives 50 grain.',
+    text: 'Open Food in the bar at the bottom, pick Farm and place it on the green plain by the water. One farmer ploughs with oxen, the others sow. Each harvest gives 50 grain. Later, dig a canal from the river and you can farm anywhere.',
     build: 'farm',
     done: ({ world }) => [...world.buildings.values()].some((b) => b.kind === 'farm'),
   },
@@ -70,7 +70,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'You are ready',
-    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. The face beside your village name shows how happy people are; click it to see what they want. At a market house you sell goods for gold, and faraway cities ask for things you can make. Rocks with yellow veins hold gold too. Your goals are listed here from now on.',
+    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. The face beside your village name shows how happy people are; click it to see what they want. At a market house you sell goods for gold, and from a boat landing or trading yard you send ships and carts to partners far away. Rocks with yellow veins hold gold too. Your goals are listed here from now on.',
   },
 ];
 

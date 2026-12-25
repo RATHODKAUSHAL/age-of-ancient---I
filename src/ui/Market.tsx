@@ -13,7 +13,7 @@ const TABS: { name: string; has: (r: Resource) => boolean }[] = [
   { name: 'Crafts', has: (r) => ['pottery', 'cotton', 'cloth', 'beads', 'bangles', 'vessels', 'seals'].includes(r) },
 ];
 
-function Stepper({ value, step, max, label, onChange }: { value: number; step: number; max: number; label: string; onChange: (v: number) => void }) {
+export function Stepper({ value, step, max, label, onChange }: { value: number; step: number; max: number; label: string; onChange: (v: number) => void }) {
   return (
     <span className="stepper" role="group" aria-label={label}>
       <button aria-label="Less" disabled={value <= 0} onClick={() => onChange(Math.max(0, value - step))}>−</button>

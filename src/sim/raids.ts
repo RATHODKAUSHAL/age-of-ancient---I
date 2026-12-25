@@ -1,6 +1,6 @@
 import {
   BONUS, BUILDINGS, FIGHTERS, type GuardKind, GUARDS, RAIDS, type RaiderKind, RESOURCES, type Resource, TOWERS,
-  isStreet, RESOURCE_NAMES,
+  isLow, RESOURCE_NAMES,
 } from './defs';
 import { type GameMap, tileAt } from './map';
 import { findPath, type Point } from './pathfinding';
@@ -269,7 +269,7 @@ export class Raids {
   }
 
   private wreck(r: Raider): void {
-    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && !isStreet(o.kind) && o.kind !== 'bridge' && !this.world.isLastCenter(o));
+    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && !isLow(o.kind) && o.kind !== 'bridge' && !this.world.isLastCenter(o));
     if (!b) r.goal = 'flee';
     else if (this.approach(r, b)) this.smash(r, b);
   }
@@ -328,7 +328,7 @@ export class Raids {
   private breakIn(r: Raider): void {
     const { world } = this;
     const barriers = [...world.buildings.values()]
-      .filter((b) => b.solid && !isField(b.kind) && !isStreet(b.kind) && b.kind !== 'bridge' && !world.isLastCenter(b))
+      .filter((b) => b.solid && !isField(b.kind) && !isLow(b.kind) && b.kind !== 'bridge' && !world.isLastCenter(b))
       .sort((a, b) => distanceTo(a, r.x, r.z) - distanceTo(b, r.x, r.z) || a.id - b.id);
     for (const b of barriers) {
       if (world.pickSpot(r, b, false, r, world.foeMap) < 0) continue;
@@ -474,7 +474,7 @@ export class Raids {
 export const strengthOf = (b: Building) => BUILDINGS[b.kind].strength ?? 130;
 
 /** Gates and farms never stop your own people. */
-export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || isStreet(b.kind) || b.kind === 'gate' || b.kind === 'bridge';
+export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || isLow(b.kind) || b.kind === 'gate' || b.kind === 'bridge';
 
 /** The map as raiders see it: the same, except that gates are shut. */
 export const closedCopy = (map: GameMap): GameMap => ({ ...map, blocked: map.blocked.slice(), region: map.region.slice() });

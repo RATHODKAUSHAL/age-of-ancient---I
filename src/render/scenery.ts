@@ -6,8 +6,10 @@ import { deckHeight } from './buildingModels';
 import { DrawnWindow, type Window } from './CameraRig';
 import type { Graphics } from '../storage';
 import { earths, photo } from './photoTextures';
+import { Channels } from './canals';
 import { meadowShapes } from './plants';
-import { groundGrain, ripples, rock, tint } from './textures';
+import { riverLife, Water } from './water';
+import { groundGrain, rock, tint } from './textures';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const HEIGHT: Record<Terrain, number> = {
@@ -39,7 +41,15 @@ export class Ground {
   readonly group = new THREE.Group();
   private heights: Float32Array;
   private water: THREE.Mesh;
-  private waves: THREE.Texture;
+  private look: Water;
+  private surface: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+  /** The triangles of the ground before anything was dug. */
+  private whole: Uint32Array;
+  private channels: Channels;
+  private bed: THREE.Mesh;
+  private ditchWater: THREE.Mesh;
+  private dug = -1;
+  private afloat: THREE.Object3D;
   private material: THREE.MeshLambertMaterial;
   private soil = photo('ground') ?? groundGrain();
   private earth: THREE.DataTexture | null = null;
@@ -115,24 +125,17 @@ export class Ground {
     this.worn.needsUpdate = true;
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.soil });
     this.material.onBeforeCompile = (shader) => this.paintEarth(shader);
-    const surface = new THREE.Mesh(geometry, this.material);
+    this.whole = Uint32Array.from(index);
+    const surface = (this.surface = new THREE.Mesh(geometry, this.material));
     surface.receiveShadow = true;
     // Last, so that it is painted only where nothing stands on it.
     surface.renderOrder = 1;
 
-    this.waves = ripples();
-    this.waves.repeat.set(size / 7, size / 7);
-    this.water = new THREE.Mesh(
-      new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2),
-      new THREE.MeshPhongMaterial({
-        color: '#4a9db5',
-        map: this.waves,
-        transparent: true,
-        opacity: 0.8,
-        shininess: 60,
-        specular: '#446666',
-      }),
-    );
+    this.look = new Water(size, this.heights);
+    this.look.level = WATER_LEVEL;
+    this.water = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), this.look.river);
+    this.water.receiveShadow = true;
+    this.water.renderOrder = 2;
     this.water.position.set(size / 2, WATER_LEVEL, size / 2);
 
     const beyond = new THREE.Mesh(
@@ -140,7 +143,39 @@ export class Ground {
       new THREE.MeshLambertMaterial({ color: '#6b5a3a' }),
     );
     beyond.position.set(size / 2, -1.2, size / 2);
-    this.group.add(surface, this.cutEdge(), this.water, beyond);
+    const { afloat, stones } = riverLife(map, (x, z) => this.heightAt(x, z));
+    this.afloat = afloat;
+    afloat.position.y = WATER_LEVEL;
+    this.channels = new Channels(map, (x, z) => this.heightAt(x, z), WATER_LEVEL);
+    this.bed = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
+    this.bed.receiveShadow = true;
+    this.bed.renderOrder = 1;
+    this.ditchWater = new THREE.Mesh(new THREE.BufferGeometry(), this.look.canal);
+    this.ditchWater.receiveShadow = true;
+    this.ditchWater.renderOrder = 2;
+    this.bed.visible = this.ditchWater.visible = false;
+    this.group.add(surface, this.cutEdge(), this.water, beyond, afloat, stones, this.bed, this.ditchWater);
+  }
+
+  /** Opens the ground where canals run. `turn` changes whenever one was dug, filled in, or got water. */
+  dig(turn: number) {
+    if (turn === this.dug) return;
+    this.dug = turn;
+    const { canals } = this.map;
+    const index = this.surface.geometry.index!;
+    (index.array as Uint32Array).set(this.whole);
+    const any = !!canals?.includes(1) || !!canals?.includes(2);
+    // The two triangles of such a tile shrink to nothing; the bed is drawn instead.
+    if (any) canals!.forEach((c, i) => c && (index.array as Uint32Array).fill(0, i * 6, i * 6 + 6));
+    index.needsUpdate = true;
+    this.bed.visible = this.ditchWater.visible = any;
+    if (!any) return;
+    const { bed, water } = this.channels.shape(this.surface.geometry);
+    this.bed.geometry.dispose();
+    this.ditchWater.geometry.dispose();
+    this.bed.geometry = bed;
+    this.ditchWater.geometry = water;
+    this.ditchWater.visible = canals!.includes(2);
   }
 
   /** Low uses one plain photo. The others blend four kinds of earth, and High lets the light catch every lump. */
@@ -150,6 +185,7 @@ export class Ground {
     this.material.map = blend ? this.earth : this.soil;
     this.material.defines = blend ? { EARTHS: 1, ...(graphics === 'high' ? { LUMPS: 1 } : {}) } : {};
     this.material.needsUpdate = true;
+    this.look.setGraphics(graphics);
   }
 
   private paintEarth(shader: THREE.WebGLProgramParametersWithUniforms) {
@@ -208,7 +244,7 @@ export class Ground {
       this.built = key;
       yards.fill(0);
       for (const b of buildings.values()) {
-        if (!b.progress || b.kind === 'bridge' || isField(b.kind)) continue;
+        if (!b.progress || b.kind === 'bridge' || b.kind === 'canal' || isField(b.kind)) continue;
         const reach = b.w > 1 ? 2 : 1;
         for (let z = Math.max(0, b.z - reach); z < Math.min(size, b.z + b.d + reach); z++) {
           for (let x = Math.max(0, b.x - reach); x < Math.min(size, b.x + b.w + reach); x++) {
@@ -232,6 +268,7 @@ export class Ground {
   }
 
   dispose() {
+    this.look.dispose();
     for (const t of [this.soil, this.earth, this.worn]) t?.dispose();
   }
 
@@ -263,13 +300,12 @@ export class Ground {
 
   /** The river runs from north to south; it hurries when in flood. */
   flow(dt: number, flood: number) {
-    this.waves.offset.y = (this.waves.offset.y + dt * (0.035 + flood * 0.09)) % 1;
-    this.waves.offset.x = Math.sin(this.waves.offset.y * Math.PI * 2) * 0.03;
+    this.look.flow(dt, flood);
   }
 
   /** 0 is the normal river, 1 the height of the flood. */
   setFlood(level: number) {
-    this.water.position.y = WATER_LEVEL + (FLOOD_LEVEL - WATER_LEVEL) * level;
+    this.look.level = this.afloat.position.y = this.water.position.y = WATER_LEVEL + (FLOOD_LEVEL - WATER_LEVEL) * level;
   }
 
   /** Where a ray meets the ground, close enough for clicking. */
@@ -289,7 +325,7 @@ export class Ground {
     for (const b of this.decks) {
       if (x > b.x - 1 && x < b.x + b.w + 1 && z > b.z - 0.1 && z < b.z + b.d + 0.1) return Math.max(ground, deckHeight(b, x));
     }
-    return ground;
+    return ground - this.channels.depthAt(x, z);
   }
 
   heightAt(x: number, z: number): number {

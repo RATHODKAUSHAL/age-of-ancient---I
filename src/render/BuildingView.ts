@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, type BuildingKind, CROPS, isLine } from '../sim/defs';
+import { BUILDINGS, type BuildingKind, CROPS, isLine, isLow } from '../sim/defs';
 import { noise } from '../sim/rng';
 import { type Building, isField, type World } from '../sim/world';
 import type { Ground } from './scenery';
 import type { Graphics } from '../storage';
 import { buildModel, heightOf, makeMaterials, refine, SAILS_AT, sails, stoneWallShape, streetShape, woodWallShape } from './buildingModels';
+import { Site } from './construction';
 import { paint, tint } from './textures';
 
 /** A few stalks with heavy golden ears. */
@@ -45,7 +46,7 @@ const FIRES: Partial<Record<BuildingKind, readonly [number, number]>> = {
 /** Draws each building as one merged mesh per material, and keeps them in step with the world. */
 export class BuildingView {
   readonly group = new THREE.Group();
-  private views = new Map<number, { key: string; root: THREE.Group; model: THREE.Group; plot: THREE.Mesh; badge: THREE.Sprite; crops?: THREE.InstancedMesh; sails?: THREE.Mesh }>();
+  private views = new Map<number, { key: string; root: THREE.Group; model: THREE.Group; plot: THREE.Mesh; badge: THREE.Sprite; crops?: THREE.InstancedMesh; sails?: THREE.Mesh; site?: Site }>();
   private spin = 0;
   private place = new THREE.Matrix4();
   private glow: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -155,7 +156,12 @@ export class BuildingView {
   }
 
   private isPlainWall(b: Building): boolean {
-    return isLine(b.kind) && b.progress >= 1 && b.hp >= 100;
+    return isLine(b.kind) && b.progress >= 1 && (b.hp >= 100 || b.kind === 'canal');
+  }
+
+  /** What stands there: the building, or the work on it. */
+  private stateOf(b: Building): string {
+    return b.progress <= 0 ? 'plan' : b.progress < 1 ? 'site' : b.upgrading !== null ? 'better' : '';
   }
 
   private updateWalls() {
@@ -183,27 +189,32 @@ export class BuildingView {
     for (const [id, view] of this.views) {
       const b = buildings.get(id);
       if (b && !this.isPlainWall(b)) continue;
-      this.drop(view.root);
+      this.drop(view);
       this.views.delete(id);
     }
     this.updateWalls();
     this.ground.decks = [...buildings.values()].filter((b) => b.kind === 'bridge' && b.progress >= 1);
     for (const b of buildings.values()) {
       if (this.isPlainWall(b)) continue;
-      const key = `${b.level}${b.fertile}${b.kind === 'center' ? this.world.progress.state.age : ''}`;
+      const key = `${this.stateOf(b)}${b.level}${b.fertile}${b.kind === 'center' ? this.world.progress.state.age : ''}`;
       let view = this.views.get(b.id);
       if (!view || view.key !== key) {
-        if (view) this.drop(view.root);
+        if (view) this.drop(view);
         view = this.create(b, key);
         this.views.set(b.id, view);
       }
       view.model.visible = b.progress > 0;
-      view.model.scale.y = isField(b.kind) ? 1 : Math.max(0.04, b.progress);
-      view.plot.visible = b.progress < 1;
+      if (view.site) view.site.update(b.progress < 1 ? b.progress : b.upgrading ?? 0);
+      // Only the heaps of earth beside a new canal grow.
+      else if (b.kind === 'canal') view.model.scale.y = 0.2 + b.progress * 0.8;
+      view.plot.visible = b.progress < 1 && b.kind !== 'dock' && b.kind !== 'bridge';
       view.badge.visible = b.progress < 1 || b.hp < 100;
       view.badge.position.y = BuildingView.height(b) + 0.7;
       if (view.crops) this.grow(view.crops, b);
-      if (view.sails) view.sails.rotation.z = this.spin;
+      if (view.sails) {
+        view.sails.rotation.z = this.spin;
+        view.sails.visible = b.progress > 0.9;
+      }
     }
   }
 
@@ -240,8 +251,9 @@ export class BuildingView {
     this.mill.dispose();
   }
 
-  private drop(root: THREE.Group) {
+  private drop({ root, site }: { root: THREE.Group; site?: Site }) {
     this.group.remove(root);
+    site?.dispose();
     root.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) {
         o.dispose();
@@ -275,7 +287,7 @@ export class BuildingView {
   bounds(b: Building, out: THREE.Box3): THREE.Box3 {
     const y = this.baseHeight(b);
     out.min.set(b.x, y - 0.3, b.z);
-    out.max.set(b.x + b.w, y + Math.max(0.15, BuildingView.height(b) * (isField(b.kind) ? 0.4 : b.progress)), b.z + b.d);
+    out.max.set(b.x + b.w, y + Math.max(0.15, BuildingView.height(b) * (isField(b.kind) ? 0.4 : isLow(b.kind) || b.progress >= 1 ? 1 : 0.35 + b.progress * 0.65)), b.z + b.d);
     return out;
   }
 
@@ -326,7 +338,7 @@ export class BuildingView {
       context.putImageData(image, 0, 0);
       pictures[kind] = canvas.toDataURL();
       scene.remove(root);
-      this.drop(root);
+      this.drop({ root });
     }
     renderer.setRenderTarget(null);
     target.dispose();
@@ -334,7 +346,7 @@ export class BuildingView {
   }
 
   private baseHeight(b: Building): number {
-    if (b.kind === 'bridge') return 0;
+    if (b.kind === 'bridge' || b.kind === 'dock') return 0;
     return this.ground.heightAt(b.x + b.w / 2, b.z + b.d / 2);
   }
 
@@ -342,7 +354,9 @@ export class BuildingView {
     const root = new THREE.Group();
     root.position.set(b.x + b.w / 2, this.baseHeight(b), b.z + b.d / 2);
     const model = buildModel(b, this.materials, key ? this.world.progress.state.age : 2);
-    const plot = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.1, 0.3, b.d - 0.1).translate(0, -0.1, 0), this.materials.plot);
+    const turned = b.kind === 'dock' && this.waterSide(b) < 0;
+    if (turned) model.rotation.y = Math.PI;
+    const plot = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.1, 0.3, b.d - 0.1).translate(0, -0.1, 0), this.materials.tilled);
     plot.receiveShadow = true;
     const badge = new THREE.Sprite(this.hammer);
     badge.scale.setScalar(0.75);
@@ -378,8 +392,21 @@ export class BuildingView {
       axle.add(sails);
       model.add(axle);
     }
+    let site: Site | undefined;
+    const state = key && this.stateOf(b);
+    if (state === 'better' || (state === 'site' && !isField(b.kind) && b.kind !== 'canal')) {
+      site = new Site(b, state === 'site' ? model : null, root.position.y, this.materials, turned ? -1 : 1);
+      root.add(site.group);
+    }
     this.group.add(root);
-    return { key, root, model, plot, badge, crops, sails };
+    return { key, root, model, plot, badge, crops, sails, site };
+  }
+
+  /** 1 when the water lies on the right of a landing, -1 when on the left. */
+  private waterSide(b: Building): number {
+    if (b.id < 0) return 1;
+    const low = (x: number) => this.ground.heightAt(x, b.z + b.d / 2);
+    return low(b.x + b.w) <= low(b.x) ? 1 : -1;
   }
 }
 

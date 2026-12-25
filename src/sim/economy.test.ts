@@ -41,7 +41,7 @@ describe('building', () => {
     const b = build(world, world.units, kind);
     run(world, 60);
     expect(b.progress).toBe(1);
-    expect(isWalkable(world.map, b.x + 0.5, b.z + 0.5)).toBe(['farm', 'garden', 'cottonField', 'road', 'drain', 'gate'].includes(kind));
+    expect(isWalkable(world.map, b.x + 0.5, b.z + 0.5)).toBe(['canal', 'farm', 'garden', 'cottonField', 'road', 'drain', 'gate'].includes(kind));
   });
 
   it('refuses bad ground, overlaps and empty pockets', () => {

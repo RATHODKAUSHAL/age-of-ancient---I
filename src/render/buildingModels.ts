@@ -34,7 +34,6 @@ export function makeMaterials() {
     tilledRich: new THREE.MeshLambertMaterial({ map: clods(), color: '#9a7f63' }),
     crop: new THREE.MeshLambertMaterial({ vertexColors: true }),
     water: new THREE.MeshPhongMaterial({ color: '#3f97a3', shininess: 80 }),
-    plot: new THREE.MeshLambertMaterial({ color: '#a99a7c' }),
   };
 }
 export type Materials = ReturnType<typeof makeMaterials>;
@@ -117,7 +116,7 @@ export function heightOf(b: { kind: BuildingKind; level: number }): number {
   return {
     center: 4.4, bridge: 0.7, woodWall: 1.3, woodTower: 3.1, storehouse: 2.1, house: [1.7, 1.9, 2.6, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
     tradingYard: 1.6, guardhouse: 3.3, tower: 3.4, wall: 1.3, gate: 1.95, well: 1.3, granary: 2.3, greatBath: 1.8, market: 1.7, cattleShed: 1.5, temple: 3.2, windmill: 4,
-    cottonField: 0.5, weaver: 1.7, beadMaker: 1.6, shellCutter: 1.5, coppersmith: 1.7, sealCutter: 1.6, road: 0.1, drain: 0.1,
+    cottonField: 0.5, weaver: 1.7, beadMaker: 1.6, shellCutter: 1.5, coppersmith: 1.7, sealCutter: 1.6, road: 0.1, drain: 0.1, canal: 0.1, dock: 1.5,
   }[b.kind];
 }
 
@@ -127,7 +126,7 @@ export function deckHeight(b: { x: number; w: number }, x: number): number {
   return 0.03 + 0.55 * Math.sin(Math.PI * Math.min(1, Math.max(0, t))) ** 0.7;
 }
 
-class Builder {
+export class Builder {
   readonly parts = new Map<Material, THREE.BufferGeometry[]>();
 
   put(m: Material, g: THREE.BufferGeometry) {
@@ -682,6 +681,41 @@ function bridge(b: Builder, r: { x: number; w: number; d: number }) {
   }
 }
 
+/** A landing for boats, with the water on its right side. Height 0 is the bank. */
+function dock(b: Builder, w: number, d: number) {
+  const deck = 0.3;
+  const left = -w / 2;
+  // Mud bricks hold the bank; the jetty stands on posts in the river.
+  b.box('mudbrick', w * 0.42, 0.85, d, left + w * 0.21, deck - 0.9, 0);
+  b.box('paving', w * 0.42 + 0.04, 0.05, d + 0.04, left + w * 0.21, deck - 0.05, 0);
+  const from = left + w * 0.42;
+  const boards = Math.round((w * 0.58) / 0.19);
+  for (let i = 0; i < boards; i++) b.box('planks', 0.175, 0.06, d * 0.62 + noise(i, 3, 95) * 0.12, from + ((i + 0.5) * w * 0.58) / boards, deck - 0.03, 0);
+  for (const s of [-1, 1]) {
+    b.box('planks', w * 0.58, 0.1, 0.1, from + w * 0.29, deck - 0.13, s * d * 0.28);
+    for (let i = 0; i < 4; i++) b.post(from + 0.25 + (i * (w * 0.58 - 0.4)) / 3, -1.2, s * d * 0.33, i % 3 ? 1.5 : 1.95, 0.07);
+  }
+  // A shed for nets and baskets, open to the river.
+  const x = left + w * 0.19;
+  b.box('mudbrick', 0.14, 0.95, d * 0.6, left + 0.1, deck, -d * 0.12);
+  b.box('mudbrick', w * 0.3, 0.95, 0.14, x, deck, -d * 0.4);
+  for (const z of [-d * 0.4, d * 0.15]) b.post(left + w * 0.35, deck, z, 1, 0.045);
+  b.post(left + 0.1, deck, d * 0.17, 1.05, 0.045);
+  b.reeds(w * 0.38, d * 0.7, x, deck + 1.05, -d * 0.12, 0.08);
+  for (const [px, pz, s] of [[-0.35, -0.75, 1.1], [0.0, -0.85, 0.9], [-0.42, -0.3, 0.85]]) b.pot(x + px, pz, s, deck);
+  // Fish drying on a rack, and a net hung out beside it.
+  const rz = d * 0.36;
+  for (const s of [0, 1]) b.post(left + 0.3 + s * 1.15, deck, rz, 0.78, 0.03);
+  b.box('planks', 1.3, 0.04, 0.04, left + 0.875, deck + 0.72, rz);
+  for (let i = 0; i < 6; i++) b.color(i % 2 ? '#c9cdc4' : '#aeb6b0', new THREE.SphereGeometry(0.07, 7, 5).scale(0.5, 1.7, 0.7).translate(left + 0.42 + i * 0.18, deck + 0.56, rz));
+  // Bales, a coil of rope and baskets wait on the jetty.
+  b.colorBox('#d8cba6', 0.42, 0.26, 0.32, from + 0.35, deck + 0.03, -d * 0.16);
+  b.colorBox('#c4835a', 0.36, 0.22, 0.3, from + 0.33, deck + 0.29, -d * 0.15);
+  for (const y of [0, 0.05]) b.color('#c9ad6c', new THREE.TorusGeometry(0.14 - y * 0.5, 0.032, 5, 14).rotateX(Math.PI / 2).translate(from + w * 0.4, deck + 0.06 + y, d * 0.17));
+  for (const s of [0, 1]) b.put('thatch', scaleUv(new THREE.CylinderGeometry(0.15, 0.11, 0.2, 10), 1, 0.4).translate(from + 0.9 + s * 0.34, deck + 0.13, -d * 0.2));
+  b.banner(w / 2 - 0.2, deck, -d * 0.33, 1.35, '#2f7f88');
+}
+
 export function buildModel(b: Building, materials: Materials, age: Age = 2): THREE.Group {
   const m = new Builder();
   const w = b.w - 0.3;
@@ -968,6 +1002,14 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
       m.colorBox('#efe6d2', 0.42, 0.42, 0.06, w * 0.2, 0.5, -d * 0.055);
       for (const [x, y, sw, sh] of [[0, 0.17, 0.22, 0.09], [-0.08, 0.07, 0.035, 0.12], [0.08, 0.07, 0.035, 0.12], [0.13, 0.24, 0.07, 0.07], [0.17, 0.31, 0.02, 0.08], [-0.1, 0.33, 0.03, 0.05], [-0.03, 0.33, 0.05, 0.03], [0.05, 0.33, 0.03, 0.05]]) m.colorBox('#8a7350', sw, sh, 0.02, w * 0.2 + x, 0.5 + y, -d * 0.055 + 0.035);
       m.pot(-w * 0.38, d * 0.4, 0.7, 0.06);
+      break;
+    }
+    case 'dock': dock(m, w, d); break;
+    case 'canal': {
+      // Only while it is dug, and for the menu. The ground draws the finished ones.
+      box('fertile', 1, 0.3, 0.6, 0, -0.27, 0);
+      if (b.progress >= 1) box('water', 1, 0.02, 0.5, 0, 0.03, 0);
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) m.put('soil', new THREE.IcosahedronGeometry(0.2 + noise(i, s, 96) * 0.07, 1).scale(1, 0.62, 0.8).translate(-0.33 + i * 0.33, 0.03, s * 0.36));
       break;
     }
     case 'road':

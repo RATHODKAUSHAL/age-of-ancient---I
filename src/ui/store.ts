@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { Season } from '../sim/climate';
-import { type BuildingKind, type BuildMenuName, START, type Stock } from '../sim/defs';
+import { type BuildingKind, type BuildMenuName, type PartnerName, type Resource, START, type Stock } from '../sim/defs';
 import { type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
 import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
 import { type Channel, savedVolume } from '../audio/Sound';
 import type { Age, Difficulty, TechName } from '../sim/ages';
 import type { Progress, ProgressState } from '../sim/progress';
+import type { Voyage } from '../sim/fleet';
 import type { Need, Request } from '../sim/city';
 import type { Building, Caravan, Notice } from '../sim/world';
 
@@ -17,6 +18,10 @@ export interface BuildingInfo {
   workers: number;
   hasWater: boolean;
   floodZone: boolean;
+  /** A field without river or canal. */
+  dry: boolean;
+  /** Of a boat landing, with the ones being built. */
+  boats: { fishing: number; ship: number };
 }
 
 export interface Goal {
@@ -90,6 +95,15 @@ interface HudState {
   placingNote: string;
   notices: Notice[];
   goals: Goal[];
+  /** Own trade: what is under way, trips made with each partner, and why nothing can be sent there now. */
+  fleet: {
+    voyages: { id: number; partner: PartnerName; phase: Voyage['phase']; get: Resource; seconds: number }[];
+    trust: Record<PartnerName, number>;
+    problems: Record<PartnerName, string | null>;
+  };
+  partnersOpen: boolean;
+  /** The id of the route chosen in the window of partners. */
+  partner: string;
   caravan: Pick<Caravan, 'name' | 'phase' | 'offers'> & { secondsLeft: number } | null;
   saving: 'on' | 'failed' | 'off';
 }
@@ -154,6 +168,9 @@ export const useHud = create<HudState>(() => ({
   placingNote: '',
   notices: [],
   goals: [],
+  fleet: { voyages: [], trust: {} as Record<PartnerName, number>, problems: {} as Record<PartnerName, string | null> },
+  partnersOpen: false,
+  partner: 'river',
   caravan: null,
   saving: 'on',
 }));

@@ -1,17 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Caravan } from '../sim/world';
+import type { Walker } from '../sim/world';
 import type { Ground } from './scenery';
 
 const box = (w: number, h: number, d: number, x: number, y: number, z: number) =>
   new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
-/** An ox cart with solid wooden wheels, like the clay models found at Harappan sites. */
+/** A cart of the visiting traders or of the village, with solid wooden wheels, like the clay models found at Harappan sites. */
 export class CaravanView {
   readonly group = new THREE.Group();
   private wheels: THREE.Mesh[] = [];
   private facing = Math.PI / 2;
   private at = new THREE.Vector3();
+  private moving = false;
 
   constructor(private ground: Ground) {
     const add = (color: string, geometries: THREE.BufferGeometry[]) => {
@@ -38,13 +39,14 @@ export class CaravanView {
     this.group.visible = false;
   }
 
-  update(caravan: Caravan | null, alpha: number, dt: number) {
+  update(caravan: Pick<Walker, 'x' | 'z' | 'prevX' | 'prevZ' | 'path'> | null, alpha: number, dt: number) {
     this.group.visible = !!caravan;
     if (!caravan) return;
     const x = caravan.prevX + (caravan.x - caravan.prevX) * alpha;
     const z = caravan.prevZ + (caravan.z - caravan.prevZ) * alpha;
     this.at.set(x, this.ground.footingAt(x, z), z);
     const [next] = caravan.path;
+    this.moving = !!next;
     if (next) {
       const wanted = Math.atan2(next.x - caravan.x, next.z - caravan.z);
       const turn = Math.atan2(Math.sin(wanted - this.facing), Math.cos(wanted - this.facing));
@@ -56,8 +58,8 @@ export class CaravanView {
   }
 
   /** Where the cart is and which way it goes, for the oxen that pull it. */
-  get place(): { x: number; z: number; facing: number } | null {
-    return this.group.visible ? { x: this.at.x, z: this.at.z, facing: this.facing } : null;
+  get place(): { x: number; z: number; facing: number; moving: boolean } | null {
+    return this.group.visible ? { x: this.at.x, z: this.at.z, facing: this.facing, moving: this.moving } : null;
   }
 
   bounds(out: THREE.Box3): THREE.Box3 | null {

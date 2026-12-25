@@ -50,6 +50,10 @@ export interface GameMap {
   land: Land;
   /** Streets: 0 is none, 1 a street, 2 a street with a drain. */
   paved?: Uint8Array;
+  /** Canals: 0 is none, 1 a dry one, 2 one with water. */
+  canals?: Uint8Array;
+  /** 1 where a canal keeps the ground moist. */
+  moist?: Uint8Array;
   /** Middle of the starting village. */
   spawn: { x: number; z: number };
 }

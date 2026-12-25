@@ -77,21 +77,6 @@ export const groundGrain = () => paint(256, 256, (c) => {
   });
 });
 
-/** Ripples: thin light and dark crescents. */
-export const ripples = () => paint(256, 256, (c) => {
-  fill(c, '#c9dfe2');
-  c.lineCap = 'round';
-  scatter(c, 210, 41, (x, y, a, b) => {
-    c.strokeStyle = a > 0.45 ? `rgb(255 255 255 / ${0.25 + b * 0.5})` : `rgb(30 84 104 / ${0.15 + b * 0.3})`;
-    c.lineWidth = 1 + b * 1.6;
-    const w = 7 + a * 20;
-    c.beginPath();
-    c.moveTo(x - w, y);
-    c.quadraticCurveTo(x, y - 3 - b * 6, x + w, y);
-    c.stroke();
-  });
-});
-
 export const bark = () => paint(64, 128, (c) => {
   fill(c, '#7a5a3d');
   scatter(c, 130, 51, (x, y, a, b) => {

@@ -1,6 +1,6 @@
 import {
   ANIMALS, type BuildingKind, BUILDINGS, type AnimalKind, CARRY, COPPER_TOOLS, type Cost, CROPS, FERTILE_BONUS, HARVEST_RATE, FLOOD, floodLevel,
-  FIGHTERS, FOODS, HERD, larder, MARKET, PLOUGH_PACE, shortOf, TEMPLE_BONUS, WINDMILL, type GuardKind, GUARD_KINDS, isLine, isStreet, isWall, STREET_PACE, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
+  FIGHTERS, FOODS, HERD, larder, MARKET, PLOUGH_PACE, shortOf, TEMPLE_BONUS, WINDMILL, type GuardKind, GUARD_KINDS, isLine, isLow, isStreet, isWall, CANAL_REACH, BOATS, type BoatKind, type PartnerName, STREET_PACE, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
   type Resource, RESOURCES, START, type Stock, HOMES, TRADE, TRADERS, VILLAGER, WATER_REACH,
   TOWERS, WORKPLACE_SLOTS, YEAR,
 } from './defs';
@@ -8,6 +8,7 @@ import {
   CORE_OFFSET, FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt, inCore, moveToBigMap, onPeak, type Peak } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
 import { City, type CityState, newCity } from './city';
+import { Fleet, type FleetState } from './fleet';
 import { type Difficulty, DIFFICULTIES, type TechName } from './ages';
 import { newProgress, Progress, type ProgressState } from './progress';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
@@ -64,6 +65,9 @@ export interface Building extends Rect {
   calf?: number;
   /** Markets only: what the sellers sell, and for what. */
   rule?: SellRule | null;
+  /** Boat landings only: trade ships, and the boat being built. */
+  ships?: number;
+  hull?: { kind: BoatKind; progress: number } | null;
 }
 
 /** Sellers at a market sell `give` for `get`, and always leave `keep` in the store. */
@@ -160,6 +164,8 @@ export type Command =
   | { type: 'rule'; id: number; rule: SellRule | null }
   | { type: 'slaughter'; id: number }
   | { type: 'answer'; id: number }
+  | { type: 'boat'; id: number; kind: BoatKind }
+  | { type: 'send'; partner: PartnerName; give: Resource; amount: number; get: Resource }
   | { type: 'advance' }
   | { type: 'study'; name: TechName }
   | { type: 'attack'; unitIds: number[]; id: number }
@@ -196,6 +202,8 @@ export interface WorldSave {
   pending: Command[];
   /** Missing in saves from before people had needs. */
   city?: CityState;
+  /** Missing in saves from before there were boats. */
+  fleet?: FleetState;
   /** Missing in saves from before there were ages. */
   progress?: ProgressState;
   /** Missing in saves from before there were raids. */
@@ -213,6 +221,7 @@ export class World {
   readonly wildlife = new Wildlife(this);
   readonly city = new City(this);
   readonly progress = new Progress(this);
+  readonly fleet = new Fleet(this);
   readonly units: Unit[] = [];
   readonly buildings = new Map<number, Building>();
   readonly nodes = new Map<number, ResourceNode>();
@@ -233,6 +242,8 @@ export class World {
   private nextVisit: number | null = null;
   hungry = false;
   tick = 0;
+  /** Goes up whenever the canals change, for the renderer. */
+  canalsDug = 0;
   /** The village has a temple. */
   private blessed = false;
   private byId = new Map<number, Unit>();
@@ -265,6 +276,8 @@ export class World {
     this.waterMap = { ...this.map, blocked: dry, region: labelRegions(dry, this.map.size) };
     this.foeMap = closedCopy(this.map);
     this.map.paved = new Uint8Array(this.map.size ** 2);
+    this.map.canals = new Uint8Array(this.map.size ** 2);
+    this.map.moist = new Uint8Array(this.map.size ** 2);
     for (const n of this.map.nodes) this.nodes.set(n.id, n);
     if (saved) {
       this.restore(saved);
@@ -313,6 +326,7 @@ export class World {
       raids: this.raids.state,
       city: this.city.state,
       progress: this.progress.state,
+      fleet: this.fleet.state,
     });
   }
 
@@ -344,8 +358,12 @@ export class World {
       b.crop ??= newCrop(b.kind);
       if (b.kind === 'bridge') this.mark(b, b.progress >= 1 ? 0 : 1, false, true);
       else if (isStreet(b.kind)) this.pave(b, b.progress >= 1);
+      else if (b.kind === 'canal') continue;
       else if (b.solid && !isField(b.kind)) this.mark(b, 1, b.kind === 'gate');
+      if (b.kind === 'dock' && b.solid) this.moor(b, 1);
     }
+    this.irrigate();
+    if (s.fleet) this.fleet.restore(s.fleet);
     this.blessed = this.has('temple');
     this.relabel();
     if (s.wildlife) this.wildlife.restore(s.wildlife);
@@ -502,6 +520,7 @@ export class World {
     this.tick++;
     this.runBuildings();
     this.runTrade();
+    this.fleet.step();
     this.runYear();
     this.city.step();
     this.progress.step();
@@ -544,6 +563,15 @@ export class World {
     }
     if (command.type === 'answer') {
       this.city.answer(command.id);
+      return;
+    }
+    if (command.type === 'send') {
+      this.fleet.send(command.partner, command.give, command.amount, command.get);
+      return;
+    }
+    if (command.type === 'boat') {
+      const b = this.buildings.get(command.id);
+      if (b) this.fleet.build(b, command.kind);
       return;
     }
     if (command.type === 'slaughter') {
@@ -885,7 +913,7 @@ export class World {
 
   hasWater(b: Building): boolean {
     const reach = this.progress.knows('wells') ? WATER_REACH * 1.5 : WATER_REACH;
-    if (this.nearestRiver(b) <= WATER_REACH + 3.6) return true;
+    if (this.nearestRiver(b) <= WATER_REACH + 3.6 || this.onMoist(b)) return true;
     for (const w of this.buildings.values()) {
       if (w.kind === 'well' && w.progress >= 1 && distanceTo(b, w.x + 0.5, w.z + 0.5) <= reach) return true;
     }
@@ -956,16 +984,91 @@ export class World {
       onWall = true;
     }
     if (kind === 'bridge') return this.bridgeProblem(r);
+    if (kind === 'dock') return this.dockProblem(r);
     for (let tz = z; tz < z + d; tz++) {
       for (let tx = x; tx < x + w; tx++) {
         const i = tz * map.size + tx;
         if (map.terrain[i] === Terrain.Water || map.terrain[i] === Terrain.Ford) return 'Cannot build on water';
         if (map.blocked[i] && !onWall) return 'Something is in the way';
-        if ((kind === 'farm' || kind === 'cottonField') && map.riverDist[i] > PLAIN_REACH) return `Too dry here. ${kind === 'farm' ? 'Farms need' : 'Cotton needs'} land near the river`;
+        if ((kind === 'farm' || kind === 'cottonField') && map.riverDist[i] > PLAIN_REACH && !map.moist![i]) return `Too dry here. Dig a canal from the river, or ${kind === 'farm' ? 'farm' : 'plant'} closer to it`;
       }
     }
     if (kind === 'shellCutter' && this.nearestRiver(r) > PLAIN_REACH) return 'Too far from the water, where the shells are';
     return null;
+  }
+
+  /** A landing needs firm ground at one end and open water at the other. */
+  private dockProblem(r: Rect): string | null {
+    const { map } = this;
+    let water = 0;
+    for (let z = r.z; z < r.z + r.d; z++) {
+      for (let x = r.x; x < r.x + r.w; x++) {
+        const i = z * map.size + x;
+        if (map.terrain[i] === Terrain.Ford) return 'Too shallow for boats';
+        if (map.terrain[i] === Terrain.Water) water++;
+        else if (map.blocked[i]) return 'Something is in the way';
+      }
+    }
+    const all = r.w * r.d;
+    if (water < 4 || all - water < 4) return 'Must stand half on the bank and half in the water';
+    if (this.fleet.berths(r as Building).length < 4) return 'Not enough open water for boats';
+    return this.pickSpot({ x: r.x + r.w / 2, z: r.z + r.d / 2 }, r, false) < 0 ? 'The bank is not free here' : null;
+  }
+
+  /** Boats do not pass through a landing. */
+  private moor(b: Building, value: 0 | 1): void {
+    const { size, terrain } = this.map;
+    for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) if (terrain[z * size + x] === Terrain.Water) this.waterMap.blocked[z * size + x] = value;
+    this.waterMap.region = labelRegions(this.waterMap.blocked, size);
+  }
+
+  /** Lets the water run from the river through every canal that is joined to it, and moistens the land beside them. */
+  private irrigate(): void {
+    const { size, terrain, canals, moist } = this.map;
+    canals!.fill(0);
+    moist!.fill(0);
+    const open: number[] = [];
+    for (const b of this.buildings.values()) if (b.kind === 'canal' && b.progress >= 1) canals![b.z * size + b.x] = 1;
+    const beside = (i: number) => [i % size > 0 ? i - 1 : -1, i % size < size - 1 ? i + 1 : -1, i - size, i + size].filter((n) => n >= 0 && n < size * size);
+    canals!.forEach((c, i) => {
+      if (c && beside(i).some((n) => terrain[n] === Terrain.Water || terrain[n] === Terrain.Ford)) {
+        canals![i] = 2;
+        open.push(i);
+      }
+    });
+    while (open.length) {
+      const i = open.pop()!;
+      for (const n of beside(i)) {
+        if (canals![n] !== 1) continue;
+        canals![n] = 2;
+        open.push(n);
+      }
+      const cx = i % size;
+      const cz = Math.floor(i / size);
+      for (let z = Math.max(0, cz - CANAL_REACH); z <= Math.min(size - 1, cz + CANAL_REACH); z++) {
+        for (let x = Math.max(0, cx - CANAL_REACH); x <= Math.min(size - 1, cx + CANAL_REACH); x++) moist![z * size + x] = 1;
+      }
+    }
+    this.canalsDug++;
+  }
+
+  /** Whether a canal on these tiles would get water from the river, or from one that has it. */
+  joinsWater(tiles: Point[]): boolean {
+    const { size, terrain, canals } = this.map;
+    return tiles.some(({ x, z }) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => {
+      const i = tileAt(this.map, x + dx, z + dz);
+      return i >= 0 && i < size * size && (terrain[i] === Terrain.Water || terrain[i] === Terrain.Ford || canals![i] === 2);
+    }));
+  }
+
+  private onMoist(r: Rect): boolean {
+    for (let z = r.z; z < r.z + r.d; z++) for (let x = r.x; x < r.x + r.w; x++) if (this.map.moist![z * this.map.size + x]) return true;
+    return false;
+  }
+
+  /** Gardens are watered by hand. Other fields wither without a river or a canal near them. */
+  isDry(b: Building): boolean {
+    return (b.kind === 'farm' || b.kind === 'cottonField') && this.nearestRiver(b) > PLAIN_REACH && !this.onMoist(b);
   }
 
   /** Towers and gates can take the place of a piece of wall. */
@@ -1109,6 +1212,15 @@ export class World {
       this.pave(b, b.progress >= 1);
       return;
     }
+    if (b.kind === 'canal') {
+      if (b.progress >= 1) this.irrigate();
+      return;
+    }
+    if (b.kind === 'dock') {
+      this.setBlocked(b, 1);
+      this.moor(b, 1);
+      return;
+    }
     if (b.kind === 'bridge') {
       if (b.progress < 1) return;
       this.mark(b, 0, false, true);
@@ -1123,11 +1235,24 @@ export class World {
     this.buildings.delete(b.id);
     if (b.kind === 'bridge') this.closeBridge(b);
     else if (isStreet(b.kind)) this.pave(b, false);
-    else if (b.solid && !isField(b.kind)) this.setBlocked(b, 0);
+    else if (b.kind === 'canal') this.irrigate();
+    else if (b.kind === 'dock') {
+      if (b.solid) {
+        this.leaveLand(b);
+        this.moor(b, 0);
+      }
+    } else if (b.solid && !isField(b.kind)) this.setBlocked(b, 0);
     // Anyone on their way here decides again right away instead of finishing the walk.
     for (const u of this.units) {
       if (u.dropId === b.id || ('id' in u.task && u.task.type !== 'gather' && u.task.type !== 'attack' && u.task.type !== 'hunt' && u.task.id === b.id)) this.follow(u, null);
     }
+  }
+
+  /** Frees the dry part of a landing; the rest is river again. */
+  private leaveLand(b: Building): void {
+    const { size, terrain, blocked } = this.map;
+    for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) if (terrain[z * size + x] !== Terrain.Water) blocked[z * size + x] = this.foeMap.blocked[z * size + x] = 0;
+    this.relabel();
   }
 
   /** The river is in the way again. Whoever stood on the bridge makes it to the nearest bank. */
@@ -1177,7 +1302,7 @@ export class World {
     const mills = [...this.buildings.values()].filter((b) => b.kind === 'windmill' && b.progress >= 1);
     for (const r of RESOURCES) if (this.glut[r]) this.glut[r] = Math.max(0, this.glut[r] - MARKET.recovers / TICKS_PER_SECOND);
     for (const b of this.buildings.values()) {
-      if (b.crop?.stage === 'grow' && !this.underWater(b)) {
+      if (b.crop?.stage === 'grow' && !this.underWater(b) && !this.isDry(b)) {
         const { grow, food } = CROPS[b.kind]!;
         const mill = mills.some((m) => distanceTo(b, m.x + 1, m.z + 1) <= WINDMILL.reach);
         b.crop.progress += ((b.fertile ? FERTILE_BONUS : 1) * (mill ? WINDMILL.bonus : 1) * (this.progress.knows('furrows') ? 1.2 : 1) * weather) / (grow * TICKS_PER_SECOND);
@@ -1582,6 +1707,12 @@ export class World {
       this.keepShop(u, b);
       return;
     }
+    if (b?.kind === 'dock') {
+      // The boats do the rest: see Fleet.
+      if (this.claimSlot(u, b)) this.atWork(u, b, false);
+      else this.rest(u);
+      return;
+    }
     const recipe = b && RECIPES[b.kind];
     if (!b || !recipe || !this.claimSlot(u, b)) {
       this.rest(u);
@@ -1652,7 +1783,7 @@ export class World {
       return;
     }
     if (!this.atWork(u, b, false)) return;
-    if (!b.solid && !isField(b.kind) && !isStreet(b.kind) && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
+    if (!b.solid && !isField(b.kind) && !isLow(b.kind) && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
     if (!b.solid && !isOpen(b)) {
       const inTheWay = this.units.filter((o) => distanceTo(b, o.x, o.z) === 0);
       for (const o of inTheWay) if (!o.path.length) this.goTo(o, b, false);
@@ -1666,7 +1797,7 @@ export class World {
     }
     b.progress = Math.min(1, b.progress + effort / BUILDINGS[b.kind].work);
     // Walls come by the dozen; announcing each piece would bury everything else.
-    if (b.progress >= 1 && (b.kind === 'bridge' || isStreet(b.kind))) this.solidify(b);
+    if (b.progress >= 1 && (b.kind === 'bridge' || isLow(b.kind))) this.solidify(b);
     if (b.progress >= 1 && !isLine(b.kind)) this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good');
   }
 
@@ -1787,9 +1918,9 @@ export function distanceTo(r: Rect, x: number, z: number): number {
 export const isField = (kind: BuildingKind) => kind in CROPS;
 
 /** Places where villagers stay and make or sell things. */
-export const isWorkshop = (kind: BuildingKind) => kind in RECIPES || kind === 'market';
+export const isWorkshop = (kind: BuildingKind) => kind in RECIPES || kind === 'market' || kind === 'dock';
 
 /** How many people can work somewhere at once. */
-export const slotsOf = (kind: BuildingKind) => CROPS[kind]?.slots ?? WORKPLACE_SLOTS;
+export const slotsOf = (kind: BuildingKind) => CROPS[kind]?.slots ?? (kind === 'dock' ? BOATS.fishing.most : WORKPLACE_SLOTS);
 
 const newCrop = (kind: BuildingKind): Building['crop'] => (isField(kind) ? { stage: 'sow', progress: 0, food: 0 } : null);
