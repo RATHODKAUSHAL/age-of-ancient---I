@@ -48,6 +48,8 @@ export interface GameMap {
   /** Where animals graze at the start, and where new ones settle. */
   herds: { kind: AnimalKind; x: number; z: number }[];
   land: Land;
+  /** Streets: 0 is none, 1 a street, 2 a street with a drain. */
+  paved?: Uint8Array;
   /** Middle of the starting village. */
   spawn: { x: number; z: number };
 }

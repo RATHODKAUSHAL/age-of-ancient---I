@@ -12,6 +12,11 @@ import { bark, bricks, cloth, face, hair, rock, tint, weave } from './textures';
 import { DISTANT, type Window } from './CameraRig';
 
 const lump = (r: number, x: number, y: number, z: number, squash = 1) => new THREE.IcosahedronGeometry(r, 1).scale(1, squash, 1).translate(x, y, z);
+/** A flat basket heaped with small things. */
+const basket = (color: string, size: number) => mergeGeometries([
+  tint(new THREE.CylinderGeometry(0.23, 0.17, 0.09, 12).translate(0, -0.02, 0), '#b98d52'),
+  ...Array.from({ length: 14 }, (_, i) => tint(lump(size, Math.cos(i * 2.4) * 0.045 * Math.sqrt(i), 0.05 + (i < 5 ? 0.04 : 0), Math.sin(i * 2.4) * 0.045 * Math.sqrt(i)), color)),
+]);
 /** What a load looks like on somebody's head. Built around the point just above the hair. */
 const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => THREE.Texture }> = {
   wood: {
@@ -85,6 +90,25 @@ const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => T
     shape: () => mergeGeometries([
       tint(new THREE.CylinderGeometry(0.22, 0.16, 0.1, 12).translate(0, -0.02, 0), '#b98d52'),
       ...[[0, 0.07, 0, 0.1], [0.1, 0.05, 0.05, 0.07], [-0.09, 0.05, 0.06, 0.075], [0.02, 0.05, -0.1, 0.07], [0, 0.15, 0.02, 0.055]].map(([x, y, z, q]) => tint(lump(q, x, y, z, 0.8), '#f6bd34')),
+    ]),
+  },
+  cotton: {
+    map: weave,
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.24, 0.17, 0.15, 12).translate(0, 0.01, 0), '#ffe2b0'),
+      ...[[0, 0.15, 0, 0.13], [0.11, 0.11, 0.07, 0.1], [-0.11, 0.11, 0.05, 0.1], [0.01, 0.11, -0.12, 0.1]].map(([x, y, z, r]) => tint(lump(r, x, y, z, 0.8), '#ffffff')),
+    ]),
+  },
+  cloth: {
+    shape: () => mergeGeometries(['#b8322a', '#2f5f9c', '#e3b04a'].map((color, i) => tint(new THREE.BoxGeometry(0.4, 0.08, 0.27).translate(0, i * 0.085, 0), color))),
+  },
+  beads: { shape: () => basket('#c8402c', 0.045) },
+  bangles: { shape: () => basket('#f4ead8', 0.06) },
+  seals: { shape: () => basket('#d9cdb4', 0.055) },
+  vessels: {
+    shape: () => mergeGeometries([
+      tint(new THREE.LatheGeometry([[0.001, -0.06], [0.14, -0.04], [0.21, 0.07], [0.17, 0.17], [0.19, 0.22]].map(([x, y]) => new THREE.Vector2(x, y)), 14), '#c9773f'),
+      tint(new THREE.CircleGeometry(0.17, 12).rotateX(-Math.PI / 2).translate(0, 0.19, 0), '#5a2c16'),
     ]),
   },
 };

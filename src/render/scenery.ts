@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { FLOOD_REACH, type GameMap, Terrain } from '../sim/map';
 import { noise } from '../sim/rng';
-import type { Building, Rect } from '../sim/world';
+import { type Building, isField, type Rect } from '../sim/world';
 import { deckHeight } from './buildingModels';
 import { DrawnWindow, type Window } from './CameraRig';
-import { photo } from './photoTextures';
+import type { Graphics } from '../storage';
+import { earths, photo } from './photoTextures';
 import { meadowShapes } from './plants';
 import { groundGrain, ripples, rock, tint } from './textures';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -27,6 +28,8 @@ const COLOR: Record<Terrain, THREE.Color> = {
 const EARTH = new THREE.Color('#9b7148');
 /** The salt flats around the island of Dholavira. */
 const SALT = new THREE.Color('#e9dfc6');
+/** Ground that many feet have beaten hard. */
+const TRODDEN = '#b98a5c';
 const WATER_LEVEL = -0.16;
 const FLOOD_LEVEL = 0.17;
 /** Dry land sits slightly above the flood plain, so rising water covers only the plain. */
@@ -37,6 +40,15 @@ export class Ground {
   private heights: Float32Array;
   private water: THREE.Mesh;
   private waves: THREE.Texture;
+  private material: THREE.MeshLambertMaterial;
+  private soil = photo('ground') ?? groundGrain();
+  private earth: THREE.DataTexture | null = null;
+  /** How trodden each tile is: around buildings, and wherever people often walk. */
+  private worn: THREE.DataTexture;
+  private yards: Float32Array;
+  private steps: Float32Array;
+  private built = '';
+  private wait = 0;
   /** Finished bridges. */
   decks: Rect[] = [];
 
@@ -47,25 +59,33 @@ export class Ground {
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
     const uvs = new Float32Array(n * n * 2);
+    // How much of each vertex is grass, mud and salt; the rest is dry earth.
+    const kinds = new Float32Array(n * n * 3);
     const color = new THREE.Color();
     for (let z = 0; z < n; z++) {
       for (let x = 0; x < n; x++) {
         let h = 0;
         let count = 0;
         color.setRGB(0, 0, 0);
+        let green = 0;
+        let mud = 0;
         for (const [tx, tz] of [[x - 1, z - 1], [x, z - 1], [x - 1, z], [x, z]]) {
           if (tx < 0 || tz < 0 || tx >= size || tz >= size) continue;
           const t = terrain[tz * size + tx] as Terrain;
           const climb = Math.min(1, Math.max(0, (riverDist[tz * size + tx] - FLOOD_REACH) / 2.5));
           h += HEIGHT[t] + TERRACE * climb * climb * (3 - 2 * climb);
           color.add(COLOR[t]);
+          if (t === Terrain.Grass) green++;
+          else if (t !== Terrain.Dry) mud++;
           count++;
         }
         const i = z * n + x;
         this.heights[i] = h / count;
         color.multiplyScalar(1 / count);
         const wear = noise(x / 6.5, z / 6.5, 15) * 0.7 + noise(x / 2.2, z / 2.2, 16) * 0.3;
-        color.lerp(EARTH, Math.min(1, Math.max(0, (wear - 0.5) * 2.6)) * 0.75);
+        const bare = Math.min(1, Math.max(0, (wear - 0.5) * 2.6)) * 0.75;
+        color.lerp(EARTH, bare);
+        kinds.set([(green / count) * (1 - bare), mud / count, bare], i * 3);
         if (land.water === 'streams') color.lerp(SALT, Math.min(1, Math.max(0, (riverDist[Math.min(size - 1, z) * size + Math.min(size - 1, x)] - 18) / 22)) * 0.8);
         color.multiplyScalar(0.9 + noise(x / 2.5, z / 2.5, 5) * 0.2);
         uvs.set([x / 6, z / 6], i * 2);
@@ -84,20 +104,18 @@ export class Ground {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setAttribute('kinds', new THREE.BufferAttribute(kinds, 3));
     geometry.setIndex(index);
     geometry.computeVertexNormals();
-    const soil = photo('ground');
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: soil ?? groundGrain() });
-    if (soil) {
-      // The same photo, laid once more and much larger, hides that it repeats.
-      material.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-          vec3 near = texture2D(map, vMapUv).rgb;
-          vec3 wide = texture2D(map, vMapUv.yx * 0.23 + 0.37).rgb;
-          diffuseColor.rgb *= near * (0.35 + wide * 1.15) * 1.95;`);
-      };
-    }
-    const surface = new THREE.Mesh(geometry, material);
+    this.yards = new Float32Array(size * size);
+    this.steps = new Float32Array(size * size);
+    this.worn = new THREE.DataTexture(new Uint8Array(size * size), size, size, THREE.RedFormat);
+    this.worn.unpackAlignment = 1;
+    this.worn.minFilter = this.worn.magFilter = THREE.LinearFilter;
+    this.worn.needsUpdate = true;
+    this.material = new THREE.MeshLambertMaterial({ vertexColors: true, map: this.soil });
+    this.material.onBeforeCompile = (shader) => this.paintEarth(shader);
+    const surface = new THREE.Mesh(geometry, this.material);
     surface.receiveShadow = true;
     // Last, so that it is painted only where nothing stands on it.
     surface.renderOrder = 1;
@@ -123,6 +141,98 @@ export class Ground {
     );
     beyond.position.set(size / 2, -1.2, size / 2);
     this.group.add(surface, this.cutEdge(), this.water, beyond);
+  }
+
+  /** Low uses one plain photo. The others blend four kinds of earth, and High lets the light catch every lump. */
+  setGraphics(graphics: Graphics) {
+    if (graphics !== 'low') this.earth ??= earths();
+    const blend = graphics !== 'low' && this.earth;
+    this.material.map = blend ? this.earth : this.soil;
+    this.material.defines = blend ? { EARTHS: 1, ...(graphics === 'high' ? { LUMPS: 1 } : {}) } : {};
+    this.material.needsUpdate = true;
+  }
+
+  private paintEarth(shader: THREE.WebGLProgramParametersWithUniforms) {
+    Object.assign(shader.uniforms, { uWorn: { value: this.worn }, uSize: { value: this.map.size }, uTrodden: { value: new THREE.Color(TRODDEN) } });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 kinds;\nvarying vec3 vKinds;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKinds = kinds;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uWorn;
+        uniform float uSize;
+        uniform vec3 uTrodden;
+        varying vec3 vKinds;
+        float lump = 0.0;
+        vec4 blended = vec4(0.0);`)
+      // The same picture, laid once more and much larger, hides that it repeats.
+      .replace('#include <map_fragment>', `
+        vec4 near = texture2D(map, vMapUv);
+        vec4 wide = texture2D(map, vMapUv.yx * 0.23 + 0.37);
+        #ifdef EARTHS
+          float worn = texture2D(uWorn, vMapUv * 6.0 / uSize).r;
+          vec4 share = vec4(vKinds, max(0.0, 1.0 - vKinds.x - vKinds.y - vKinds.z));
+          share.z += worn * 2.2;
+          // Where two kinds meet, the higher grains of each win, so the edge is ragged like a real one.
+          share *= 0.25 + near;
+          share *= share * share;
+          share /= share.x + share.y + share.z + share.w + 1e-5;
+          blended = share;
+          lump = dot(share, near);
+          float light = lump * (0.55 + 0.9 * dot(share, wide)) * 2.0;
+          vec3 tone = mix(diffuseColor.rgb, uTrodden, share.z * smoothstep(0.1, 0.6, worn));
+          // Between the blades of grass the soil shows.
+          tone *= mix(vec3(1.0), mix(vec3(0.95, 0.76, 0.62), vec3(0.98, 1.08, 0.86), smoothstep(0.34, 0.6, near.r)), share.x);
+          diffuseColor.rgb = tone * light;
+        #else
+          diffuseColor.rgb *= near.rgb * (0.35 + wide.rgb * 1.15) * 1.95;
+        #endif`)
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef LUMPS
+          // How much higher the grains are a little to the east and to the south.
+          float east = dot(blended, texture2D(map, vMapUv + vec2(0.006, 0.0))) - lump;
+          float south = dot(blended, texture2D(map, vMapUv + vec2(0.0, 0.006))) - lump;
+          normal = normalize(normal - (east * viewMatrix[0].xyz + south * viewMatrix[2].xyz) * 1.5);
+        #endif`);
+  }
+
+  /** Yards and paths: bare earth around buildings and wherever feet keep passing. Looks only, so it is not saved. */
+  tread(dt: number, walkers: Iterable<{ x: number; z: number; path: unknown[] }>, buildings: Map<number, Building>) {
+    this.wait += dt;
+    if (this.wait < 0.5) return;
+    this.wait = 0;
+    const { size } = this.map;
+    const { steps, yards } = this;
+    const key = [...buildings.values()].filter((b) => b.progress > 0).map((b) => b.id).join();
+    if (key !== this.built) {
+      this.built = key;
+      yards.fill(0);
+      for (const b of buildings.values()) {
+        if (!b.progress || b.kind === 'bridge' || isField(b.kind)) continue;
+        const reach = b.w > 1 ? 2 : 1;
+        for (let z = Math.max(0, b.z - reach); z < Math.min(size, b.z + b.d + reach); z++) {
+          for (let x = Math.max(0, b.x - reach); x < Math.min(size, b.x + b.w + reach); x++) {
+            const away = Math.hypot(Math.max(b.x - x, 0, x - (b.x + b.w - 1)), Math.max(b.z - z, 0, z - (b.z + b.d - 1)));
+            yards[z * size + x] = Math.max(yards[z * size + x], b.w > 1 ? 0.62 - away * 0.2 : 0.4 - away * 0.2);
+          }
+        }
+      }
+    }
+    for (const u of walkers) {
+      if (!u.path.length) continue;
+      const i = Math.floor(u.z) * size + Math.floor(u.x);
+      if (i >= 0 && i < steps.length) steps[i] = Math.min(0.95, steps[i] + 0.05);
+    }
+    const out = this.worn.image.data as Uint8Array;
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i]) steps[i] = Math.max(0, steps[i] - 0.0006);
+      out[i] = 255 * Math.min(1, Math.max(yards[i], steps[i]));
+    }
+    this.worn.needsUpdate = true;
+  }
+
+  dispose() {
+    for (const t of [this.soil, this.earth, this.worn]) t?.dispose();
   }
 
   /** The earth seen from the side where the map ends, so the water below stays hidden. */
@@ -205,9 +315,14 @@ export class Meadow {
   /** Matrices of all plants of a kind, 16 numbers each. */
   private kinds: { mesh: THREE.InstancedMesh; matrices: Float32Array; hidden: Uint8Array }[] = [];
   private seen = '';
+  /** Low graphics: every third plant only. */
+  private thin = false;
   private drawn = new DrawnWindow();
 
+  private size: number;
+
   constructor(map: GameMap, ground: Ground) {
+    this.size = map.size;
     const blade = (x: number, z: number, h: number, lean: number, color: string) =>
       tint(new THREE.ConeGeometry(0.028, h, 3).rotateZ(lean).translate(x, h / 2, z), color);
     const painted = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -260,6 +375,11 @@ export class Meadow {
     }
   }
 
+  setGraphics(graphics: Graphics) {
+    this.thin = graphics === 'low';
+    this.seen = '-';
+  }
+
   update(buildings: Map<number, Building>, window: Window) {
     const key = [...buildings.keys()].join();
     const built = key !== this.seen;
@@ -270,7 +390,7 @@ export class Meadow {
       mesh.count = 0;
       const out = mesh.instanceMatrix;
       for (let i = 0; i < hidden.length; i++) {
-        if (hidden[i] || !this.drawn.holds(matrices[i * 16 + 12], matrices[i * 16 + 14])) continue;
+        if (hidden[i] || (this.thin && i % 3) || !this.drawn.holds(matrices[i * 16 + 12], matrices[i * 16 + 14])) continue;
         out.array.set(matrices.subarray(i * 16, i * 16 + 16), mesh.count++ * 16);
       }
       mesh.visible = mesh.count > 0;
@@ -281,11 +401,12 @@ export class Meadow {
   }
 
   private hideUnder(list: Building[]) {
+    const { size } = this;
+    const taken = new Uint8Array(size * size);
+    for (const b of list) for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) taken[z * size + x] = 1;
     for (const { matrices, hidden } of this.kinds) {
       for (let i = 0; i < hidden.length; i++) {
-        const x = matrices[i * 16 + 12];
-        const z = matrices[i * 16 + 14];
-        hidden[i] = list.some((b) => x > b.x - 0.1 && x < b.x + b.w + 0.1 && z > b.z - 0.1 && z < b.z + b.d + 0.1) ? 1 : 0;
+        hidden[i] = taken[Math.floor(matrices[i * 16 + 14]) * size + Math.floor(matrices[i * 16 + 12])];
       }
     }
   }

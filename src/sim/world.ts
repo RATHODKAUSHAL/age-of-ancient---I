@@ -1,12 +1,13 @@
 import {
   ANIMALS, type BuildingKind, BUILDINGS, type AnimalKind, CARRY, COPPER_TOOLS, type Cost, CROPS, FERTILE_BONUS, HARVEST_RATE, FLOOD, floodLevel,
-  FIGHTERS, FOODS, HERD, larder, MARKET, PLOUGH_PACE, shortOf, TEMPLE_BONUS, WINDMILL, type GuardKind, GUARD_KINDS, isWall, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
+  FIGHTERS, FOODS, HERD, larder, MARKET, PLOUGH_PACE, shortOf, TEMPLE_BONUS, WINDMILL, type GuardKind, GUARD_KINDS, isLine, isStreet, isWall, STREET_PACE, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
   type Resource, RESOURCES, START, type Stock, HOMES, TRADE, TRADERS, VILLAGER, WATER_REACH,
   TOWERS, WORKPLACE_SLOTS, YEAR,
 } from './defs';
 import {
   CORE_OFFSET, FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt, inCore, moveToBigMap, onPeak, type Peak } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
+import { City, type CityState, newCity } from './city';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
 import { createRng } from './rng';
 import { growthAt } from './climate';
@@ -156,6 +157,7 @@ export type Command =
   | { type: 'sell'; give: Resource; get: Resource; amount: number }
   | { type: 'rule'; id: number; rule: SellRule | null }
   | { type: 'slaughter'; id: number }
+  | { type: 'answer'; id: number }
   | { type: 'attack'; unitIds: number[]; id: number }
   | { type: 'draft'; id: number; kind: GuardKind }
   | { type: 'raids'; on: boolean };
@@ -188,6 +190,8 @@ export interface WorldSave {
   wildlife?: WildlifeState;
   notices: Notice[];
   pending: Command[];
+  /** Missing in saves from before people had needs. */
+  city?: CityState;
   /** Missing in saves from before there were raids. */
   raids?: RaidState;
 }
@@ -201,6 +205,7 @@ export class World {
   readonly waterMap: GameMap;
   readonly raids = new Raids(this);
   readonly wildlife = new Wildlife(this);
+  readonly city = new City(this);
   readonly units: Unit[] = [];
   readonly buildings = new Map<number, Building>();
   readonly nodes = new Map<number, ResourceNode>();
@@ -251,6 +256,7 @@ export class World {
     const dry = this.map.terrain.map((t) => (t === Terrain.Water || t === Terrain.Ford ? 0 : 1));
     this.waterMap = { ...this.map, blocked: dry, region: labelRegions(dry, this.map.size) };
     this.foeMap = closedCopy(this.map);
+    this.map.paved = new Uint8Array(this.map.size ** 2);
     for (const n of this.map.nodes) this.nodes.set(n.id, n);
     if (saved) {
       this.restore(saved);
@@ -294,6 +300,7 @@ export class World {
       notices: this.notices,
       pending: this.pending,
       raids: this.raids.state,
+      city: this.city.state,
     });
   }
 
@@ -312,6 +319,7 @@ export class World {
     this.caravan = s.caravan;
     this.notices.push(...s.notices);
     this.pending = s.pending;
+    if (s.city) this.city.state = { ...newCity(), ...s.city };
     if (s.raids) this.raids.state = s.raids;
     // An older village gets time to prepare before its first raid.
     else this.raids.state.next = s.tick + RAIDS.first * TICKS_PER_SECOND;
@@ -322,6 +330,7 @@ export class World {
       b.cooldown ??= 0;
       b.crop ??= newCrop(b.kind);
       if (b.kind === 'bridge') this.mark(b, b.progress >= 1 ? 0 : 1, false, true);
+      else if (isStreet(b.kind)) this.pave(b, b.progress >= 1);
       else if (b.solid && !isField(b.kind)) this.mark(b, 1, b.kind === 'gate');
     }
     this.blessed = this.has('temple');
@@ -481,6 +490,7 @@ export class World {
     this.runBuildings();
     this.runTrade();
     this.runYear();
+    this.city.step();
   }
 
   private apply(command: Command): void {
@@ -508,6 +518,10 @@ export class World {
     if (command.type === 'rule') {
       const b = this.buildings.get(command.id);
       if (b?.kind === 'market') b.rule = command.rule;
+      return;
+    }
+    if (command.type === 'answer') {
+      this.city.answer(command.id);
       return;
     }
     if (command.type === 'slaughter') {
@@ -730,6 +744,7 @@ export class World {
     }
 
     let budget = SPEED * (u.pace ?? 1) * ((u as Unit).ploughing ? PLOUGH_PACE : 1);
+    if (this.map.paved![Math.floor(u.z) * this.map.size + Math.floor(u.x)] && !u.foe && !u.swims) budget *= STREET_PACE;
     while (u.path.length && budget > 1e-9) {
       const target = u.path[0];
       const dx = target.x - u.x;
@@ -913,14 +928,16 @@ export class World {
         const i = tz * map.size + tx;
         if (map.terrain[i] === Terrain.Water || map.terrain[i] === Terrain.Ford) return 'Cannot build on water';
         if (map.blocked[i] && !onWall) return 'Something is in the way';
-        if (kind === 'farm' && map.riverDist[i] > PLAIN_REACH) return 'Too dry here. Farms need land near the river';
+        if ((kind === 'farm' || kind === 'cottonField') && map.riverDist[i] > PLAIN_REACH) return `Too dry here. ${kind === 'farm' ? 'Farms need' : 'Cotton needs'} land near the river`;
       }
     }
+    if (kind === 'shellCutter' && this.nearestRiver(r) > PLAIN_REACH) return 'Too far from the water, where the shells are';
     return null;
   }
 
   /** Towers and gates can take the place of a piece of wall. */
   private replaces(kind: BuildingKind, b: Building): boolean {
+    if (isStreet(b.kind)) return kind === 'gate' || (kind === 'drain' && b.kind === 'road');
     return isWall(b.kind) && (kind in TOWERS || kind === 'gate');
   }
 
@@ -953,7 +970,7 @@ export class World {
     }
   }
 
-  private receive(goods: Cost): void {
+  receive(goods: Cost): void {
     for (const r of RESOURCES) this.stock[r] += goods[r] ?? 0;
   }
 
@@ -977,6 +994,16 @@ export class World {
         if (!foesOnly) this.map.blocked[i] = value;
       }
     }
+  }
+
+  /** Streets change how fast people walk, but never stop anyone. 1 is a street, 2 one with a drain. */
+  private pave(b: Building, there: boolean): void {
+    this.map.paved![b.z * this.map.size + b.x] = there ? (b.kind === 'drain' ? 2 : 1) : 0;
+  }
+
+  streetAt(x: number, z: number): number {
+    const { size, paved } = this.map;
+    return x < 0 || z < 0 || x >= size || z >= size ? 0 : paved![z * size + x];
   }
 
   private relabel(): void {
@@ -1045,6 +1072,10 @@ export class World {
 
   private solidify(b: Building): void {
     b.solid = true;
+    if (isStreet(b.kind)) {
+      this.pave(b, b.progress >= 1);
+      return;
+    }
     if (b.kind === 'bridge') {
       if (b.progress < 1) return;
       this.mark(b, 0, false, true);
@@ -1058,6 +1089,7 @@ export class World {
   private removeBuilding(b: Building): void {
     this.buildings.delete(b.id);
     if (b.kind === 'bridge') this.closeBridge(b);
+    else if (isStreet(b.kind)) this.pave(b, false);
     else if (b.solid && !isField(b.kind)) this.setBlocked(b, 0);
     // Anyone on their way here decides again right away instead of finishing the walk.
     for (const u of this.units) {
@@ -1265,7 +1297,7 @@ export class World {
     const c = this.caravan;
     const offer = c?.offers[index];
     if (c?.phase !== 'trading' || !offer || offer.left <= 0 || !this.pay(offer.give)) return;
-    this.receive(offer.get);
+    this.receive(this.city.sealed(offer.get));
     offer.left--;
     this.trades++;
   }
@@ -1399,7 +1431,7 @@ export class World {
   }
 
   pace(): number {
-    return (this.hungry ? HUNGRY_PACE : 1) * (this.copperTools ? COPPER_TOOLS.bonus : 1) * (this.blessed ? TEMPLE_BONUS : 1);
+    return (this.hungry ? HUNGRY_PACE : 1) * (this.copperTools ? COPPER_TOOLS.bonus : 1) * (this.blessed ? TEMPLE_BONUS : 1) * this.city.pace;
   }
 
   /** True when the villager can work now. Otherwise sends it on its way, giving up after a few tries. */
@@ -1489,7 +1521,7 @@ export class World {
     u.work += (HARVEST_RATE * this.pace()) / TICKS_PER_SECOND;
     if (u.work < 1) return;
     u.work -= 1;
-    this.load(u, 'food');
+    this.load(u, CROPS[b.kind]!.gives ?? 'food');
     if (--crop.food <= 0) b.crop = newCrop(b.kind);
   }
 
@@ -1585,7 +1617,7 @@ export class World {
       return;
     }
     if (!this.atWork(u, b, false)) return;
-    if (!b.solid && !isField(b.kind) && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
+    if (!b.solid && !isField(b.kind) && !isStreet(b.kind) && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
     if (!b.solid && !isOpen(b)) {
       const inTheWay = this.units.filter((o) => distanceTo(b, o.x, o.z) === 0);
       for (const o of inTheWay) if (!o.path.length) this.goTo(o, b, false);
@@ -1599,8 +1631,8 @@ export class World {
     }
     b.progress = Math.min(1, b.progress + effort / BUILDINGS[b.kind].work);
     // Walls come by the dozen; announcing each piece would bury everything else.
-    if (b.progress >= 1 && b.kind === 'bridge') this.solidify(b);
-    if (b.progress >= 1 && !isWall(b.kind)) this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good');
+    if (b.progress >= 1 && (b.kind === 'bridge' || isStreet(b.kind))) this.solidify(b);
+    if (b.progress >= 1 && !isLine(b.kind)) this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good');
   }
 
   private nextSite(u: Unit): void {

@@ -9,7 +9,8 @@ const TABS: { name: string; has: (r: Resource) => boolean }[] = [
   { name: 'All', has: () => true },
   { name: 'Food', has: isFood },
   { name: 'Materials', has: (r) => ['wood', 'stone', 'clay', 'bricks'].includes(r) },
-  { name: 'Crafts and metal', has: (r) => ['pottery', 'copper', 'gold'].includes(r) },
+  { name: 'Metal', has: (r) => ['copper', 'gold', 'vessels'].includes(r) },
+  { name: 'Crafts', has: (r) => ['pottery', 'cotton', 'cloth', 'beads', 'bangles', 'vessels', 'seals'].includes(r) },
 ];
 
 function Stepper({ value, step, max, label, onChange }: { value: number; step: number; max: number; label: string; onChange: (v: number) => void }) {

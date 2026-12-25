@@ -51,6 +51,15 @@ export class Sky {
   wet = 0;
   onThunder: (() => void) | null = null;
 
+  /** Shadows are drawn into a picture this wide. */
+  setShadowSize(size: number) {
+    const { shadow } = this.sun;
+    if (shadow.mapSize.x === size) return;
+    shadow.mapSize.set(size, size);
+    shadow.map?.dispose();
+    shadow.map = null;
+  }
+
   constructor(private seed: number) {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);

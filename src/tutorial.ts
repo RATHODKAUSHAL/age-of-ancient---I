@@ -63,7 +63,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'You are ready',
-    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. At a market house you sell goods for gold. Rocks with yellow veins hold gold too. Your goals are listed here from now on.',
+    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. The face beside your village name shows how happy people are; click it to see what they want. At a market house you sell goods for gold, and faraway cities ask for things you can make. Rocks with yellow veins hold gold too. Your goals are listed here from now on.',
   },
 ];
 

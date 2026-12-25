@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Game, type GameOptions } from '../Game';
 import { loadTextures } from '../render/photoTextures';
 import { LANDS, SITE_IDS, VALLEY } from '../sim/sites';
-import { type Place, readSave, setAsideSave, writeSetting } from '../storage';
+import { type Place, readSave, savedGraphics, setAsideSave, writeSetting } from '../storage';
 import { Hud } from './Hud';
 import { StartScreen } from './StartScreen';
 import { useHud } from './store';
@@ -74,7 +74,7 @@ function Village({ visit, onRestart, onLeave }: { visit: Visit; onRestart: () =>
   useEffect(() => {
     let instance: Game | null = null;
     let left = false;
-    void loadTextures().then(() => {
+    void loadTextures(savedGraphics()).then(() => {
       if (left) return;
       try {
         instance = startGame(host.current!, visit);

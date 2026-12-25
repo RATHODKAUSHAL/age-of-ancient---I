@@ -3,8 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { type BuildingKind } from '../sim/defs';
 import { noise } from '../sim/rng';
 import type { Building } from '../sim/world';
-import { photo, type TextureName } from './photoTextures';
+import type { Graphics } from '../storage';
+import { type BumpName, bump, photo, type TextureName } from './photoTextures';
 import { bricks, clods, soil, strokes, tint } from './textures';
+import { weather } from './weathering';
 
 /** Photographed surfaces, with a drawn one in case a picture is missing. */
 export function makeMaterials() {
@@ -12,12 +14,12 @@ export function makeMaterials() {
     new THREE.MeshLambertMaterial({ map: photo(name, scale) ?? spare(), color });
   const plain = () => strokes('#b8936a', 32, 62, false);
   return {
-    brick: real('brick', 0.55, () => bricks(17, 42, 52), '#fff0e4'),
-    mud: real('mud', 0.4, plain, '#fff2e0'),
-    plaster: real('plaster', 0.4, plain, '#fff6e6'),
-    mudbrick: real('mudbrick', 0.55, () => bricks(30, 34, 60), '#fff0dc'),
+    brick: weather(real('brick', 0.55, () => bricks(17, 42, 52), '#fff0e4')),
+    mud: weather(real('mud', 0.6, plain, '#fff4e6'), '#7a5334'),
+    plaster: weather(real('plaster', 0.4, plain, '#fff6e6')),
+    mudbrick: weather(real('mudbrick', 0.55, () => bricks(30, 34, 60), '#fff0dc')),
     paving: real('paving', 0.5, () => bricks(32, 26, 66), '#fff4e2'),
-    stone: real('stonewall', 0.6, () => bricks(32, 10, 60), '#fff6ea'),
+    stone: weather(real('stonewall', 0.6, () => bricks(32, 10, 60), '#fff6ea')),
     thatch: real('thatch', 0.6, () => strokes('#c9ad6c', 42, 66, true), '#fff0cc'),
     planks: real('planks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffe8cc'),
     roof: real('roofplanks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffd9b8'),
@@ -36,6 +38,34 @@ export function makeMaterials() {
 }
 export type Materials = ReturnType<typeof makeMaterials>;
 type Material = keyof Materials;
+
+/** Which surfaces have bumps, and how deep they are. */
+const BUMPY: Partial<Record<Material, [BumpName, number]>> = {
+  brick: ['brick-bump', 0.9], mud: ['mud-bump', 1.6], plaster: ['plaster-bump', 1.1], mudbrick: ['mudbrick-bump', 0.6], paving: ['paving-bump', 0.9],
+  stone: ['stonewall-bump', 0.9], thatch: ['thatch-bump', 1], planks: ['planks-bump', 1], roof: ['roofplanks-bump', 1],
+};
+/** Make the surfaces as fine as the player asked for. */
+export function refine(materials: Materials, graphics: Graphics) {
+  for (const [name, m] of Object.entries(materials) as [Material, THREE.MeshLambertMaterial][]) {
+    const bumpy = BUMPY[name];
+    if (bumpy) {
+      const [picture, depth] = bumpy;
+      if (graphics !== 'high') {
+        m.normalMap?.dispose();
+        m.normalMap = null;
+      } else if (!m.normalMap) {
+        m.normalMap = bump(picture);
+        if (m.normalMap && m.map) m.normalMap.repeat.copy(m.map.repeat);
+        m.normalScale.setScalar(depth);
+      }
+    }
+    if (m.defines) {
+      if (graphics === 'low') delete m.defines.STREAKS;
+      else if (m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) m.defines.STREAKS = 1;
+    }
+    m.needsUpdate = true;
+  }
+}
 
 const FACES = (w: number, h: number, d: number) => [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
 /** A box standing on height y, with its texture kept the same size on every face. */
@@ -86,6 +116,7 @@ export function heightOf(b: { kind: BuildingKind; level: number }): number {
   return {
     center: 4.4, bridge: 0.7, woodWall: 1.3, woodTower: 3.1, storehouse: 2.1, house: [1.7, 1.9, 2.6, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
     tradingYard: 1.6, guardhouse: 3.3, tower: 3.4, wall: 1.3, gate: 1.95, well: 1.3, granary: 2.3, greatBath: 1.8, market: 1.7, cattleShed: 1.5, temple: 3.2, windmill: 4,
+    cottonField: 0.5, weaver: 1.7, beadMaker: 1.6, shellCutter: 1.5, coppersmith: 1.7, sealCutter: 1.6, road: 0.1, drain: 0.1,
   }[b.kind];
 }
 
@@ -265,6 +296,36 @@ class Builder {
     }
     return model;
   }
+}
+
+/** The square top of one tile of street: worn paving with a kerb of bricks set on edge. */
+export function streetShape(drained: boolean): Partial<Record<'paving' | 'brick' | 'fertile', THREE.BufferGeometry>> {
+  const top = 0.045;
+  const flat = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
+  if (!drained) return { paving: flat(slab(1, 0.5, 1).translate(0, top - 0.25, 0)) };
+  // The drain runs along x. Brick covers lie over it, with a gap here and there to look inside and to clean it.
+  return {
+    paving: mergeGeometries([-1, 1].map((s) => slab(1, 0.5, 0.36).translate(0, top - 0.25, s * 0.32))),
+    // Wet dark mud. The black of the windows would light up at night.
+    fertile: flat(slab(1, 0.4, 0.28).translate(0, top - 0.215, 0)),
+    brick: mergeGeometries([
+      ...[-0.38, -0.13, 0.12].map((x) => slab(0.23, 0.05, 0.27).translate(x, top, 0)),
+      ...[-1, 1].map((s) => slab(1, 0.07, 0.06).translate(0, top, s * 0.165)),
+    ]),
+  };
+}
+
+/** A craftsman's house: a mud-brick room at the back and an open, shaded yard in front, where the work is done. */
+function workshop(b: Builder, w: number, d: number, shade: 'reeds' | string) {
+  b.box('paving', w, 0.36, d, 0, -0.3, 0);
+  b.box('mudbrick', w, 1.05, d * 0.42, 0, 0.06, -d * 0.29);
+  b.flatRoof('mudbrick', w, d * 0.42, 0, 1.11, -d * 0.29, 0.16);
+  b.opening('z', -w * 0.24, 0.08, -d * 0.075, 0.4, 0.72, true);
+  b.opening('x', -w / 2 - 0.01, 0.48, -d * 0.29, 0.28, 0.28);
+  b.box('mudbrick', 0.12, 0.4, d * 0.56, w / 2 - 0.06, 0.06, d * 0.2);
+  for (const x of [-w / 2 + 0.1, w / 2 - 0.1]) b.post(x, 0.06, d * 0.4, 0.86, 0.032);
+  if (shade === 'reeds') b.reeds(w * 0.98, d * 0.5, 0, 1.02, d * 0.16, 0.12);
+  else b.awning(shade, w * 0.96, d * 0.52, 0, 1.03, d * 0.17, 0.14);
 }
 
 function hut(b: Builder, w: number, d: number, look: number) {
@@ -826,6 +887,78 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
       box('water', 0.07, 0.02, b.d - 0.5, b.w / 2 - 0.23, 0.075, 0);
       break;
     }
+    case 'weaver': {
+      workshop(m, w, d, '#e9dcc0');
+      // A loom pegged out on the ground, and finished cloth drying on the roof.
+      for (const z of [0.12, 0.44]) m.post(-w * 0.02, 0.08, d * z, 0.05, 0.02);
+      for (let i = 0; i < 9; i++) m.colorBox(i % 3 ? '#b8322a' : '#f0e4c8', 0.085, 0.02, d * 0.34, -w * 0.1 + i * 0.087, 0.09, d * 0.28);
+      for (const z of [0.1, 0.46]) m.color('#7b5532', new THREE.CylinderGeometry(0.025, 0.025, 0.95, 6).rotateZ(Math.PI / 2).translate(w * 0.02, 0.11, d * z));
+      for (const x of [-0.42, 0.42]) m.post(w * x, 1.16, -d * 0.3, 0.55, 0.022);
+      m.color('#a57c50', new THREE.CylinderGeometry(0.012, 0.012, w * 0.84, 4).rotateZ(Math.PI / 2).translate(0, 1.68, -d * 0.3));
+      ['#b8322a', '#2f5f9c', '#e3b04a', '#7a3a5c'].forEach((color, i) => m.colorBox(color, 0.46, 0.42, 0.015, (i - 1.5) * 0.56, 1.26, -d * 0.3));
+      for (let i = 0; i < 4; i++) m.color('#f8f4ea', new THREE.IcosahedronGeometry(0.1, 1).translate(-w * 0.4 + (i % 2) * 0.13, 0.13 + (i > 1 ? 0.1 : 0), d * 0.36 + (i % 3) * 0.05));
+      break;
+    }
+    case 'beadMaker': {
+      workshop(m, w, d, 'reeds');
+      // The small oven that turns carnelian red, a bench with bow drills, and strings of beads.
+      m.color('#c9a27c', new THREE.SphereGeometry(0.24, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(-w * 0.36, 0.06, d * 0.3));
+      m.color('#ff8a2e', new THREE.SphereGeometry(0.075, 8, 6).scale(1, 0.8, 0.5).translate(-w * 0.36, 0.13, d * 0.3 + 0.22));
+      box('planks', 0.95, 0.06, 0.3, w * 0.08, 0.32, d * 0.28);
+      for (const x of [-0.4, 0.4]) box('mudbrick', 0.1, 0.27, 0.26, w * 0.08 + x, 0.06, d * 0.28);
+      for (let i = 0; i < 12; i++) m.color(['#c8402c', '#e07a3a', '#2f7f88'][i % 3], new THREE.CylinderGeometry(0.022, 0.022, 0.07, 7).rotateZ(Math.PI / 2).translate(w * 0.08 - 0.4 + i * 0.073, 0.41, d * 0.28 + (i % 2) * 0.07));
+      for (let k = 0; k < 3; k++) for (let i = 0; i < 9; i++) m.color(['#c8402c', '#f0e4c8', '#e3b04a'][(i + k) % 3], new THREE.IcosahedronGeometry(0.028, 0).translate(w * 0.12 + k * 0.3 + (i - 4) * 0.028, 0.84 - Math.cos((i - 4) * 0.36) * 0.16, -d * 0.06));
+      for (let i = 0; i < 6; i++) m.color('#b5563a', new THREE.IcosahedronGeometry(0.07, 0).translate(w * 0.34 + (i % 3) * 0.1, 0.11, d * 0.4 + Math.floor(i / 3) * 0.1 - 0.05));
+      break;
+    }
+    case 'shellCutter': {
+      workshop(m, w, d, 'reeds');
+      // A heap of shells, half-cut rings on a mat, and bangles threaded on a pole.
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4;
+        m.color(i % 2 ? '#f4e6d4' : '#e8c9b0', new THREE.ConeGeometry(0.075, 0.2, 7).rotateZ(1.2 + i).rotateY(a).translate(-w * 0.36 + Math.cos(a) * 0.05 * Math.sqrt(i), 0.12 + (i < 4 ? 0.09 : 0), d * 0.32 + Math.sin(a) * 0.05 * Math.sqrt(i)));
+      }
+      m.mat(w * 0.08, 0.06, d * 0.28, 0.8, 0.42);
+      for (let i = 0; i < 6; i++) m.color('#fbf3e4', new THREE.TorusGeometry(0.06, 0.016, 6, 14).rotateX(Math.PI / 2).translate(w * 0.08 - 0.28 + (i % 3) * 0.28, 0.1, d * 0.2 + Math.floor(i / 3) * 0.24));
+      for (const s of [-1, 1]) m.post(w * 0.36 + s * 0.24, 0.06, -d * 0.02, 0.5, 0.02);
+      m.color('#7b5532', new THREE.CylinderGeometry(0.02, 0.02, 0.52, 6).rotateZ(Math.PI / 2).translate(w * 0.36, 0.5, -d * 0.02));
+      for (let i = 0; i < 7; i++) m.color('#fbf3e4', new THREE.TorusGeometry(0.065, 0.014, 6, 14).rotateY(Math.PI / 2).translate(w * 0.36 + (i - 3) * 0.06, 0.46, -d * 0.02));
+      break;
+    }
+    case 'coppersmith': {
+      workshop(m, w, d, 'reeds');
+      // A glowing hearth with a clay nozzle, an anvil stone, and shining pots.
+      m.put('brick', scaleUv(new THREE.CylinderGeometry(0.27, 0.31, 0.26, 16), 3, 0.3).translate(-w * 0.34, 0.19, d * 0.24));
+      m.color('#ff7a22', new THREE.CylinderGeometry(0.2, 0.2, 0.03, 16).translate(-w * 0.34, 0.325, d * 0.24));
+      m.color('#a8532f', new THREE.ConeGeometry(0.06, 0.34, 8).rotateZ(-1.3).translate(-w * 0.34 + 0.34, 0.33, d * 0.24));
+      box('stone', 0.24, 0.24, 0.24, w * 0.04, 0.06, d * 0.3);
+      m.color('#d98a4a', new THREE.CylinderGeometry(0.11, 0.06, 0.09, 14).translate(w * 0.04, 0.35, d * 0.3));
+      for (let i = 0; i < 6; i++) m.color(i % 2 ? '#d98a4a' : '#c4743a', new THREE.LatheGeometry([[0.001, 0], [0.08, 0.01], [0.12, 0.08], [0.09, 0.15], [0.11, 0.18]].map(([r, h]) => new THREE.Vector2(r, h)), 14).translate(w * 0.24 + (i % 3) * 0.26 - 0.05, 0.06, d * (0.22 + Math.floor(i / 3) * 0.17)));
+      box('stone', 0.24, 0.45, 0.24, w * 0.34, 1.14, -d * 0.34);
+      break;
+    }
+    case 'sealCutter': {
+      workshop(m, w, d, '#2f7f88');
+      // Square seals with a boss on a bench, one large one as the sign of the house.
+      box('planks', 0.8, 0.05, 0.28, 0, 0.32, d * 0.28);
+      for (const x of [-0.33, 0.33]) box('mudbrick', 0.09, 0.27, 0.24, x, 0.06, d * 0.28);
+      for (let i = 0; i < 5; i++) m.colorBox(i % 2 ? '#efe6d2' : '#d9cdb4', 0.1, 0.035, 0.1, (i - 2) * 0.15, 0.37, d * 0.28);
+      m.colorBox('#efe6d2', 0.42, 0.42, 0.06, w * 0.2, 0.5, -d * 0.055);
+      for (const [x, y, sw, sh] of [[0, 0.17, 0.22, 0.09], [-0.08, 0.07, 0.035, 0.12], [0.08, 0.07, 0.035, 0.12], [0.13, 0.24, 0.07, 0.07], [0.17, 0.31, 0.02, 0.08], [-0.1, 0.33, 0.03, 0.05], [-0.03, 0.33, 0.05, 0.03], [0.05, 0.33, 0.03, 0.05]]) m.colorBox('#8a7350', sw, sh, 0.02, w * 0.2 + x, 0.5 + y, -d * 0.055 + 0.035);
+      m.pot(-w * 0.38, d * 0.4, 0.7, 0.06);
+      break;
+    }
+    case 'road':
+    case 'drain':
+      for (const [name, g] of Object.entries(streetShape(b.kind === 'drain'))) m.put(name as Material, g);
+      break;
+    case 'cottonField':
+      box(b.fertile ? 'tilledRich' : 'tilled', b.w - 0.24, 0.4, b.d - 0.24, 0, -0.33, 0);
+      for (const s of [-1, 1]) {
+        box('soil', b.w - 0.02, 0.3, 0.13, 0, -0.18, s * (b.d / 2 - 0.08));
+        box('soil', 0.13, 0.3, b.d - 0.1, s * (b.w / 2 - 0.08), -0.18, 0);
+      }
+      break;
     case 'garden':
       box(b.fertile ? 'fertile' : 'soil', b.w - 0.15, 0.4, b.d - 0.15, 0, -0.31, 0);
       for (const s of [-1, 1]) {

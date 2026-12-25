@@ -1,3 +1,4 @@
+import { STREET_PACE } from './defs';
 import { type GameMap, isWalkable, tileAt } from './map';
 
 export interface Point {
@@ -5,6 +6,9 @@ export interface Point {
   z: number;
 }
 
+/** How far from the straight way someone looks for a street. */
+const DETOUR = 6;
+const STREET_COST = 1 / STREET_PACE;
 const DIAGONAL = Math.SQRT2;
 /** Clearance kept from obstacles when a path is straightened. */
 const CLEARANCE = 0.28;
@@ -72,7 +76,8 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
   const goal = tileAt(map, to.x, to.z);
   if (start < 0 || goal < 0 || blocked[start] || blocked[goal]) return null;
   if (region[start] !== region[goal]) return null;
-  if (hasClearLine(map, from, to)) return [{ ...to }];
+  const streets = streetsNear(map, from, to);
+  if (!streets && hasClearLine(map, from, to)) return [{ ...to }];
 
   if (scratch.g.length !== size * size) scratch = makeScratch(size * size);
   const { g, f, parent, seen, closed } = scratch;
@@ -83,7 +88,7 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
   const heuristic = (x: number, z: number) => {
     const dx = Math.abs(x - gx);
     const dz = Math.abs(z - gz);
-    return dx + dz + (DIAGONAL - 2) * Math.min(dx, dz);
+    return (dx + dz + (DIAGONAL - 2) * Math.min(dx, dz)) * (streets ? STREET_COST : 1);
   };
 
   seen[start] = run;
@@ -109,7 +114,7 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
         if (blocked[n] || closed[n] === run) continue;
         // Never squeeze diagonally between or around obstacle corners.
         if (dx && dz && (blocked[cz * size + nx] || blocked[nz * size + cx])) continue;
-        const cost = g[cur] + (dx && dz ? DIAGONAL : 1);
+        const cost = g[cur] + (dx && dz ? DIAGONAL : 1) * (streets?.[n] ? STREET_COST : 1);
         if (seen[n] === run && cost >= g[n]) continue;
         seen[n] = run;
         g[n] = cost;
@@ -128,15 +133,42 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
   }
   points.push({ ...from });
   points.reverse();
-  return straighten(map, points);
+  return straighten(map, points, streets);
 }
 
-function straighten(map: GameMap, points: Point[]): Point[] {
+/** The streets, if any lie between the two places. Short walks do not bother with them. */
+function streetsNear({ size, paved }: GameMap, a: Point, b: Point): Uint8Array | null {
+  if (!paved || Math.abs(a.x - b.x) + Math.abs(a.z - b.z) < 5) return null;
+  const right = Math.min(size - 1, Math.floor(Math.max(a.x, b.x)) + DETOUR);
+  const bottom = Math.min(size - 1, Math.floor(Math.max(a.z, b.z)) + DETOUR);
+  for (let z = Math.max(0, Math.floor(Math.min(a.z, b.z)) - DETOUR); z <= bottom; z++) {
+    for (let x = Math.max(0, Math.floor(Math.min(a.x, b.x)) - DETOUR); x <= right; x++) if (paved[z * size + x]) return paved;
+  }
+  return null;
+}
+
+/** Seconds matter, not steps: how long a straight walk takes when streets are faster. */
+function effort(size: number, streets: Uint8Array, a: Point, b: Point): number {
+  const long = Math.hypot(b.x - a.x, b.z - a.z);
+  const steps = Math.max(1, Math.ceil(long / 0.25));
+  let quick = 0;
+  for (let s = 0; s < steps; s++) {
+    const t = (s + 0.5) / steps;
+    if (streets[Math.floor(a.z + (b.z - a.z) * t) * size + Math.floor(a.x + (b.x - a.x) * t)]) quick++;
+  }
+  return long * (1 - (quick / steps) * (1 - STREET_COST));
+}
+
+function straighten(map: GameMap, points: Point[], streets: Uint8Array | null): Point[] {
+  // How long the way so far takes, so that no short cut leaves a street for nothing.
+  const spent = [0];
+  if (streets) for (let k = 1; k < points.length; k++) spent.push(spent[k - 1] + effort(map.size, streets, points[k - 1], points[k]));
+  const better = (i: number, k: number) => !streets || effort(map.size, streets, points[i], points[k]) <= spent[k] - spent[i] + 0.05;
   const out: Point[] = [];
   let i = 0;
   while (i < points.length - 1) {
     let next = i + 1;
-    while (next + 1 < points.length && hasClearLine(map, points[i], points[next + 1])) next++;
+    while (next + 1 < points.length && better(i, next + 1) && hasClearLine(map, points[i], points[next + 1])) next++;
     out.push(points[next]);
     i = next;
   }

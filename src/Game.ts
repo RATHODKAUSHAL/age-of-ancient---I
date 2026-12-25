@@ -13,12 +13,13 @@ import { Ground, Meadow } from './render/scenery';
 import { Sky } from './render/Sky';
 import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
-import { ANIMALS, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isWall, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
+import { ANIMALS, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isStreet, isWall, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
 import { hourOf, seasonAt } from './sim/climate';
 import { CORE_OFFSET, Terrain } from './sim/map';
 import type { SiteId } from './sim/sites';
 import { catchOf } from './sim/wildlife';
-import { type SavedGame, writeSave, writeSetting } from './storage';
+import { type Graphics, type SavedGame, writeSave, writeSetting } from './storage';
+import { loadTextures } from './render/photoTextures';
 import { distanceTo, isField, TICKS_PER_SECOND, type SellRule, type Unit, type WorkTarget, World } from './sim/world';
 import { CHAPTERS } from './story/chapters';
 import { SITES } from './story/sites';
@@ -61,6 +62,13 @@ export interface GameOptions {
   site?: SiteId;
 }
 
+/** `sharpness` is the most screen dots drawn per dot of the page, `rest` how many frames one picture of the shadows lasts. */
+const QUALITY: Record<Graphics, { sharpness: number; shadow: number; rest: number }> = {
+  low: { sharpness: 0.75, shadow: 1024, rest: 3 },
+  medium: { sharpness: 1.5, shadow: 2048, rest: 2 },
+  high: { sharpness: 2, shadow: 3072, rest: 2 },
+};
+
 /** Joins the simulation, the renderer and the player's input. */
 export class Game {
   readonly world: World;
@@ -80,7 +88,7 @@ export class Game {
   /** Camera travel since the lessons began. */
   private looked = 0;
   private lastView = new THREE.Vector3();
-  private heard = { notice: 0, raid: 'quiet', trading: false, angry: new Set<number>() };
+  private heard = { notice: 0, asked: 0, raid: 'quiet', trading: false, angry: new Set<number>() };
   private water = 0;
   private animals: AnimalView;
   private meadow: Meadow;
@@ -103,7 +111,8 @@ export class Game {
   private placing: BuildingKind | null = null;
   private pointer: Pixel | null = null;
   private speed = 1;
-  private shadowFrame = false;
+  private shadowFrame = 0;
+  private shadowRest = 2;
   private lastIdle = 0;
   private reached: Set<string>;
   private caravan: CaravanView;
@@ -126,7 +135,6 @@ export class Game {
     private options: GameOptions,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers, undefined, options.site);
@@ -158,6 +166,7 @@ export class Game {
     this.nodes.onFall = (n) => this.sound.play('fall', this.placeOf(n.x, n.z));
     this.tutorial = new Tutorial(options.autosave && !options.saved);
     this.heard.notice = this.world.notices.at(-1)?.id ?? 0;
+    this.heard.asked = this.world.city.state.asked;
     this.ghost = new Ghost(this.ground);
     this.caravan = new CaravanView(this.ground);
     this.outline = new THREE.LineLoop(
@@ -207,6 +216,7 @@ export class Game {
     const choices = preferences();
     this.sky.dayAndNight = choices.dayAndNight;
     this.sky.weather = choices.weather;
+    this.applyGraphics(choices.graphics);
     useHud.setState({ ...choices, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.bindInput();
@@ -227,6 +237,7 @@ export class Game {
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
     this.buildings.dispose();
+    this.ground.dispose();
     this.view.dispose();
     this.raiderView.dispose();
     this.animals.dispose();
@@ -293,6 +304,25 @@ export class Game {
     writeSetting('weather', on ? 'on' : 'off');
     this.sky.weather = on;
     useHud.setState({ weather: on });
+  }
+
+  setGraphics(graphics: Graphics) {
+    writeSetting('graphics', graphics);
+    useHud.setState({ graphics });
+    // The finer pictures are fetched only when somebody wants them.
+    void loadTextures(graphics).then(() => {
+      if (!this.listeners.signal.aborted && useHud.getState().graphics === graphics) this.applyGraphics(graphics);
+    });
+  }
+
+  private applyGraphics(graphics: Graphics) {
+    const { sharpness, shadow, rest } = QUALITY[graphics];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio * Math.min(1, sharpness), sharpness));
+    this.shadowRest = rest;
+    this.sky.setShadowSize(shadow);
+    this.ground.setGraphics(graphics);
+    this.meadow.setGraphics(graphics);
+    this.buildings.setGraphics(graphics);
   }
 
   /** The game waits while the menu or a chapter is open. */
@@ -364,6 +394,8 @@ export class Game {
     if (raid !== heard.raid && raid !== 'quiet') sound.play('horn');
     else if (trading && !heard.trading) sound.play('traders');
     else if (latest && latest.id > heard.notice) sound.play(latest.tone);
+    else if (world.city.state.asked > heard.asked) sound.play('info');
+    heard.asked = world.city.state.asked;
     heard.raid = raid;
     heard.trading = trading;
     heard.notice = latest?.id ?? heard.notice;
@@ -403,6 +435,12 @@ export class Game {
   setRule(rule: SellRule | null) {
     if (this.inspected?.type === 'building') this.world.issue({ type: 'rule', id: this.inspected.id, rule });
     this.sound.play('click');
+  }
+
+  /** Send a faraway place what it asked for. */
+  answer(id: number) {
+    this.world.issue({ type: 'answer', id });
+    this.sound.play('coins');
   }
 
   slaughter() {
@@ -559,6 +597,7 @@ export class Game {
     this.animals.update(this.world.wildlife.animals, alpha, moving, window);
     this.meadow.update(this.world.buildings, window);
     this.ground.flow(moving, this.world.flood);
+    this.ground.tread(moving, this.world.units, this.world.buildings);
     this.sound.ambience(dt, this.water, speed ? this.sky.wet : 0, this.sky.night);
     this.looked += this.lastView.distanceTo(this.lastView.clone().set(this.rig.target.x, this.rig.zoomed, this.rig.target.z));
     this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
@@ -576,8 +615,8 @@ export class Game {
     this.marker.scale.setScalar(1.4 - t * 0.9);
     this.marker.material.opacity = Math.max(0, 1 - t);
     // Shadows at half rate look the same and nearly halve the drawing work.
-    this.shadowFrame = !this.shadowFrame;
-    this.renderer.shadowMap.needsUpdate = this.shadowFrame;
+    this.shadowFrame = (this.shadowFrame + 1) % this.shadowRest;
+    this.renderer.shadowMap.needsUpdate = !this.shadowFrame;
     this.renderer.render(this.scene, this.rig.camera);
 
     this.saveTimer += dt;
@@ -627,17 +666,18 @@ export class Game {
       return;
     }
     const { placing, world } = this;
-    const tiles = isWall(placing) && this.lineStart ? wallLine(this.lineStart, tile) : [tile];
+    const tiles = isLine(placing) && this.lineStart ? wallLine(this.lineStart, tile) : [tile];
     const problem = world.placementProblem(placing, tile.x, tile.z);
     const spots = tiles.map((t) => ({ ...world.footprint(placing, t.x, t.z), ok: !world.placementProblem(placing, t.x, t.z) }));
     this.ghost.show(placing, spots);
     const { w, d } = BUILDINGS[placing];
     let note = problem ?? '';
-    if (isWall(placing) && this.lineStart) {
+    if (isLine(placing) && this.lineStart) {
+      const unit = isWall(placing) ? 'block' : 'tile';
       const count = spots.filter((s) => s.ok).length;
       const [[resource, each]] = Object.entries(BUILDINGS[placing].cost) as [Resource, number][];
       const price = count * each;
-      note = `${count} ${count === 1 ? 'block' : 'blocks'}: ${price} ${resource}${shortOf(world.stock, { [resource]: price }).length ? ', more than you have' : ''}`;
+      note = `${count} ${count === 1 ? unit : `${unit}s`}: ${price} ${resource}${shortOf(world.stock, { [resource]: price }).length ? ', more than you have' : ''}`;
     }
     if (!note && !BUILDINGS[this.placing].floodproof && this.world.inFloodZone({ ...tile, w, d })) {
       note = isField(this.placing) ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
@@ -684,7 +724,7 @@ export class Game {
         what = { resource: catchOf(a.kind), amount: a.amount, warning: !a.dead && ANIMALS[a.kind].damage ? 'Fights back: send 3 or more' : undefined };
       } else {
         const crop = world.buildings.get(id)?.crop;
-        if (crop?.stage === 'ripe') what = { resource: 'food', amount: crop.food };
+        if (crop?.stage === 'ripe') what = { resource: CROPS[world.buildings.get(id)!.kind]?.gives ?? 'food', amount: crop.food };
       }
     } else if (this.selected.size === 1) {
       const u = world.getUnit([...this.selected][0]);
@@ -759,6 +799,9 @@ export class Game {
       season: seasonAt(world.seconds),
       wet: Math.round(this.sky.wet * 4) / 4,
       hungry: world.hungry,
+      happiness: Math.round(world.city.state.happiness),
+      needs: world.city.needs.map((n) => ({ ...n, met: Math.round(n.met * 100) / 100 })),
+      requests: world.city.state.requests.map(({ until, ...r }) => ({ ...r, seconds: Math.max(0, Math.ceil((until - world.tick) / TICKS_PER_SECOND)) })),
       copperTools: world.copperTools,
       seconds: Math.floor(world.seconds),
       speed: this.speed,
@@ -794,6 +837,10 @@ export class Game {
       goal('Raise 3 mud-brick houses', all.filter((b) => b.kind === 'house' && b.level >= 2).length >= 3),
       goal('Fire 10 pots', world.stock.pottery >= 10),
       goal('Make 3 trades', world.trades >= 3),
+      goal('Reach 75% happiness with 15 people', world.units.length >= 15 && world.city.state.happiness >= 75),
+      goal('Answer 3 requests from afar', world.city.state.answered >= 3),
+      goal('Lay 20 tiles of street', all.filter((b) => isStreet(b.kind) && b.progress >= 1).length >= 20),
+      goal('Weave 10 cloth', world.stock.cloth >= 10),
       goal('Raise a courtyard house', all.some((b) => b.level === 3)),
       goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length >= 4),
       goal('Beat a raid without losing goods', world.raids.state.beaten >= 1),
@@ -818,7 +865,7 @@ export class Game {
       const p = this.localPoint(e);
       this.pointer = p;
       if (this.placing && (e.button === 0 || e.button === 2)) {
-        if (e.button === 0 && isWall(this.placing)) {
+        if (e.button === 0 && isLine(this.placing)) {
           canvas.setPointerCapture(e.pointerId);
           this.lineStart = this.ghostTile(this.placing);
         } else if (e.button === 0) this.placeBuilding(e.shiftKey);
@@ -1087,7 +1134,7 @@ export class Game {
     const target = this.targetAt(p);
     const hit = this.ground.pick(this.rayAt(p));
     const crossing = target?.type === 'building' ? this.world.buildings.get(target.id) : undefined;
-    if (target && !(crossing?.kind === 'bridge' && crossing.progress >= 1 && crossing.hp >= 100)) {
+    if (target && !(crossing && (crossing.kind === 'bridge' || isStreet(crossing.kind)) && crossing.progress >= 1 && crossing.hp >= 100)) {
       this.world.issue({ type: 'work', unitIds, target: target.type, id: target.id });
       const box = this.boundsOf(target)!;
       this.showMarker((box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2);

@@ -119,6 +119,8 @@ export const TOPICS: Topic[] = [
       'True in this game: brick proportions, courtyard houses, wells, the Great Bath, crops in river mud, copper and pottery trade, ox carts, bangles, and wild elephants, tigers and other animals, many of which appear on seals. Lions are less certain.',
       'Not certain: horses. The game has horsemen, but bones that are surely of horses are rare and debated at Indus sites, and no seal shows one.',
       'Farming: at Kalibangan a field from before the great cities was found with furrows crossing at right angles. The fields in this game look like it.',
+      'Goods: cotton cloth, beads, shell bangles, copper pots and seals were all made in Indus towns. A few threads of cotton dyed red with madder were found at Mohenjo-daro, stuck to a silver pot. Bead makers used carnelian and agate, which came from special places; here any stone will do.',
+      'Streets: in Mohenjo-daro waste water ran from the houses into drains along the streets, mostly covered with bricks and with openings for cleaning. Seals did mark goods, but that a seal raised the price is our idea. So are the requests: Dilmun, Magan and Ur did trade with the Indus region, but what they asked for in words is lost.',
       'Made up: the windmill. Nothing like it is known from the Indus cities. The great round granary and the temple are imagined too: no building has been found that was certainly a temple. Gold was used for jewellery, but it did not lie beside every village, and nobody paid with it.',
       'Made up: raiders and battles, all names and characters, how long things take, and what people said. Archaeologists have found no clear signs of a great war.',
     ],
@@ -133,5 +135,9 @@ export const SOURCES: { title: string; url: string }[] = [
   { title: 'Wikipedia: Lothal', url: 'https://en.wikipedia.org/wiki/Lothal' },
   { title: 'Harappa.com: the ploughed field at Kalibangan', url: 'https://www.harappa.com/blog/worlds-earliest-known-ploughed-field' },
   { title: 'Wikipedia: Meluhha', url: 'https://en.wikipedia.org/wiki/Meluhha' },
+  { title: 'Harappa.com: street drains of Mohenjo-daro', url: 'https://www.harappa.com/blog/mohenjo-daro-street-drains' },
+  { title: 'Wikipedia: sanitation of the Indus Valley Civilisation', url: 'https://en.wikipedia.org/wiki/Sanitation_of_the_Indus_Valley_Civilisation' },
+  { title: 'Indian Culture portal: textiles in the ancient period', url: 'https://indianculture.gov.in/textiles-and-fabrics-of-india/history' },
+  { title: 'Wikipedia: Indus–Mesopotamia relations', url: 'https://en.wikipedia.org/wiki/Indus%E2%80%93Mesopotamia_relations' },
   { title: 'Harappa.com: questions about daily life', url: 'https://www.harappa.com/category/questions/daily-life' },
 ];

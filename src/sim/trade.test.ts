@@ -53,6 +53,8 @@ describe('pottery', () => {
 describe('trade', () => {
   it.each([1, 5, 7, 42, 2600])('brings every kind of trader in turn (seed %i)', (seed) => {
     const { world } = withYard(seed);
+    // Seven visits take long enough for raiders to come and wreck the yard.
+    world.issue({ type: 'raids', on: false });
     const seen = new Set<string>();
     for (let visit = 0; visit < TRADERS.length; visit++) {
       until(world, 200, () => world.caravan?.phase === 'trading');

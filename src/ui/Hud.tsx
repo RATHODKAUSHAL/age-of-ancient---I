@@ -2,11 +2,12 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { type Game, SPEEDS } from '../Game';
 import { SEASON_NAMES } from '../sim/climate';
 import {
-  BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, type FighterKind, FLOOD, GUARD_KINDS, GUARDS, HERD, HOMES, type HouseLevel, HOUSES,
-  isWall, MENU_NAMES, RECIPES, RESOURCE_NAMES, RESOURCES, type Resource, shortOf, type Stock, VILLAGER, WORKPLACE_SLOTS, YEAR,
+  BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, FINE_GOODS, type FighterKind, FLOOD, GUARD_KINDS, GUARDS, HERD, HOMES, type HouseLevel, HOUSES,
+  isLine, MENU_NAMES, RECIPES, RESOURCE_NAMES, RESOURCES, type Resource, shortOf, type Stock, VILLAGER, WORKPLACE_SLOTS, YEAR,
 } from '../sim/defs';
 import { SITES } from '../story/sites';
 import { LESSONS } from '../tutorial';
+import { Mood, Needs, Requests } from './City';
 import { iconUrl, menuIconUrl, peopleIconUrl, skyIconUrl } from './icons';
 import { MainMenu } from './MainMenu';
 import { Market } from './Market';
@@ -56,6 +57,7 @@ export function Hud({ game, onRestart, onLeave }: { game: Game; onRestart: () =>
     <div className="hud" onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
       <div className="left">
         <Badge game={game} />
+        <Requests game={game} />
         <Guide game={game} />
         <RaidButton game={game} />
         <TradersButton game={game} />
@@ -88,7 +90,7 @@ function Badge({ game }: { game: Game }) {
     <header className="badge">
       <img className="portrait" src={game.thumbnails.center} alt="" />
       <div>
-        <h1>{place === 'valley' ? 'Valley village' : SITES[place].name}</h1>
+        <div className="title"><h1>{place === 'valley' ? 'Valley village' : SITES[place].name}</h1><Mood /></div>
         <p className={people >= housing ? 'short' : ''} title="People and homes"><img className="icon" src={peopleIconUrl('villager')} alt="" />{people} of {housing} homes filled</p>
         <div className="row">
           <button className="small" onClick={() => game.openMenu(useHud.getState().saving === 'off' ? 'settings' : 'story')}>☰ Menu</button>
@@ -100,11 +102,14 @@ function Badge({ game }: { game: Game }) {
   );
 }
 
+/** Fine goods take up room only when there are some. */
+const isShown = (r: Resource, amount: number) => amount > 0 || !(FINE_GOODS as readonly Resource[]).includes(r);
+
 function Goods() {
   const { stock, hungry } = useHudFields('stock', 'hungry');
   return (
     <div className="goods-strip" role="group" aria-label="Goods in store">
-      {RESOURCES.map((r) => (
+      {RESOURCES.filter((r) => isShown(r, stock[r])).map((r) => (
         <span key={r} className={r === 'food' && hungry ? 'stat short' : 'stat'} title={RESOURCE_NAMES[r]}>
           <Icon resource={r} />
           <b>{stock[r]}</b>
@@ -176,6 +181,8 @@ function TradersButton({ game }: { game: Game }) {
 /** The tutorial for new players, and after that the goals. */
 function Guide({ game }: { game: Game }) {
   const step = useHud((s) => s.lesson);
+  const asking = useHud((s) => s.needsOpen);
+  if (asking) return <Needs />;
   if (step === null) return <Goals />;
   const { title, text, done } = LESSONS[step];
   return (
@@ -228,7 +235,7 @@ function Panel({ game }: { game: Game }) {
         <div className="info">
           <h2>Place: {BUILDINGS[placing].name}</h2>
           <p className={placingNote ? 'note' : ''}>{placingNote || BUILDINGS[placing].about}</p>
-          <p>{isWall(placing) ? 'Click to add blocks one by one, or drag to draw a row.' : <>Click to build. <kbd>Shift</kbd> keeps going.</>} Right-click ends.</p>
+          <p>{isLine(placing) ? 'Click to add one at a time, or drag to draw a row.' : <>Click to build. <kbd>Shift</kbd> keeps going.</>} Right-click ends.</p>
         </div>
       </section>
     );
@@ -355,7 +362,7 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
     lines.push({
       sow: `Being sown: ${Math.floor(b.crop.progress * 100)}%.`,
       grow: `Growing: ${Math.floor(b.crop.progress * 100)}%.`,
-      ripe: `Ripe: ${b.crop.food} of ${crop.food} grain left.`,
+      ripe: `Ripe: ${b.crop.food} of ${crop.food} ${crop.gives ? RESOURCE_NAMES[crop.gives] : 'grain'} left.`,
     }[b.crop.stage]);
     if (b.fertile) lines.push('Flood soil: grows faster.');
   }

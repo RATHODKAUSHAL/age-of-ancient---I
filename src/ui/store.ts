@@ -2,9 +2,10 @@ import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { Season } from '../sim/climate';
 import { type BuildingKind, type BuildMenuName, START, type Stock } from '../sim/defs';
-import { type Place, readSetting, type Setting, writeSetting } from '../storage';
+import { type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
 import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
 import { type Channel, savedVolume } from '../audio/Sound';
+import type { Need, Request } from '../sim/city';
 import type { Building, Caravan, Notice } from '../sim/world';
 
 export type MenuPage = 'story' | 'settings' | 'controls' | 'music' | 'indus' | 'developer';
@@ -34,11 +35,17 @@ interface HudState {
   wet: number;
   dayAndNight: boolean;
   weather: boolean;
+  graphics: Graphics;
   stock: Stock;
   people: number;
   housing: number;
   idle: number;
   hungry: boolean;
+  needsOpen: boolean;
+  /** From 0 to 100, and what it is made of. */
+  happiness: number;
+  needs: Need[];
+  requests: (Omit<Request, 'until'> & { seconds: number })[];
   copperTools: boolean;
   seconds: number;
   fps: number;
@@ -80,6 +87,7 @@ export const preferences = () => ({
   showFps: readSetting('fps') === 'on',
   dayAndNight: readSetting('day') !== 'off',
   weather: readSetting('weather') !== 'off',
+  graphics: savedGraphics(),
 });
 
 export const useHud = create<HudState>(() => ({
@@ -95,6 +103,10 @@ export const useHud = create<HudState>(() => ({
   housing: 0,
   idle: 0,
   hungry: false,
+  needsOpen: false,
+  happiness: 60,
+  needs: [],
+  requests: [],
   copperTools: false,
   seconds: 0,
   fps: 0,
@@ -145,6 +157,7 @@ export interface Choices {
   setShowFps(on: boolean): void;
   setDayAndNight(on: boolean): void;
   setWeather(on: boolean): void;
+  setGraphics(graphics: Graphics): void;
 }
 
 const remember = (name: Setting, on: boolean) => writeSetting(name, on ? 'on' : 'off');
@@ -179,5 +192,9 @@ export const LATER: Choices = {
   setWeather(weather) {
     remember('weather', weather);
     useHud.setState({ weather });
+  },
+  setGraphics(graphics) {
+    writeSetting('graphics', graphics);
+    useHud.setState({ graphics });
   },
 };

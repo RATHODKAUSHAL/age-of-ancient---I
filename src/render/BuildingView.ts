@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, type BuildingKind, CROPS, isWall } from '../sim/defs';
+import { BUILDINGS, type BuildingKind, CROPS, isLine } from '../sim/defs';
 import { noise } from '../sim/rng';
 import { type Building, isField, type World } from '../sim/world';
 import type { Ground } from './scenery';
-import { buildModel, heightOf, makeMaterials, SAILS_AT, sails, stoneWallShape, woodWallShape } from './buildingModels';
+import type { Graphics } from '../storage';
+import { buildModel, heightOf, makeMaterials, refine, SAILS_AT, sails, stoneWallShape, streetShape, woodWallShape } from './buildingModels';
 import { paint, tint } from './textures';
 
 /** A few stalks with heavy golden ears. */
@@ -26,6 +27,14 @@ function flowers(): THREE.BufferGeometry {
   ]);
 }
 
+/** A cotton bush with open bolls. */
+function cotton(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tint(new THREE.IcosahedronGeometry(0.15, 1).scale(1, 0.95, 1).translate(0, 0.17, 0), '#6f8a42'),
+    ...[[0.1, 0.3, 0.05], [-0.09, 0.28, 0.08], [0.02, 0.34, -0.06], [-0.05, 0.2, 0.14], [0.13, 0.19, -0.05]].map(([x, y, z]) => tint(new THREE.IcosahedronGeometry(0.052, 0).translate(x, y, z), '#ffffff')),
+  ]);
+}
+
 const MAX_WALLS = 1500;
 const MAX_FIRES = 80;
 /** Where a fire burns at night: a share of the width, and steps in front of the building. */
@@ -42,7 +51,7 @@ export class BuildingView {
   private glow: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private flames: THREE.InstancedMesh;
   private materials = makeMaterials();
-  private plants = { farm: wheat(), garden: flowers() };
+  private plants = { farm: wheat(), garden: flowers(), cottonField: cotton() };
   private mill = sails();
   private hammer = new THREE.SpriteMaterial({
     depthTest: false,
@@ -67,6 +76,46 @@ export class BuildingView {
     wall: { mesh: new THREE.InstancedMesh(stoneWallShape(), this.materials.stone, MAX_WALLS), key: '' },
     woodWall: { mesh: new THREE.InstancedMesh(woodWallShape(), this.materials.planks, MAX_WALLS), key: '' },
   };
+  /** So are finished streets. Each is one or a few meshes, one for each material. */
+  private streets = {
+    road: { meshes: this.streetMeshes(false), key: '' },
+    drain: { meshes: this.streetMeshes(true), key: '' },
+  };
+
+  private streetMeshes(drained: boolean): THREE.InstancedMesh[] {
+    return Object.entries(streetShape(drained)).map(([name, shape]) => {
+      const mesh = new THREE.InstancedMesh(shape, this.materials[name as 'paving'], MAX_WALLS);
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      this.group.add(mesh);
+      return mesh;
+    });
+  }
+
+  private updateStreets(plain: Building[]) {
+    for (const kind of ['road', 'drain'] as const) {
+      const mine = plain.filter((b) => b.kind === kind).slice(0, MAX_WALLS);
+      // A new neighbour of any kind can turn the drain.
+      const key = plain.filter((b) => b.kind === 'drain' || b.kind === kind).map((b) => b.id).join();
+      const { meshes } = this.streets[kind];
+      if (key === this.streets[kind].key) continue;
+      this.streets[kind].key = key;
+      const drained = (x: number, z: number) => (this.world.streetAt(x, z) === 2 ? 1 : 0);
+      const matrix = new THREE.Matrix4();
+      mine.forEach((b, i) => {
+        const across = drained(b.x, b.z - 1) + drained(b.x, b.z + 1) > drained(b.x - 1, b.z) + drained(b.x + 1, b.z);
+        if (across && kind === 'drain') matrix.makeRotationY(Math.PI / 2);
+        else matrix.identity();
+        matrix.setPosition(b.x + 0.5, this.baseHeight(b), b.z + 0.5);
+        for (const mesh of meshes) mesh.setMatrixAt(i, matrix);
+      });
+      for (const mesh of meshes) {
+        mesh.count = mine.length;
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+  }
 
   constructor(
     private world: World,
@@ -101,12 +150,17 @@ export class BuildingView {
     }
   }
 
+  setGraphics(graphics: Graphics) {
+    refine(this.materials, graphics);
+  }
+
   private isPlainWall(b: Building): boolean {
-    return isWall(b.kind) && b.progress >= 1 && b.hp >= 100;
+    return isLine(b.kind) && b.progress >= 1 && b.hp >= 100;
   }
 
   private updateWalls() {
     const plain = [...this.world.buildings.values()].filter((b) => this.isPlainWall(b));
+    this.updateStreets(plain);
     const matrix = new THREE.Matrix4();
     for (const kind of ['wall', 'woodWall'] as const) {
       const mine = plain.filter((b) => b.kind === kind).slice(0, MAX_WALLS);
@@ -179,6 +233,7 @@ export class BuildingView {
   dispose() {
     for (const m of [...Object.values(this.materials), this.hammer]) {
       (m as THREE.MeshLambertMaterial).map?.dispose();
+      (m as THREE.MeshLambertMaterial).normalMap?.dispose();
       m.dispose();
     }
     for (const p of Object.values(this.plants)) p.dispose();
@@ -295,10 +350,10 @@ export class BuildingView {
     root.add(model, plot, badge);
     let crops: THREE.InstancedMesh | undefined;
     if (isField(b.kind)) {
-      const spacing = b.kind === 'farm' ? { x: 0.33, z: 0.45 } : { x: 0.42, z: 0.42 };
+      const spacing = b.kind === 'farm' ? { x: 0.33, z: 0.45 } : b.kind === 'cottonField' ? { x: 0.44, z: 0.5 } : { x: 0.42, z: 0.42 };
       const cols = Math.floor((b.w - 0.3) / spacing.x);
       const rows = Math.floor((b.d - 0.3) / spacing.z) + 1;
-      crops = new THREE.InstancedMesh(this.plants[b.kind as 'farm' | 'garden'], this.materials.crop.clone(), rows * cols);
+      crops = new THREE.InstancedMesh(this.plants[b.kind as 'farm' | 'garden' | 'cottonField'], this.materials.crop.clone(), rows * cols);
       const matrix = new THREE.Matrix4();
       for (let i = 0; i < rows * cols; i++) {
         const row = Math.floor(i / cols);

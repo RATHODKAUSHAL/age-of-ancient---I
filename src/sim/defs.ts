@@ -1,5 +1,5 @@
 /** All balance numbers live here. Times are in seconds, rates in units per second. */
-export const RESOURCES = ['food', 'fish', 'meat', 'milk', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper', 'gold'] as const;
+export const RESOURCES = ['food', 'fish', 'meat', 'milk', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper', 'gold', 'cotton', 'cloth', 'beads', 'bangles', 'vessels', 'seals'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Stock = Record<Resource, number>;
 export type Cost = Partial<Stock>;
@@ -8,7 +8,10 @@ export const FOODS = ['food', 'fish', 'meat', 'milk'] as const satisfies readonl
 export const isFood = (r: Resource) => (FOODS as readonly Resource[]).includes(r);
 export const RESOURCE_NAMES: Record<Resource, string> = {
   food: 'grain and fruit', fish: 'fish', meat: 'meat', milk: 'milk', wood: 'wood', stone: 'stone', clay: 'clay', bricks: 'bricks', pottery: 'pottery', copper: 'copper', gold: 'gold',
+  cotton: 'cotton', cloth: 'cloth', beads: 'beads', bangles: 'shell bangles', vessels: 'copper pots', seals: 'seals',
 };
+/** Made by craftsmen. The list of goods shows them once there are some. */
+export const FINE_GOODS = ['cotton', 'cloth', 'beads', 'bangles', 'vessels', 'seals'] as const satisfies readonly Resource[];
 export const larder = (stock: Stock) => FOODS.reduce((sum, r) => sum + stock[r], 0);
 /** The parts of a price that cannot be paid. */
 export function shortOf(stock: Stock, cost: Cost): Resource[] {
@@ -67,7 +70,8 @@ export const NEW_ANIMAL_EVERY = 75;
 export const NEW_FISH_EVERY = 20;
 
 export type BuildingKind = 'center' | 'bridge' | 'woodWall' | 'woodTower' | 'storehouse' | 'house' | 'farm' | 'garden' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
-  | 'guardhouse' | 'tower' | 'wall' | 'gate' | 'market' | 'cattleShed' | 'temple' | 'windmill';
+  | 'guardhouse' | 'tower' | 'wall' | 'gate' | 'market' | 'cattleShed' | 'temple' | 'windmill'
+  | 'cottonField' | 'weaver' | 'beadMaker' | 'shellCutter' | 'coppersmith' | 'sealCutter' | 'road' | 'drain';
 export interface BuildingDef {
   name: string;
   w: number;
@@ -88,6 +92,14 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   house: { name: 'Small house', w: 3, d: 2, cost: { wood: 30, stone: 10 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
   farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 grain. One farmer ploughs with oxen, two sow. Only on the plain by the water. Flood soil makes it grow faster.' },
   garden: { name: 'Garden', w: 2, d: 2, cost: { wood: 10 }, work: 7, about: 'Flowers and fruit: 30 food, then it is planted again. Grows anywhere.' },
+  cottonField: { name: 'Cotton field', w: 3, d: 3, cost: { wood: 15 }, work: 9, about: 'Gives 30 cotton for the weaver, then it is sown again. Only on the plain by the water.' },
+  weaver: { name: 'Weaver', w: 3, d: 2, cost: { bricks: 15, wood: 30 }, work: 20, about: 'Up to 4 weavers turn 2 cotton into 1 cloth. Towns of 25 people and more want cloth.' },
+  beadMaker: { name: 'Bead maker', w: 3, d: 2, cost: { bricks: 20, wood: 25 }, work: 20, about: 'Heats, chips and drills stone into beads, the most wanted goods of all.' },
+  shellCutter: { name: 'Shell cutter', w: 3, d: 2, cost: { wood: 30, stone: 15 }, work: 18, about: 'Saws sea shells into bangles. Only close to the water, where the shells are.' },
+  coppersmith: { name: 'Coppersmith', w: 3, d: 2, cost: { bricks: 25, wood: 20 }, work: 22, about: 'Beats 3 copper into 1 pot worth twice as much.' },
+  sealCutter: { name: 'Seal cutter', w: 2, d: 2, cost: { bricks: 20, wood: 15, copper: 5 }, work: 20, about: 'Carves seals. Each one makes a trade or a request pay a quarter more.' },
+  road: { name: 'Street', w: 1, d: 1, cost: { bricks: 1 }, work: 1.5, floodproof: true, about: 'Everyone walks a third faster here. Drag to draw a line. Houses like to stand beside it.' },
+  drain: { name: 'Street with drain', w: 1, d: 1, cost: { bricks: 2 }, work: 2.5, floodproof: true, about: 'A street with a covered drain, as in Mohenjo-daro. Keeps the town clean. Can replace a street.' },
   storehouse: { name: 'Storehouse', w: 3, d: 3, cost: { wood: 60, stone: 10 }, work: 25, strength: 260, stores: RESOURCES, about: 'A second place to drop goods. Put it close to trees or rocks.' },
   brickyard: { name: 'Brickyard', w: 3, d: 3, cost: { wood: 40 }, work: 18, about: 'Up to 4 workers turn clay into bricks.' },
   kiln: { name: 'Potter\'s kiln', w: 3, d: 3, cost: { bricks: 20, wood: 30 }, work: 22, about: 'Up to 4 potters turn clay and firewood into pottery.' },
@@ -107,9 +119,9 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   gate: { name: 'Gate', w: 1, d: 1, cost: { wood: 15 }, work: 8, floodproof: true, strength: 200, about: 'Your people and traders walk through. Raiders cannot.' },
 };
 export const BUILD_MENUS = {
-  homes: ['house', 'well', 'center'],
-  food: ['farm', 'garden', 'cattleShed', 'granary', 'windmill'],
-  crafts: ['brickyard', 'kiln', 'storehouse'],
+  homes: ['house', 'well', 'road', 'drain', 'center'],
+  food: ['farm', 'garden', 'cattleShed', 'granary', 'windmill', 'cottonField'],
+  crafts: ['brickyard', 'kiln', 'storehouse', 'weaver', 'beadMaker', 'shellCutter', 'coppersmith', 'sealCutter'],
   trade: ['market', 'tradingYard', 'bridge'],
   city: ['temple', 'greatBath'],
   defence: ['guardhouse', 'woodWall', 'wall', 'woodTower', 'tower', 'gate'],
@@ -128,16 +140,22 @@ export const HOUSES: Record<HouseLevel, { name: string; homes: number; cost: Cos
 };
 export const COPPER_TOOLS = { cost: { copper: 40, wood: 40 } as Cost, bonus: 1.3 };
 export const VILLAGER = { cost: { food: 10 } as Cost, time: 0.8, queue: 20 };
-export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0, gold: 0, fish: 0, meat: 0, milk: 0 };
+export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0, gold: 0, fish: 0, meat: 0, milk: 0, cotton: 0, cloth: 0, beads: 0, bangles: 0, vessels: 0, seals: 0 };
 
 /** People who can live in buildings other than houses. */
 export const HOMES: Partial<Record<BuildingKind, number>> = { center: 8, guardhouse: 10 };
 export const isWall = (kind: BuildingKind) => kind === 'wall' || kind === 'woodWall';
+export const isStreet = (kind: BuildingKind) => kind === 'road' || kind === 'drain';
+/** Drawn as a line, one tile after the other. */
+export const isLine = (kind: BuildingKind) => isWall(kind) || isStreet(kind);
+/** Walking on a street, compared to open ground. */
+export const STREET_PACE = 1.35;
 export const CARRY = 10;
 /** Fields are sown, grow by themselves, are harvested, and must then be sown again. */
-export const CROPS: Partial<Record<BuildingKind, { food: number; slots: number; sow: number; grow: number }>> = {
+export const CROPS: Partial<Record<BuildingKind, { food: number; gives?: Resource; slots: number; sow: number; grow: number }>> = {
   farm: { food: 50, slots: 3, sow: 18, grow: 12 },
   garden: { food: 30, slots: 1, sow: 4, grow: 24 },
+  cottonField: { food: 30, gives: 'cotton', slots: 2, sow: 10, grow: 20 },
 };
 export const HARVEST_RATE = 1;
 export const FERTILE_BONUS = 1.6;
@@ -146,6 +164,11 @@ export const WORKPLACE_SLOTS = 4;
 export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; time: number; doing: string }>> = {
   brickyard: { uses: { clay: 2 }, makes: { bricks: 2 }, time: 3, doing: 'Making bricks' },
   kiln: { uses: { clay: 2, wood: 1 }, makes: { pottery: 1 }, time: 4, doing: 'Making pottery' },
+  weaver: { uses: { cotton: 2 }, makes: { cloth: 1 }, time: 4, doing: 'Weaving cloth' },
+  beadMaker: { uses: { stone: 2, wood: 1 }, makes: { beads: 1 }, time: 7, doing: 'Making beads' },
+  shellCutter: { uses: { stone: 1 }, makes: { bangles: 1 }, time: 6, doing: 'Cutting bangles' },
+  coppersmith: { uses: { copper: 3, wood: 1 }, makes: { vessels: 1 }, time: 6, doing: 'Beating copper' },
+  sealCutter: { uses: { stone: 1 }, makes: { seals: 1 }, time: 10, doing: 'Carving seals' },
   // The time is for a herd of HERD.usual animals.
   cattleShed: { uses: {}, makes: { milk: 2 }, time: 5, doing: 'Milking' },
 };
@@ -153,7 +176,7 @@ export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; ti
 export const HERD = { first: 2, usual: 4, most: 6, calf: 40, meat: 30 };
 export const MARKET = {
   /** What one of each is worth in gold. */
-  worth: { food: 0.1, fish: 0.15, meat: 0.2, milk: 0.15, wood: 0.1, stone: 0.12, clay: 0.06, bricks: 0.2, pottery: 1, copper: 0.5, gold: 1 } as Stock,
+  worth: { food: 0.1, fish: 0.15, meat: 0.2, milk: 0.15, wood: 0.1, stone: 0.12, clay: 0.06, bricks: 0.2, pottery: 1, copper: 0.5, gold: 1, cotton: 0.15, cloth: 1.2, beads: 2, bangles: 1.5, vessels: 3, seals: 2.2 } as Stock,
   /** The buyers keep this share. */
   fee: 0.15,
   /** Selling goods worth this much gold at once brings the price down by a tenth. It recovers with time. */
@@ -198,6 +221,44 @@ export const TRADERS: { name: string; offers: { give: Cost; get: Cost }[] }[] = 
     { give: { wood: 45 }, get: { food: 50 } },
     { give: { copper: 15 }, get: { bricks: 40 } },
   ] },
+  { name: 'Captains from Magan', offers: [
+    { give: { cloth: 6 }, get: { copper: 28 } },
+    { give: { beads: 4 }, get: { copper: 32 } },
+    { give: { food: 50 }, get: { copper: 20 } },
+  ] },
+  { name: 'Merchants from Dilmun', offers: [
+    { give: { beads: 6 }, get: { gold: 17 } },
+    { give: { vessels: 4 }, get: { gold: 17 } },
+    { give: { pottery: 10 }, get: { gold: 14 } },
+  ] },
+];
+
+/** What people want, from the day the village has so many of them. `weight` is how much each counts. */
+export const NEEDS = {
+  from: { water: 0, food: 0, pots: 15, cloth: 25, streets: 20, drains: 35, beauty: 30 },
+  weight: { water: 20, food: 20, pots: 15, cloth: 15, streets: 10, drains: 10, beauty: 10 },
+  /** Pots and cloth are handed out this often, in seconds: one of each for so many people. */
+  every: 60,
+  people: 12,
+  /** The most the mood changes in a second. */
+  drift: 0.5,
+  /** At this happiness, someone new comes to live here every `newcomer` seconds. */
+  famous: 80,
+  newcomer: 45,
+};
+export type NeedName = keyof typeof NEEDS.from;
+export const SEAL = { bonus: 1.25 };
+/** `value` is what a request is worth in gold, and `generous` how much better than the market it pays. */
+export const REQUESTS = { first: 40, between: 100, patience: 240, most: 2, value: 7, perPerson: 0.35, generous: 1.5, friend: 0.1, friendMost: 0.5 };
+/** Places that ask for goods. See ROUTES in story/sites.ts. */
+export const REQUESTERS: { name: string; wants: Resource[]; gives: Resource[] }[] = [
+  { name: 'Dilmun', wants: ['pottery', 'cloth', 'beads', 'vessels'], gives: ['gold'] },
+  { name: 'Magan', wants: ['cloth', 'beads', 'pottery', 'food', 'bangles'], gives: ['copper'] },
+  { name: 'Ur in Mesopotamia', wants: ['beads', 'cloth', 'wood', 'vessels'], gives: ['gold'] },
+  { name: 'The Aravalli miners', wants: ['food', 'pottery', 'cloth', 'bangles'], gives: ['copper'] },
+  { name: 'The foothill people', wants: ['food', 'fish', 'cloth', 'bangles', 'pottery'], gives: ['wood', 'gold'] },
+  { name: 'The hill herders', wants: ['food', 'pottery', 'cloth', 'copper'], gives: ['meat', 'milk', 'stone'] },
+  { name: 'A town up the river', wants: ['bricks', 'fish', 'pottery', 'bangles', 'vessels'], gives: ['food', 'gold', 'cotton'] },
 ];
 export const REPAIR_TIME = 15;
 export const MEAL_EVERY = 20;

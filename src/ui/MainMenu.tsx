@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Game } from '../Game';
+import { GRAPHICS, type Graphics } from '../storage';
 import { TRACKS, type TrackName } from '../audio/Music';
 import { CHAPTERS } from '../story/chapters';
 import { DEVELOPER } from '../story/developer';
@@ -86,8 +87,14 @@ function Volume({ value, onChange, children }: { value: number; onChange: (v: nu
   );
 }
 
+const GRAPHICS_NAMES: Record<Graphics, [string, string]> = {
+  low: ['Low', 'For older computers: a softer picture, simple ground and short shadows.'],
+  medium: ['Medium', 'Blended ground, trodden paths and dirt on the walls. Right for most computers.'],
+  high: ['High', 'Adds bumps on walls, roofs and ground, and sharper shadows. Best with a graphics card.'],
+};
+
 function Settings({ game, choices, onRestart }: { game: Game | null; choices: Choices; onRestart?: () => void }) {
-  const { muted, volumes, raid, storyOn, showFps, saving, dayAndNight, weather } = useHudFields('muted', 'volumes', 'raid', 'storyOn', 'showFps', 'saving', 'dayAndNight', 'weather');
+  const { muted, volumes, raid, storyOn, showFps, saving, dayAndNight, weather, graphics } = useHudFields('muted', 'volumes', 'raid', 'storyOn', 'showFps', 'saving', 'dayAndNight', 'weather', 'graphics');
   const [asking, setAsking] = useState(false);
   return (
     <>
@@ -96,6 +103,11 @@ function Settings({ game, choices, onRestart }: { game: Game | null; choices: Ch
       <Switch on={!muted} onChange={() => choices.toggleSound()}>All sound <kbd>M</kbd></Switch>
       <Volume value={volumes.effects} onChange={(v) => choices.setVolume('effects', v)}>Effects and nature</Volume>
       <Volume value={volumes.music} onChange={(v) => choices.setVolume('music', v)}>Music</Volume>
+      <h2>Graphics</h2>
+      <div className="row" role="group" aria-label="Graphics">
+        {GRAPHICS.map((g) => <button key={g} aria-pressed={graphics === g} onClick={() => choices.setGraphics(g)}>{GRAPHICS_NAMES[g][0]}</button>)}
+      </div>
+      <p>{GRAPHICS_NAMES[graphics][1]}</p>
       <h2>Game</h2>
       <Switch on={dayAndNight} onChange={(on) => choices.setDayAndNight(on)}>Day and night</Switch>
       <Switch on={weather} onChange={(on) => choices.setWeather(on)}>Show seasons and rain</Switch>

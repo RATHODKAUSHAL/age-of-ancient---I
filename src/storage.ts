@@ -93,7 +93,12 @@ export function setAsideSave(place: Place) {
   }
 }
 
-export type Setting = 'sound' | 'tutorial' | 'effects' | 'music' | 'track' | 'story' | 'fps' | 'place' | 'day' | 'weather';
+export type Setting = 'sound' | 'tutorial' | 'effects' | 'music' | 'track' | 'story' | 'fps' | 'place' | 'day' | 'weather' | 'graphics';
+
+/** How much work the computer may put into the picture. */
+export type Graphics = 'low' | 'medium' | 'high';
+export const GRAPHICS: Graphics[] = ['low', 'medium', 'high'];
+export const savedGraphics = (): Graphics => GRAPHICS.find((g) => g === readSetting('graphics')) ?? 'medium';
 
 export function readSetting(name: Setting): string | null {
   try {
