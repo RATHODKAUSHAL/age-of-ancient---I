@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { type BuildingKind, BUILDINGS, FLOOD, HOUSES, YEAR } from './defs';
+import { type BuildingKind, BUILDINGS, CROPS, FLOOD, HOUSES, YEAR } from './defs';
 import { isWalkable } from './map';
 import { build, findPlace, nearestNode, rich, run, send } from './testkit';
 import { World } from './world';
 
 describe('gathering', () => {
-  it.each(['tree', 'bush', 'goat', 'clay', 'copper'] as const)('brings %s back to the storehouse', (kind) => {
+  it.each(['tree', 'bush', 'stone', 'clay', 'copper'] as const)('brings %s back to the storehouse', (kind) => {
     const world = new World(3);
     const before = { ...world.stock };
     send(world, world.units, kind);
     run(world, 70);
-    const resource = { tree: 'wood', bush: 'food', goat: 'food', clay: 'clay', copper: 'copper' }[kind] as 'wood';
+    const resource = { tree: 'wood', bush: 'food', stone: 'stone', clay: 'clay', copper: 'copper' }[kind] as 'wood';
     // Food is also being eaten, six portions at each of three meals.
     expect(world.stock[resource] - before[resource]).toBeGreaterThan(resource === ('food' as string) ? 20 : 40);
   });
@@ -41,7 +41,7 @@ describe('building', () => {
     const b = build(world, world.units, kind);
     run(world, 60);
     expect(b.progress).toBe(1);
-    expect(isWalkable(world.map, b.x + 0.5, b.z + 0.5)).toBe(kind === 'farm' || kind === 'gate');
+    expect(isWalkable(world.map, b.x + 0.5, b.z + 0.5)).toBe(['farm', 'garden', 'gate'].includes(kind));
   });
 
   it('refuses bad ground, overlaps and empty pockets', () => {
@@ -76,7 +76,7 @@ describe('building', () => {
     const world = new World(5);
     const wood = world.stock.wood;
     const b = build(world, world.units, 'house');
-    expect(world.stock.wood).toBe(wood - 25);
+    expect(world.stock.wood).toBe(wood - 30);
     world.issue({ type: 'demolish', id: b.id });
     world.issue({ type: 'demolish', id: [...world.buildings.values()][0].id });
     run(world, 1);
@@ -145,16 +145,16 @@ it('floods: damages homes, enriches farms, and villagers can repair', () => {
   world.issue({ type: 'stop', unitIds: world.units.map((u) => u.id) });
   run(world, YEAR * 2);
   expect(world.buildings.has(house.id)).toBe(false);
-  expect(world.notices.some((n) => /washed away.*reed hut/.test(n.text))).toBe(true);
+  expect(world.notices.some((n) => /washed away.*small house/.test(n.text))).toBe(true);
   expect(world.buildings.has(granary.id)).toBe(true);
 });
 
-it('limits a farm to four farmers', () => {
+it('limits a farm to three farmers', () => {
   const world = new World(5);
   rich(world);
   const farm = build(world, world.units, 'farm');
   run(world, 40);
-  expect(world.workersAt(farm.id)).toBe(4);
+  expect(world.workersAt(farm.id)).toBe(CROPS.farm!.slots);
 });
 
 it('slows hungry villagers down but recovers after a harvest', () => {

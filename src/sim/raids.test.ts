@@ -142,6 +142,10 @@ describe('walls', () => {
     rich(world);
     const { x, z } = world.map.spawn;
     const [cx, cz] = [Math.floor(x), Math.floor(z)];
+    // Open ground in front of the gate, where the tests put raiders.
+    for (const n of [...world.nodes.values()]) {
+      if (Math.abs(n.z - cz) < 4 && n.x < cx - 9 && n.x > cx - 20) world.clearNode(n);
+    }
     const ring: Building[] = [];
     for (let dz = -8; dz <= 8; dz++) {
       for (let dx = -9; dx <= 9; dx++) {

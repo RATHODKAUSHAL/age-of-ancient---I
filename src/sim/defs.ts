@@ -1,19 +1,49 @@
 /** All balance numbers live here. Times are in seconds, rates in units per second. */
-export const RESOURCES = ['food', 'wood', 'clay', 'bricks', 'pottery', 'copper'] as const;
+export const RESOURCES = ['food', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Stock = Record<Resource, number>;
 export type Cost = Partial<Stock>;
 
-export type NodeKind = 'tree' | 'bush' | 'goat' | 'clay' | 'copper';
-export const NODES: Record<NodeKind, { name: string; resource: Resource; amount: number; rate: number }> = {
-  tree: { name: 'Acacia tree', resource: 'wood', amount: 40, rate: 0.6 },
-  bush: { name: 'Jujube bush', resource: 'food', amount: 90, rate: 0.7 },
-  goat: { name: 'Wild goat', resource: 'food', amount: 60, rate: 1 },
-  clay: { name: 'Clay bank', resource: 'clay', amount: 220, rate: 0.7 },
-  copper: { name: 'Copper ore', resource: 'copper', amount: 150, rate: 0.5 },
+/** Everything in nature comes in three sizes, and the size decides how much it holds. */
+export type Size = 0 | 1 | 2;
+export const SIZE_NAMES = ['Small', 'Medium', 'Big'] as const;
+export type NodeKind = 'tree' | 'bush' | 'stone' | 'clay' | 'copper';
+export const NODES: Record<NodeKind, {
+  name: string;
+  resource: Resource;
+  amounts: readonly [number, number, number];
+  rate: number;
+  /** Trees must be cut down first: seconds of chopping for one villager. */
+  fell?: readonly [number, number, number];
+}> = {
+  tree: { name: 'tree', resource: 'wood', amounts: [30, 60, 100], rate: 0.65, fell: [4, 7, 11] },
+  bush: { name: 'jujube bush', resource: 'food', amounts: [20, 40, 60], rate: 0.7 },
+  stone: { name: 'rock', resource: 'stone', amounts: [30, 60, 100], rate: 0.55 },
+  clay: { name: 'clay bank', resource: 'clay', amounts: [100, 160, 240], rate: 0.7 },
+  copper: { name: 'copper rock', resource: 'copper', amounts: [30, 60, 100], rate: 0.5 },
 };
 
-export type BuildingKind = 'storehouse' | 'house' | 'farm' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
+export type AnimalKind = 'goat' | 'pig' | 'tiger' | 'lion' | 'elephant';
+export const ANIMALS: Record<AnimalKind, {
+  name: string;
+  size: Size;
+  food: number;
+  hp: number;
+  /** Animals with a bite fight back when hunted. */
+  damage: number;
+  every: number;
+  pace: number;
+}> = {
+  goat: { name: 'Wild goat', size: 0, food: 20, hp: 9, damage: 0, every: 1, pace: 0.45 },
+  pig: { name: 'Wild pig', size: 0, food: 20, hp: 9, damage: 0, every: 1, pace: 0.4 },
+  tiger: { name: 'Tiger', size: 1, food: 50, hp: 36, damage: 4, every: 1.6, pace: 0.6 },
+  lion: { name: 'Lion', size: 1, food: 50, hp: 36, damage: 4, every: 1.6, pace: 0.55 },
+  elephant: { name: 'Elephant', size: 2, food: 85, hp: 80, damage: 6, every: 2.2, pace: 0.35 },
+};
+export const HUNT_RATE = 1;
+export const NEW_ANIMAL_EVERY = 75;
+
+export type BuildingKind = 'storehouse' | 'house' | 'farm' | 'garden' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
   | 'guardhouse' | 'tower' | 'wall' | 'gate';
 export interface BuildingDef {
   name: string;
@@ -30,22 +60,23 @@ export interface BuildingDef {
   about: string;
 }
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
-  house: { name: 'Reed hut', w: 3, d: 2, cost: { wood: 25 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
-  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 30 }, work: 12, about: 'Endless food for up to 4 farmers. Only on the river plain; flood soil makes it richer.' },
-  storehouse: { name: 'Storehouse', w: 3, d: 3, cost: { wood: 60 }, work: 25, strength: 260, stores: RESOURCES, about: 'Villagers drop goods here. Welcomes new villagers.' },
+  house: { name: 'Small house', w: 3, d: 2, cost: { wood: 30, stone: 10 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
+  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 food, then farmers sow it again. Only on the river plain. Flood soil makes it grow faster.' },
+  garden: { name: 'Garden', w: 2, d: 2, cost: { wood: 10 }, work: 7, about: 'Flowers and fruit: 30 food, then it is planted again. Grows anywhere.' },
+  storehouse: { name: 'Storehouse', w: 3, d: 3, cost: { wood: 60, stone: 10 }, work: 25, strength: 260, stores: RESOURCES, about: 'Villagers drop goods here. Welcomes new villagers.' },
   brickyard: { name: 'Brickyard', w: 3, d: 3, cost: { wood: 40 }, work: 18, about: 'Up to 4 workers turn clay into bricks.' },
   kiln: { name: 'Potter\'s kiln', w: 3, d: 3, cost: { bricks: 20, wood: 30 }, work: 22, about: 'Up to 4 potters turn clay and firewood into pottery.' },
   tradingYard: { name: 'Trading yard', w: 4, d: 3, cost: { bricks: 25, wood: 50 }, work: 30, about: 'Caravans from distant lands come here to barter.' },
-  well: { name: 'Well', w: 1, d: 1, cost: { bricks: 10 }, work: 10, floodproof: true, about: 'Gives water to homes that are far from the river.' },
+  well: { name: 'Well', w: 1, d: 1, cost: { stone: 15 }, work: 10, floodproof: true, about: 'Gives water to homes that are far from the river.' },
   granary: { name: 'Granary', w: 6, d: 5, cost: { bricks: 50, wood: 40 }, work: 50, stores: ['food'], floodproof: true, about: 'Baked brick, safe from floods. Takes in food. Your people eat a quarter less.' },
-  greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
-  guardhouse: { name: 'Guardhouse', w: 4, d: 3, cost: { bricks: 25, wood: 50 }, work: 28, floodproof: true, strength: 260, about: 'Trains spearmen, archers and slingers.' },
-  tower: { name: 'Watchtower', w: 2, d: 2, cost: { bricks: 30, wood: 30 }, work: 24, floodproof: true, strength: 260, about: 'Shoots at raiders who come near.' },
+  greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, stone: 40, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
+  guardhouse: { name: 'Guardhouse', w: 4, d: 3, cost: { bricks: 25, wood: 50, stone: 15 }, work: 28, floodproof: true, strength: 260, about: 'Trains spearmen, archers and slingers.' },
+  tower: { name: 'Watchtower', w: 2, d: 2, cost: { bricks: 30, wood: 30, stone: 20 }, work: 24, floodproof: true, strength: 260, about: 'Shoots at raiders who come near.' },
   wall: { name: 'City wall', w: 1, d: 1, cost: { bricks: 4 }, work: 4, floodproof: true, strength: 260, about: 'Drag to draw a line of wall. Leave room for a gate.' },
   gate: { name: 'Gate', w: 1, d: 1, cost: { bricks: 8, wood: 15 }, work: 8, floodproof: true, strength: 200, about: 'Your people and traders walk through. Raiders cannot.' },
 };
 export const BUILD_MENUS = {
-  village: ['house', 'farm', 'storehouse', 'brickyard', 'kiln', 'tradingYard', 'well', 'granary', 'greatBath'],
+  village: ['house', 'farm', 'garden', 'storehouse', 'brickyard', 'kiln', 'tradingYard', 'well', 'granary', 'greatBath'],
   defence: ['guardhouse', 'tower', 'wall', 'gate'],
 } satisfies Record<string, BuildingKind[]>;
 export type BuildMenuName = keyof typeof BUILD_MENUS;
@@ -53,17 +84,22 @@ export type BuildMenuName = keyof typeof BUILD_MENUS;
 export type HouseLevel = 1 | 2 | 3;
 /** What it takes to reach each house level, and how many people live there. */
 export const HOUSES: Record<HouseLevel, { name: string; homes: number; cost: Cost; time: number }> = {
-  1: { name: 'Reed hut', homes: 3, cost: {}, time: 0 },
+  1: { name: 'Small house', homes: 3, cost: {}, time: 0 },
   2: { name: 'Mud-brick house', homes: 6, cost: { bricks: 30 }, time: 10 },
   3: { name: 'Courtyard house', homes: 9, cost: { bricks: 40, pottery: 12 }, time: 15 },
 };
 export const COPPER_TOOLS = { cost: { copper: 40, wood: 40 } as Cost, bonus: 1.3 };
 export const VILLAGER = { cost: { food: 40 } as Cost, time: 8, queue: 5 };
-export const START: Stock = { food: 120, wood: 110, clay: 0, bricks: 0, pottery: 0, copper: 0 };
+export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0 };
 
 export const STOREHOUSE_HOMES = 4;
 export const CARRY = 10;
-export const FARM_RATE = 0.5;
+/** Fields are sown, grow by themselves, are harvested, and must then be sown again. */
+export const CROPS: Partial<Record<BuildingKind, { food: number; slots: number; sow: number; grow: number }>> = {
+  farm: { food: 50, slots: 3, sow: 5, grow: 18 },
+  garden: { food: 30, slots: 1, sow: 4, grow: 24 },
+};
+export const HARVEST_RATE = 1;
 export const FERTILE_BONUS = 1.6;
 export const WORKPLACE_SLOTS = 4;
 /** What workshops make. Time is for one worker and one batch. */

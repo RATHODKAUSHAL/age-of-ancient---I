@@ -56,7 +56,7 @@ export function build(world: World, units: Unit[], kind: BuildingKind, flooded?:
   return [...world.buildings.values()].find((b) => b.x === place.x && b.z === place.z)!;
 }
 
-export const rich = (world: World) => Object.assign(world.stock, { food: 5000, wood: 5000, clay: 5000, bricks: 5000, pottery: 500, copper: 5000 });
+export const rich = (world: World) => Object.assign(world.stock, { food: 5000, wood: 5000, stone: 5000, clay: 5000, bricks: 5000, pottery: 500, copper: 5000 });
 
 /** One decision of a simple player, using only the commands a real player has. Call once a second. */
 export function playerTurn(world: World) {
@@ -90,7 +90,7 @@ export function playerTurn(world: World) {
     if (farm) world.issue({ type: 'work', unitIds: [u.id], target: 'building', id: farm.id });
     else if (yard && world.stock.clay > 10 && world.workersAt(yard.id) < 2) world.issue({ type: 'work', unitIds: [u.id], target: 'building', id: yard.id });
     else {
-      const kinds: NodeKind[] = ['bush', 'tree', 'clay', 'copper'];
+      const kinds: NodeKind[] = ['bush', 'tree', 'clay', 'copper', 'stone'];
       send(world, [u], kinds.sort((a, b) => busy(a) - busy(b))[0]);
     }
     world.step();

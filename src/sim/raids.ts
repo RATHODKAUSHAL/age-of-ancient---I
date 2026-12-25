@@ -4,7 +4,7 @@ import {
 import { type GameMap, tileAt } from './map';
 import { findPath, type Point } from './pathfinding';
 import { createRng } from './rng';
-import { type Building, distanceTo, REACH, type Rect, TICKS_PER_SECOND, type Unit, type Walker, type World } from './world';
+import { type Building, distanceTo, isField, REACH, type Rect, TICKS_PER_SECOND, type Unit, type Walker, type World } from './world';
 
 export interface Raider extends Walker {
   id: number;
@@ -215,11 +215,7 @@ export class Raids {
       if (r.cooldown > 0) return;
       r.cooldown = Math.round(f.every * TICKS_PER_SECOND);
       if (f.range > 2) this.shots.push({ from: { x: r.x, z: r.z }, to: { x: enemy.x, z: enemy.z }, high: false });
-      enemy.hp -= f.damage * (f.strong === enemy.kind ? BONUS : 1);
-      if (enemy.hp <= 0) {
-        world.removeUnit(enemy);
-        world.notify(`${FIGHTERS[enemy.kind].article} ${FIGHTERS[enemy.kind].name.toLowerCase()} has fallen.`, 'bad');
-      }
+      world.hurtUnit(enemy, f.damage * (f.strong === enemy.kind ? BONUS : 1));
       return;
     }
     if (r.path.length && (world.tick + r.id) % 10) return;
@@ -265,7 +261,7 @@ export class Raids {
   }
 
   private wreck(r: Raider): void {
-    const b = this.nearestBuilding(r, (o) => o.kind !== 'farm' && !this.world.isLastStorehouse(o));
+    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && !this.world.isLastStorehouse(o));
     if (!b) r.goal = 'flee';
     else if (this.approach(r, b)) this.smash(r, b);
   }
@@ -324,7 +320,7 @@ export class Raids {
   private breakIn(r: Raider): void {
     const { world } = this;
     const barriers = [...world.buildings.values()]
-      .filter((b) => b.solid && b.kind !== 'farm' && !world.isLastStorehouse(b))
+      .filter((b) => b.solid && !isField(b.kind) && !world.isLastStorehouse(b))
       .sort((a, b) => distanceTo(a, r.x, r.z) - distanceTo(b, r.x, r.z) || a.id - b.id);
     for (const b of barriers) {
       if (world.pickSpot(r, b, false, r, world.foeMap) < 0) continue;
@@ -469,7 +465,7 @@ export class Raids {
 export const strengthOf = (b: Building) => BUILDINGS[b.kind].strength ?? 130;
 
 /** Gates and farms never stop your own people. */
-export const isOpen = (b: Pick<Building, 'kind'>) => b.kind === 'farm' || b.kind === 'gate';
+export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || b.kind === 'gate';
 
 /** The map as raiders see it: the same, except that gates are shut. */
 export const closedCopy = (map: GameMap): GameMap => ({ ...map, blocked: map.blocked.slice(), region: map.region.slice() });

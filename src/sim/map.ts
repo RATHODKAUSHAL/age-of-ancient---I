@@ -1,4 +1,4 @@
-import { type NodeKind, NODES } from './defs';
+import { type AnimalKind, type NodeKind, NODES, type Size } from './defs';
 import { createRng, noise } from './rng';
 
 export enum Terrain {
@@ -16,6 +16,9 @@ export interface ResourceNode {
   x: number;
   z: number;
   amount: number;
+  size: Size;
+  /** Seconds of chopping before a tree comes down; 0 once it lies on the ground. */
+  fell: number;
 }
 
 /** One tile is one world unit. Tile (i, j) covers [i, i+1) by [j, j+1). */
@@ -28,6 +31,8 @@ export interface GameMap {
   /** Distance in tiles from each tile to the middle of the river. */
   riverDist: Float32Array;
   nodes: ResourceNode[];
+  /** Where animals graze at the start, and where new ones settle. */
+  herds: { kind: AnimalKind; x: number; z: number }[];
   /** Middle of the starting village. */
   spawn: { x: number; z: number };
 }
@@ -50,9 +55,12 @@ export function generateMap(seed: number): GameMap {
   const nodes: ResourceNode[] = [];
   const riverX = (z: number) => size * 0.68 + (noise(z / 20, 0.5, seed) - 0.5) * 22;
   const village = { x: Math.floor(riverX(VILLAGE_Z)) - 17, z: VILLAGE_Z };
+  const herds: GameMap['herds'] = [];
   const add = (kind: NodeKind, x: number, z: number) => {
     blocked[z * size + x] = 1;
-    nodes.push({ id: nodes.length + 1, kind, x, z, amount: NODES[kind].amount });
+    const luck = rng();
+    const s: Size = luck < 0.4 ? 0 : luck < 0.75 ? 1 : 2;
+    nodes.push({ id: nodes.length + 1, kind, x, z, size: s, amount: NODES[kind].amounts[s], fell: NODES[kind].fell?.[s] ?? 0 });
   };
 
   for (let z = 0; z < size; z++) {
@@ -83,7 +91,7 @@ export function generateMap(seed: number): GameMap {
   }
 
   /** Scatter a cluster on the free land tiles closest to a point. */
-  const cluster = (kind: NodeKind, cx: number, cz: number, count: number, gap: number) => {
+  const scatter = (cx: number, cz: number, count: number, gap: number, put: (x: number, z: number) => void) => {
     const spots: { x: number; z: number; d: number }[] = [];
     for (let z = Math.max(1, cz - 7); z <= Math.min(size - 2, cz + 7); z++) {
       for (let x = Math.max(1, cx - 7); x <= Math.min(size - 2, cx + 7); x++) {
@@ -98,24 +106,38 @@ export function generateMap(seed: number): GameMap {
       if (placed.length >= count) break;
       if (placed.some((p) => Math.max(Math.abs(p.x - s.x), Math.abs(p.z - s.z)) < gap)) continue;
       placed.push(s);
-      add(kind, s.x, s.z);
+      put(s.x, s.z);
     }
   };
+  const cluster = (kind: NodeKind, cx: number, cz: number, count: number, gap: number) =>
+    scatter(cx, cz, count, gap, (x, z) => add(kind, x, z));
+  const herd = (kind: AnimalKind, cx: number, cz: number, count: number, gap: number) =>
+    scatter(cx, cz, count, gap, (x, z) => herds.push({ kind, x, z }));
   // Every village starts with everything it needs in walking distance.
   const { x: vx, z: vz } = village;
   const bank = (z: number) => Math.floor(riverX(z) - RIVER_HALF_WIDTH) - 2;
   cluster('tree', vx - 9, vz - 8, 16, 1);
   cluster('tree', vx + 1, vz + 14, 10, 1);
   cluster('bush', vx - 4, vz + 8, 6, 2);
-  cluster('goat', vx - 11, vz + 7, 6, 2);
   cluster('clay', bank(vz - 11), vz - 11, 5, 2);
-  cluster('copper', vx - 14, vz - 1, 5, 2);
+  cluster('copper', vx - 14, vz - 1, 7, 2);
+  cluster('stone', vx + 5, vz - 11, 8, 2);
   // Richer ground further out, on both sides of the river.
-  cluster('goat', 14, 16, 8, 2);
+  cluster('stone', 12, 34, 9, 2);
+  cluster('stone', size - 10, 80, 9, 2);
   cluster('copper', 12, 80, 8, 2);
   cluster('clay', bank(82), 82, 6, 2);
   cluster('bush', size - 9, 20, 8, 2);
   cluster('copper', size - 8, 60, 8, 2);
+  // Animals come last, so they never start inside a rock.
+  herd('goat', vx - 11, vz + 8, 6, 2);
+  herd('pig', vx - 6, vz - 15, 5, 2);
+  herd('goat', 14, 16, 6, 2);
+  herd('pig', size - 10, 34, 5, 2);
+  herd('tiger', vx - 20, vz - 22, 2, 3);
+  herd('lion', vx - 22, vz + 25, 2, 3);
+  herd('elephant', vx - 4, vz + 27, 3, 4);
+  herd('elephant', size - 12, 48, 3, 4);
 
   return {
     size,
@@ -124,6 +146,7 @@ export function generateMap(seed: number): GameMap {
     region: labelRegions(blocked, size),
     riverDist,
     nodes,
+    herds,
     spawn: { x: village.x + 0.5, z: village.z + 0.5 },
   };
 }

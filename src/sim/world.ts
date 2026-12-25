@@ -1,15 +1,16 @@
 import {
-  type BuildingKind, BUILDINGS, CARRY, COPPER_TOOLS, type Cost, FARM_RATE, FERTILE_BONUS, FLOOD, floodLevel,
+  type BuildingKind, BUILDINGS, type AnimalKind, CARRY, COPPER_TOOLS, type Cost, CROPS, FERTILE_BONUS, HARVEST_RATE, FLOOD, floodLevel,
   FIGHTERS, type GuardKind, GUARDS, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
   type Resource, RESOURCES, START, type Stock, STOREHOUSE_HOMES, TRADE, TRADERS, VILLAGER, WATER_REACH,
   WORKPLACE_SLOTS, YEAR,
 } from './defs';
 import {
-  FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, PLAIN_REACH, type ResourceNode, Terrain, tileAt,
+  FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt,
 } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
 import { createRng } from './rng';
+import { Wildlife, type WildlifeState } from './wildlife';
 
 export const TICKS_PER_SECOND = 20;
 const SPEED = 2.6 / TICKS_PER_SECOND;
@@ -50,6 +51,8 @@ export interface Building extends Rect {
   drafts: GuardKind[];
   /** Towers only: ticks until the next shot. */
   cooldown: number;
+  /** Farms and gardens only. */
+  crop: { stage: 'sow' | 'grow' | 'ripe'; progress: number; food: number } | null;
   /** Farms only: covered in fresh flood soil. */
   fertile: boolean;
 }
@@ -57,8 +60,11 @@ export interface Building extends Rect {
 export type Task =
   | { type: 'idle' | 'move' | 'deliver' }
   | { type: 'attack'; id: number; auto?: boolean }
+  | { type: 'hunt'; id: number; kind: AnimalKind }
   | { type: 'gather'; id: number; kind: NodeKind; x: number; z: number }
   | { type: 'build' | 'farm' | 'craft'; id: number };
+
+export type WorkTarget = 'node' | 'building' | 'animal';
 
 export interface Notice {
   id: number;
@@ -123,7 +129,7 @@ export interface Unit extends Walker {
 export type Command =
   | { type: 'move'; unitIds: number[]; x: number; z: number }
   | { type: 'stop'; unitIds: number[] }
-  | { type: 'work'; unitIds: number[]; target: 'node' | 'building'; id: number }
+  | { type: 'work'; unitIds: number[]; target: WorkTarget; id: number }
   | { type: 'build'; unitIds: number[]; kind: BuildingKind; x: number; z: number }
   | { type: 'train'; id: number }
   | { type: 'upgrade'; id: number }
@@ -148,8 +154,9 @@ export interface WorldSave {
   caravan: Caravan | null;
   units: Unit[];
   buildings: Building[];
-  /** Amount left in every resource that still exists. */
-  nodes: Record<number, number>;
+  /** Older saves hold only the amounts, by number, for a landscape that has since changed. */
+  nodes: ResourceNode[] | Record<number, number>;
+  wildlife?: WildlifeState;
   notices: Notice[];
   pending: Command[];
   /** Missing in saves from before there were raids. */
@@ -162,6 +169,7 @@ export class World {
   /** The same map with every gate shut. */
   readonly foeMap: GameMap;
   readonly raids = new Raids(this);
+  readonly wildlife = new Wildlife(this);
   readonly units: Unit[] = [];
   readonly buildings = new Map<number, Building>();
   readonly nodes = new Map<number, ResourceNode>();
@@ -180,6 +188,8 @@ export class World {
   private byId = new Map<number, Unit>();
   private pending: Command[] = [];
   private nextId = 1;
+  private crowdHead = new Int32Array(MAP_SIZE * MAP_SIZE).fill(-1);
+  private crowdNext: number[] = [];
 
   constructor(
     readonly seed: number,
@@ -198,6 +208,7 @@ export class World {
       this.raise(kind, Math.floor(x) + dx, Math.floor(z) + dz);
     }
     for (const p of this.freeTilesNear({ x, z: z + 3 }, villagers)) this.addVillager(p.x, p.z);
+    this.wildlife.populate();
   }
 
   static load(saved: WorldSave): World {
@@ -206,8 +217,6 @@ export class World {
 
   /** A deep copy that survives JSON. */
   save(): WorldSave {
-    const nodes: Record<number, number> = {};
-    for (const n of this.nodes.values()) nodes[n.id] = n.amount;
     return structuredClone({
       seed: this.seed,
       tick: this.tick,
@@ -221,7 +230,8 @@ export class World {
       caravan: this.caravan,
       units: this.units,
       buildings: [...this.buildings.values()],
-      nodes,
+      nodes: [...this.nodes.values()],
+      wildlife: this.wildlife.save(),
       notices: this.notices,
       pending: this.pending,
       raids: this.raids.state,
@@ -233,6 +243,7 @@ export class World {
     this.tick = s.tick;
     this.nextId = s.nextId;
     Object.assign(this.stock, s.stock);
+    if (s.wildlife) this.wildlife.restore(s.wildlife);
     this.copperTools = s.copperTools;
     this.hungry = s.hungry;
     this.trades = s.trades;
@@ -244,18 +255,13 @@ export class World {
     if (s.raids) this.raids.state = s.raids;
     // An older village gets time to prepare before its first raid.
     else this.raids.state.next = s.tick + RAIDS.first * TICKS_PER_SECOND;
-    const { nodes } = this.map;
-    for (const n of nodes) {
-      n.amount = s.nodes[n.id] ?? 0;
-      if (n.amount > 0) continue;
-      this.nodes.delete(n.id);
-      this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
-    }
+    this.restoreNodes(s);
     for (const b of s.buildings) {
       this.buildings.set(b.id, b);
       b.drafts ??= [];
       b.cooldown ??= 0;
-      if (b.solid && b.kind !== 'farm') this.mark(b, 1, b.kind === 'gate');
+      b.crop ??= newCrop(b.kind);
+      if (b.solid && !isField(b.kind)) this.mark(b, 1, b.kind === 'gate');
     }
     this.relabel();
     for (const u of s.units) {
@@ -267,6 +273,34 @@ export class World {
     }
     // JSON has no Infinity and stores it as null.
     for (const w of [...s.units, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : [])]) w.closest ??= Infinity;
+  }
+
+  private restoreNodes(s: WorldSave): void {
+    const { nodes } = this.map;
+    if (Array.isArray(s.nodes)) {
+      for (const n of nodes) this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
+      nodes.splice(0, nodes.length, ...s.nodes);
+      this.nodes.clear();
+      for (const n of nodes) {
+        this.nodes.set(n.id, n);
+        this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 1);
+      }
+      return;
+    }
+    // A village from before rocks and roaming animals: keep all of it, in a landscape that has grown back.
+    const walkers: Walker[] = [...s.units, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : [])];
+    const kept = nodes.filter((n) =>
+      !s.buildings.some((b) => n.x >= b.x && n.x < b.x + b.w && n.z >= b.z && n.z < b.z + b.d) &&
+      !walkers.some((w) => Math.floor(w.x) === n.x && Math.floor(w.z) === n.z));
+    for (const n of nodes) {
+      if (kept.includes(n)) continue;
+      this.nodes.delete(n.id);
+      this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
+    }
+    nodes.splice(0, nodes.length, ...kept);
+    for (const w of walkers) w.path = [];
+    for (const u of s.units) if (u.task.type === 'gather') u.task = { type: u.carry ? 'deliver' : 'idle' };
+    this.wildlife.populate();
   }
 
   takeId(): number {
@@ -329,8 +363,9 @@ export class World {
       r.prevZ = r.z;
       this.advance(r);
     }
+    this.wildlife.step();
     this.separate();
-    for (const u of this.units) if (!this.raids.command(u)) this.think(u);
+    for (const u of [...this.units]) if (!this.raids.command(u) && !this.wildlife.hunt(u)) this.think(u);
     this.raids.step();
     this.tick++;
     this.runBuildings();
@@ -491,7 +526,7 @@ export class World {
     u.repaths = 0;
   }
 
-  private advance(u: Walker): void {
+  advance(u: Walker): void {
     if (!u.path.length) return;
     // Units sharing a corner would otherwise jostle for the exact same point forever.
     const gap = Math.sqrt((u.path[0].x - u.x) ** 2 + (u.path[0].z - u.z) ** 2);
@@ -537,19 +572,21 @@ export class World {
   private separate(): void {
     const { size } = this.map;
     const bodies: (Walker & { id: number })[] = [...this.units, ...this.raids.state.raiders];
-    const cells = new Map<number, typeof bodies>();
-    for (const u of bodies) {
-      const key = tileAt(this.map, u.x, u.z);
-      const cell = cells.get(key);
-      if (cell) cell.push(u);
-      else cells.set(key, [u]);
+    for (const a of this.wildlife.animals.values()) if (!a.dead) bodies.push(a);
+    // A linked list per tile, in arrays that are reused: this runs every tick for everyone.
+    const { crowdHead: head, crowdNext: next } = this;
+    const tiles = bodies.map((u) => tileAt(this.map, u.x, u.z));
+    for (let i = bodies.length - 1; i >= 0; i--) {
+      next[i] = head[tiles[i]];
+      head[tiles[i]] = i;
     }
     for (const u of bodies) {
       const tx = Math.floor(u.x);
       const tz = Math.floor(u.z);
       for (let z = Math.max(0, tz - 1); z <= Math.min(size - 1, tz + 1); z++) {
         for (let x = Math.max(0, tx - 1); x <= Math.min(size - 1, tx + 1); x++) {
-          for (const v of cells.get(z * size + x) ?? []) {
+          for (let i = head[z * size + x]; i >= 0; i = next[i]) {
+            const v = bodies[i];
             if (v.id <= u.id) continue;
             let dx = v.x - u.x;
             let dz = v.z - u.z;
@@ -571,6 +608,7 @@ export class World {
         }
       }
     }
+    for (const t of tiles) head[t] = -1;
   }
 
   private shove(u: Walker, dx: number, dz: number): void {
@@ -672,7 +710,7 @@ export class World {
     const { w, d } = BUILDINGS[kind];
     const b: Building = {
       id: this.nextId++, kind, x, z, w, d, progress: 0, solid: false, hp: 100, level: 1,
-      upgrading: null, queue: 0, arriving: 0, fertile: false, drafts: [], cooldown: 0,
+      upgrading: null, queue: 0, arriving: 0, fertile: false, drafts: [], cooldown: 0, crop: newCrop(kind),
     };
     this.buildings.set(b.id, b);
     return b;
@@ -712,6 +750,23 @@ export class World {
     this.removeNode(n);
   }
 
+  hurtUnit(u: Unit, damage: number): void {
+    u.hp -= damage;
+    if (u.hp > 0 || !this.byId.has(u.id)) return;
+    this.removeUnit(u);
+    this.notify(`${FIGHTERS[u.kind].article} ${FIGHTERS[u.kind].name.toLowerCase()} has fallen.`, 'bad');
+  }
+
+  /** Drop everything and make for the nearest storehouse. */
+  runHome(u: Unit): void {
+    this.setTask(u, { type: 'move' });
+    let home: Building | undefined;
+    for (const b of this.buildings.values()) {
+      if (b.kind === 'storehouse' && (!home || distanceTo(b, u.x, u.z) < distanceTo(home, u.x, u.z))) home = b;
+    }
+    if (home) this.goTo(u, home, false);
+  }
+
   removeUnit(u: Unit): void {
     this.units.splice(this.units.indexOf(u), 1);
     this.byId.delete(u.id);
@@ -737,15 +792,16 @@ export class World {
 
   private solidify(b: Building): void {
     b.solid = true;
-    if (b.kind !== 'farm') this.setBlocked(b, 1, b.kind === 'gate');
+    if (!isField(b.kind)) this.wildlife.makeRoom(b);
+    if (!isField(b.kind)) this.setBlocked(b, 1, b.kind === 'gate');
   }
 
   private removeBuilding(b: Building): void {
     this.buildings.delete(b.id);
-    if (b.solid && b.kind !== 'farm') this.setBlocked(b, 0);
+    if (b.solid && !isField(b.kind)) this.setBlocked(b, 0);
     // Anyone on their way here decides again right away instead of finishing the walk.
     for (const u of this.units) {
-      if (u.dropId === b.id || ('id' in u.task && u.task.type !== 'gather' && u.task.type !== 'attack' && u.task.id === b.id)) this.follow(u, null);
+      if (u.dropId === b.id || ('id' in u.task && u.task.type !== 'gather' && u.task.type !== 'attack' && u.task.type !== 'hunt' && u.task.id === b.id)) this.follow(u, null);
     }
   }
 
@@ -778,6 +834,11 @@ export class World {
 
   private runBuildings(): void {
     for (const b of this.buildings.values()) {
+      if (b.crop?.stage === 'grow' && !this.underWater(b)) {
+        const { grow, food } = CROPS[b.kind]!;
+        b.crop.progress += (b.fertile ? FERTILE_BONUS : 1) / (grow * TICKS_PER_SECOND);
+        if (b.crop.progress >= 1) b.crop = { stage: 'ripe', progress: 0, food };
+      }
       if (b.upgrading !== null) {
         const next = (b.level + 1) as HouseLevel;
         b.upgrading += 1 / (HOUSES[next].time * TICKS_PER_SECOND);
@@ -929,7 +990,7 @@ export class World {
     let farms = 0;
     for (const b of [...this.buildings.values()]) {
       const wet = this.inFloodZone(b);
-      if (b.kind === 'farm') {
+      if (isField(b.kind)) {
         b.fertile = wet && b.progress >= 1;
         if (b.fertile) farms++;
       } else if (wet && !BUILDINGS[b.kind].floodproof && b.progress >= 1) {
@@ -967,7 +1028,12 @@ export class World {
     return u.task.type === 'build' && this.buildings.has(u.task.id);
   }
 
-  private assign(u: Unit, target: 'node' | 'building', id: number): void {
+  private assign(u: Unit, target: WorkTarget, id: number): void {
+    if (target === 'animal') {
+      const a = this.wildlife.animals.get(id);
+      if (a) this.setTask(u, { type: 'hunt', id, kind: a.kind });
+      return;
+    }
     if (u.kind !== 'villager') {
       const n = target === 'node' ? this.nodes.get(id) : undefined;
       const place = n ? { x: n.x, z: n.z, w: 1, d: 1 } : this.buildings.get(id);
@@ -984,7 +1050,7 @@ export class World {
     const b = this.buildings.get(id);
     if (!b) return;
     if (b.progress < 1 || b.hp < 100) this.setTask(u, { type: 'build', id });
-    else if (b.kind === 'farm') this.setTask(u, { type: 'farm', id });
+    else if (isField(b.kind)) this.setTask(u, { type: 'farm', id });
     else if (RECIPES[b.kind]) this.setTask(u, { type: 'craft', id });
     else if (u.carry && BUILDINGS[b.kind].stores?.includes(u.carry.resource)) this.setTask(u, { type: 'deliver' });
     else {
@@ -1016,7 +1082,8 @@ export class World {
         this.gather(u, task);
         return;
       case 'attack':
-        return; // Handled by the raids module.
+      case 'hunt':
+        return; // Handled by the raids and wildlife modules.
       default: {
         const b = this.buildings.get(task.id);
         if (task.type === 'build') this.construct(u, b);
@@ -1026,12 +1093,12 @@ export class World {
     }
   }
 
-  private pace(): number {
+  pace(): number {
     return (this.hungry ? HUNGRY_PACE : 1) * (this.copperTools ? COPPER_TOOLS.bonus : 1);
   }
 
   /** True when the villager can work now. Otherwise sends it on its way, giving up after a few tries. */
-  private atWork(u: Unit, target: Rect, inside: boolean): boolean {
+  atWork(u: Unit, target: Rect, inside: boolean): boolean {
     if (distanceTo(target, u.x, u.z) <= (inside ? 0.2 : REACH)) {
       u.tries = 0;
       u.working = true;
@@ -1042,7 +1109,7 @@ export class World {
     return false;
   }
 
-  private load(u: Unit, resource: Resource): void {
+  load(u: Unit, resource: Resource): void {
     if (u.carry?.resource !== resource) u.carry = { resource, amount: 0 };
     u.carry.amount++;
   }
@@ -1064,6 +1131,11 @@ export class World {
       return;
     }
     if (!this.atWork(u, { x: node.x, z: node.z, w: 1, d: 1 }, false)) return;
+    if (node.fell > 0) {
+      node.fell = Math.max(0, node.fell - this.pace() / TICKS_PER_SECOND);
+      if (node.fell === 0) this.changedNodes.add(node.id);
+      return;
+    }
     u.work += (rate * this.pace()) / TICKS_PER_SECOND;
     if (u.work < 1) return;
     u.work -= 1;
@@ -1075,24 +1147,38 @@ export class World {
   private farm(u: Unit, b: Building | undefined): void {
     if (!b || !this.claimSlot(u, b)) {
       const next = [...this.buildings.values()].find(
-        (o) => o.kind === 'farm' && o.progress >= 1 && this.workersAt(o.id) < WORKPLACE_SLOTS && distanceTo(o, u.x, u.z) < 14,
+        (o) => isField(o.kind) && o.progress >= 1 && this.workersAt(o.id) < slotsOf(o.kind) && distanceTo(o, u.x, u.z) < 14,
       );
       this.setTask(u, next ? { type: 'farm', id: next.id } : { type: u.carry ? 'deliver' : 'idle' });
       return;
     }
-    if (u.carry?.resource === 'food' && u.carry.amount >= CARRY) {
+    const crop = b.crop!;
+    const { sow } = CROPS[b.kind]!;
+    // Take home what is in the basket once it is full or the field is bare.
+    if (u.carry && (u.carry.amount >= CARRY || crop.stage !== 'ripe')) {
       this.goHome(u);
       return;
     }
     if (!this.atWork(u, b, true)) return;
-    if (this.flood > 0.3 && this.inFloodZone(b)) {
+    if (this.underWater(b)) {
       u.working = false;
       return;
     }
-    u.work += (FARM_RATE * (b.fertile ? FERTILE_BONUS : 1) * this.pace()) / TICKS_PER_SECOND;
+    if (crop.stage === 'sow') {
+      crop.progress += this.pace() / (sow * TICKS_PER_SECOND);
+      if (crop.progress >= 1) b.crop = { stage: 'grow', progress: 0, food: 0 };
+      return;
+    }
+    if (crop.stage === 'grow') return; // Weeding and watering; the sun does the rest.
+    u.work += (HARVEST_RATE * this.pace()) / TICKS_PER_SECOND;
     if (u.work < 1) return;
     u.work -= 1;
     this.load(u, 'food');
+    if (--crop.food <= 0) b.crop = newCrop(b.kind);
+  }
+
+  private underWater(b: Building): boolean {
+    return this.flood > 0.3 && this.inFloodZone(b);
   }
 
   private craft(u: Unit, b: Building | undefined): void {
@@ -1120,7 +1206,7 @@ export class World {
       if (o === u) break;
       if ((o.task.type === 'farm' || o.task.type === 'craft') && o.task.id === b.id) ahead++;
     }
-    return ahead < WORKPLACE_SLOTS;
+    return ahead < slotsOf(b.kind);
   }
 
   private construct(u: Unit, b: Building | undefined): void {
@@ -1129,13 +1215,13 @@ export class World {
       return;
     }
     if (b.progress >= 1 && b.hp >= 100) {
-      if (b.kind === 'farm') this.setTask(u, { type: 'farm', id: b.id });
+      if (isField(b.kind)) this.setTask(u, { type: 'farm', id: b.id });
       else if (RECIPES[b.kind]) this.setTask(u, { type: 'craft', id: b.id });
       else this.nextSite(u);
       return;
     }
     if (!this.atWork(u, b, false)) return;
-    if (!b.solid && b.kind !== 'farm' && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
+    if (!b.solid && !isField(b.kind) && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
     if (!b.solid && !isOpen(b)) {
       const inTheWay = this.units.filter((o) => distanceTo(b, o.x, o.z) === 0);
       for (const o of inTheWay) if (!o.path.length) this.goTo(o, b, false);
@@ -1166,7 +1252,7 @@ export class World {
     else this.rest(u);
   }
 
-  private goHome(u: Unit): void {
+  goHome(u: Unit): void {
     const { carry } = u;
     const stores = [...this.buildings.values()]
       .filter((b) => b.progress >= 1 && carry && BUILDINGS[b.kind].stores?.includes(carry.resource))
@@ -1264,3 +1350,11 @@ export function distanceTo(r: Rect, x: number, z: number): number {
   const dz = Math.max(r.z - z, 0, z - (r.z + r.d));
   return Math.sqrt(dx * dx + dz * dz);
 }
+
+/** Farms and gardens: open ground that grows food. */
+export const isField = (kind: BuildingKind) => kind in CROPS;
+
+/** How many people can work somewhere at once. */
+export const slotsOf = (kind: BuildingKind) => CROPS[kind]?.slots ?? WORKPLACE_SLOTS;
+
+const newCrop = (kind: BuildingKind): Building['crop'] => (isField(kind) ? { stage: 'sow', progress: 0, food: 0 } : null);
