@@ -50,6 +50,18 @@ class Heap {
   }
 }
 
+/** Working memory, kept between searches because clearing it for a big map costs more than most searches. */
+const makeScratch = (tiles: number) => ({
+  g: new Float64Array(tiles),
+  f: new Float64Array(tiles),
+  parent: new Int32Array(tiles),
+  /** The search that last reached, or finished with, each tile. */
+  seen: new Uint32Array(tiles),
+  closed: new Uint32Array(tiles),
+  run: 0,
+});
+let scratch = makeScratch(0);
+
 /**
  * A* over the tile grid, then straightened. Returns the waypoints after `from`, ending exactly
  * at `to`, or null when there is no route.
@@ -62,10 +74,9 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
   if (region[start] !== region[goal]) return null;
   if (hasClearLine(map, from, to)) return [{ ...to }];
 
-  const g = new Float64Array(size * size).fill(Infinity);
-  const f = new Float64Array(size * size).fill(Infinity);
-  const parent = new Int32Array(size * size).fill(-1);
-  const closed = new Uint8Array(size * size);
+  if (scratch.g.length !== size * size) scratch = makeScratch(size * size);
+  const { g, f, parent, seen, closed } = scratch;
+  const run = ++scratch.run;
   const open = new Heap(f);
   const gx = goal % size;
   const gz = (goal - gx) / size;
@@ -75,15 +86,17 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
     return dx + dz + (DIAGONAL - 2) * Math.min(dx, dz);
   };
 
+  seen[start] = run;
+  parent[start] = -1;
   g[start] = 0;
   f[start] = heuristic(start % size, Math.floor(start / size));
   open.push(start);
 
   while (open.size) {
     const cur = open.pop();
-    if (closed[cur]) continue;
+    if (closed[cur] === run) continue;
     if (cur === goal) break;
-    closed[cur] = 1;
+    closed[cur] = run;
     const cx = cur % size;
     const cz = (cur - cx) / size;
     for (let dz = -1; dz <= 1; dz++) {
@@ -93,11 +106,12 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
         const nz = cz + dz;
         if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
         const n = nz * size + nx;
-        if (blocked[n] || closed[n]) continue;
+        if (blocked[n] || closed[n] === run) continue;
         // Never squeeze diagonally between or around obstacle corners.
         if (dx && dz && (blocked[cz * size + nx] || blocked[nz * size + cx])) continue;
         const cost = g[cur] + (dx && dz ? DIAGONAL : 1);
-        if (cost >= g[n]) continue;
+        if (seen[n] === run && cost >= g[n]) continue;
+        seen[n] = run;
         g[n] = cost;
         parent[n] = cur;
         // A tile can sit in the heap twice; removing the stale one is handled by `closed`.
@@ -106,7 +120,7 @@ export function findPath(map: GameMap, from: Point, to: Point): Point[] | null {
       }
     }
   }
-  if (goal !== start && parent[goal] < 0) return null;
+  if (seen[goal] !== run) return null;
 
   const points: Point[] = [{ ...to }];
   for (let i = goal; i >= 0; i = parent[i]) {

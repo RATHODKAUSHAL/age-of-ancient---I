@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, FIGHTERS, type GuardKind, RAIDS, type RaiderKind } from './defs';
 import { build, rich, run } from './testkit';
-import { type Building, World, type WorldSave } from './world';
+import { type Building, World } from './world';
 
 function until(world: World, limit: number, ready: () => boolean) {
   for (let s = 0; s < limit && !ready(); s++) run(world, 1);
@@ -73,7 +73,7 @@ describe('fighting', () => {
     expect(guards.map((u) => u.kind)).toEqual(['spearman', 'archer', 'slinger']);
     const count = world.buildings.size;
     world.issue({ type: 'work', unitIds: guards.map((u) => u.id), target: 'node', id: [...world.nodes.keys()][0] });
-    world.issue({ type: 'build', unitIds: guards.map((u) => u.id), kind: 'house', x: 10, z: 40 });
+    world.issue({ type: 'build', unitIds: guards.map((u) => u.id), kind: 'house', x: 70, z: 100 });
     run(world, 2);
     expect(world.buildings.size).toBe(count);
     expect(guards.every((u) => u.task.type === 'move' || u.task.type === 'idle')).toBe(true);
@@ -208,40 +208,5 @@ describe('walls', () => {
     expect(walls.length).toBeGreaterThanOrEqual(10);
     expect(walls.every((b) => b.progress === 1)).toBe(true);
     expect(world.stock.bricks).toBe(5000 - walls.length * BUILDINGS.wall.cost.bricks!);
-  });
-});
-
-describe('saving with raids', () => {
-  const copy = (save: WorldSave) => JSON.parse(JSON.stringify(save)) as WorldSave;
-
-  it('continues a raid exactly where it was', () => {
-    const world = new World(5);
-    world.stock.wood = 500;
-    const [a, b] = field(world);
-    world.addUnit('archer', a.x, a.z);
-    world.addUnit('spearman', b.x, b.z);
-    const gate = world.raise('gate', Math.floor(world.map.spawn.x) - 12, Math.floor(world.map.spawn.z) - 6);
-    run(world, RAIDS.first + 15);
-    expect(world.raids.state.raiders.length).toBeGreaterThan(0);
-    const loaded = World.load(copy(world.save()));
-    expect(loaded.foeMap.blocked).toEqual(world.foeMap.blocked);
-    expect(loaded.foeMap.blocked[gate.z * 96 + gate.x]).toBe(1);
-    for (const w of [world, loaded]) run(w, 200);
-    expect(loaded.save()).toEqual(world.save());
-  });
-
-  it('loads a village saved before raids existed', () => {
-    const world = new World(2600);
-    run(world, 500);
-    const old = copy(world.save());
-    delete old.raids;
-    for (const u of old.units) for (const key of ['hp', 'cooldown', 'post', 'pace']) delete (u as never)[key];
-    for (const b of old.buildings) for (const key of ['drafts', 'cooldown']) delete (b as never)[key];
-    const loaded = World.load(old);
-    run(loaded, RAIDS.first - RAIDS.warning - 5);
-    expect(loaded.raids.state.count).toBe(0);
-    run(loaded, 200);
-    expect(loaded.raids.state.count).toBe(1);
-    expect(loaded.units.every((u) => u.hp > 0)).toBe(true);
   });
 });

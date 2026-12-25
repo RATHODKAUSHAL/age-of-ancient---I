@@ -4,20 +4,56 @@ import { FIGHTERS, type FighterKind, type GuardKind, type RaiderKind, type Resou
 import type { Task, Unit, Walker } from '../sim/world';
 import { noise } from '../sim/rng';
 import type { Ground } from './scenery';
-import { cloth, face, hair, skin, tint, weave } from './textures';
+import { bark, bricks, cloth, face, hair, rock, skin, tint, weave } from './textures';
 
-export const RESOURCE_COLORS: Record<Resource, string> = {
-  food: '#d9a441',
-  wood: '#8a5a33',
-  stone: '#a5a09a',
-  clay: '#a8694a',
-  bricks: '#c0573a',
-  pottery: '#e08a5b',
-  copper: '#4f9a86',
+const lump = (r: number, x: number, y: number, z: number, squash = 1) => new THREE.IcosahedronGeometry(r, 1).scale(1, squash, 1).translate(x, y, z);
+/** What a load looks like on somebody's head. Built around the point just above the hair. */
+const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => THREE.Texture }> = {
+  wood: {
+    map: bark,
+    shape: () => mergeGeometries([[-0.09, 0], [0.09, 0], [0, 0.15]].flatMap(([z, y]) => [
+      tint(new THREE.CylinderGeometry(0.085, 0.085, 0.8, 9, 1, true).rotateZ(Math.PI / 2).translate(0, y, z), '#b08a64'),
+      ...[-1, 1].map((s) => tint(new THREE.CircleGeometry(0.085, 9).rotateY((s * Math.PI) / 2).translate(s * 0.4, y, z), '#ffd9a0')),
+    ])),
+  },
+  stone: { map: () => rock(36, 6), shape: () => tint(mergeGeometries([lump(0.17, -0.06, 0.05, 0, 0.8), lump(0.13, 0.15, 0.02, 0.05, 0.8), lump(0.1, 0.03, 0.17, 0.03)]), '#ffffff') },
+  clay: {
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.25, 0.2, 0.05, 12).translate(0, -0.05, 0), '#b98d52'),
+      tint(lump(0.2, 0, 0.03, 0, 0.7), '#8a4d30'), tint(lump(0.1, 0.1, 0.12, 0.03, 0.8), '#9c5a39'),
+    ]),
+  },
+  bricks: {
+    map: () => bricks(14, 52, 56),
+    shape: () => tint(mergeGeometries([0, 1, 2].flatMap((y) => [-1, 1].map((s) => (y % 2
+      ? new THREE.BoxGeometry(0.17, 0.085, 0.36).translate(s * 0.093, y * 0.093, 0)
+      : new THREE.BoxGeometry(0.36, 0.085, 0.17).translate(0, y * 0.093, s * 0.093))))), '#ffffff'),
+  },
+  pottery: {
+    shape: () => {
+      const pot = (r: number, y: number) => new THREE.Vector2(r, y);
+      const body = (points: THREE.Vector2[], color: string) => tint(new THREE.LatheGeometry(points, 14), color);
+      return mergeGeometries([
+        body([pot(0.001, -0.06), pot(0.1, -0.05), pot(0.19, 0.08)], '#c8653c'),
+        body([pot(0.19, 0.08), pot(0.2, 0.13)], '#2b1a14'),
+        body([pot(0.2, 0.13), pot(0.17, 0.22), pot(0.08, 0.28)], '#d97a4c'),
+        body([pot(0.08, 0.28), pot(0.075, 0.34), pot(0.12, 0.38)], '#2b1a14'),
+      ]);
+    },
+  },
+  copper: {
+    map: () => rock(24, 30, '#3f9c88'),
+    shape: () => tint(mergeGeometries([lump(0.15, -0.07, 0.04, 0), lump(0.12, 0.13, 0.02, 0.05), lump(0.1, 0.02, 0.17, -0.02)]), '#ffb27a'),
+  },
+  food: {
+    map: weave,
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.24, 0.16, 0.17, 12).translate(0, 0.02, 0), '#ffe2b0'),
+      ...[[0, 0.13, 0, '#e2b548'], [0.11, 0.12, 0.07, '#c8402c'], [-0.1, 0.12, 0.08, '#d9782e'], [0.02, 0.12, -0.12, '#7c9a3c']].map(([x, y, z, color]) =>
+        tint(lump(0.085, x as number, y as number, z as number), color as string)),
+    ]),
+  },
 };
-const BUNDLE = Object.fromEntries(
-  Object.entries(RESOURCE_COLORS).map(([k, v]) => [k, new THREE.Color(v)]),
-) as Record<Resource, THREE.Color>;
 
 /** What the view needs to know about a person: villagers, guards and raiders alike. */
 type Figure = Walker & Pick<Unit, 'id' | 'hp' | 'working' | 'focus' | 'carry'> & {
@@ -142,7 +178,7 @@ export class UnitView {
   onStroke: ((u: Figure, tool: ToolKind | null) => void) | null = null;
   private parts: Part[] = [];
   private rings: THREE.InstancedMesh;
-  private bundles: THREE.InstancedMesh;
+  private loads = new Map<Resource, THREE.InstancedMesh>();
   private bars: THREE.InstancedMesh;
   private tools = new Map<ToolKind, THREE.InstancedMesh>();
   private scale = new THREE.Vector3();
@@ -181,6 +217,16 @@ export class UnitView {
       who: (u) => u.kind === 'villager' && isMan(u), color: (u) => pick(SHAWLS, u.id, 2),
     });
     this.addPart(new THREE.SphereGeometry(0.132, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48).translate(0, 0.94, -0.012), locks, { who: isMan });
+    // The head band with a round jewel, and the band on the right arm, are those of the "Priest-King".
+    const jewel = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const manOfTheVillage = (u: Figure) => u.kind === 'villager' && isMan(u);
+    this.addPart(mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.131, 0.133, 0.03, 14, 1, true).translate(0, 0.985, 0), '#f6e6c0'),
+      tint(new THREE.CylinderGeometry(0.026, 0.026, 0.02, 10).rotateX(Math.PI / 2).translate(0, 0.985, 0.132), '#e0a63a'),
+    ]), jewel, { who: manOfTheVillage, shadow: false });
+    this.addPart(tint(new THREE.CylinderGeometry(0.05, 0.05, 0.035, 8).translate(0, -0.09, 0), '#e0a63a'), jewel, {
+      who: manOfTheVillage, pivot: new THREE.Vector3(-0.18, 0.75, 0), swing: 0.6, arm: -1, shadow: false,
+    });
     this.addPart(new THREE.SphereGeometry(0.075, 8, 6).scale(1.05, 0.8, 0.7).translate(0, 0.845, 0.065), locks, { who: (u) => isMan(u) && u.id % 3 !== 0, shadow: false });
 
     // Women: a fitted top, a long printed skirt, a bun, beads and bangles.
@@ -192,7 +238,6 @@ export class UnitView {
       new THREE.SphereGeometry(0.075, 8, 6).translate(0, 0.97, -0.15),
       new THREE.CylinderGeometry(0.05, 0.03, 0.2, 6).translate(0, 0.82, -0.12),
     ]), locks, { who: isWoman });
-    const jewel = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.addPart(tint(new THREE.TorusGeometry(0.085, 0.02, 5, 14).rotateX(Math.PI / 2 + 0.25).translate(0, 0.775, 0.02), '#e2622f'), jewel, { who: isWoman, shadow: false });
     // Bangles up the arm, like those of the bronze "Dancing Girl".
     this.addPart(mergeGeometries([0.1, 0.15, 0.2, 0.25].map((y) => tint(new THREE.CylinderGeometry(0.052, 0.052, 0.028, 8).translate(0, -y, 0), '#fbf3df'))), jewel, {
@@ -217,9 +262,11 @@ export class UnitView {
       new THREE.RingGeometry(0.34, 0.42, 28).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#fff3b0', transparent: true, opacity: 0.95, depthWrite: false }),
     );
-    this.bundles = overlay(new THREE.IcosahedronGeometry(0.2, 1).scale(1.15, 0.75, 1), lambert(weave()));
-    this.bundles.castShadow = true;
-    this.bundles.setColorAt(0, BUNDLE.food);
+    for (const [resource, { shape, map }] of Object.entries(LOADS) as [Resource, (typeof LOADS)[Resource]][]) {
+      const mesh = overlay(shape(), new THREE.MeshLambertMaterial({ vertexColors: true, map: map?.() ?? null, side: THREE.DoubleSide }));
+      mesh.castShadow = true;
+      this.loads.set(resource, mesh);
+    }
     this.bars = overlay(new THREE.PlaneGeometry(0.7, 0.08), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true }));
     this.bars.renderOrder = 4;
     this.bars.setColorAt(0, HEALTHY);
@@ -246,7 +293,7 @@ export class UnitView {
 
   /** `alpha` is how far we are between the previous tick and the current one. */
   update(units: readonly Figure[], selected: Set<number>, alpha: number, dt: number, camera: THREE.Camera) {
-    const everything = [...this.parts.map((p) => p.mesh), ...this.tools.values(), this.rings, this.bundles, this.bars];
+    const everything = [...this.parts.map((p) => p.mesh), ...this.tools.values(), this.rings, ...this.loads.values(), this.bars];
     for (const mesh of everything) mesh.count = 0;
     if (this.poses.size > units.length + 40) {
       const alive = new Set(units.map((u) => u.id));
@@ -292,7 +339,8 @@ export class UnitView {
         }
         if (part.color) mesh.setColorAt(mesh.count, part.color(u));
         mesh.setMatrixAt(mesh.count++, this.matrix);
-        if (tool && arm === -1) {
+        // The bare arm holds the tool; bands on it do not.
+        if (tool && arm === -1 && !part.who) {
           const held = this.tools.get(tool)!;
           held.setMatrixAt(held.count++, this.matrix);
         }
@@ -305,9 +353,9 @@ export class UnitView {
         this.bars.setMatrixAt(this.bars.count++, this.matrix);
       }
       if (u.carry) {
-        this.matrix.makeRotationY(pose.facing).setPosition(pose.x, pose.y + bob + 1.16, pose.z);
-        this.bundles.setColorAt(this.bundles.count, BUNDLE[u.carry.resource]);
-        this.bundles.setMatrixAt(this.bundles.count++, this.matrix);
+        const load = this.loads.get(u.carry.resource)!;
+        this.matrix.makeRotationY(pose.facing).setPosition(pose.x, pose.y + bob + 1.14, pose.z);
+        load.setMatrixAt(load.count++, this.matrix);
       }
       if (selected.has(u.id)) {
         this.matrix.makeTranslation(pose.x, Math.max(pose.y, this.ground.waterLevel) + 0.04, pose.z);

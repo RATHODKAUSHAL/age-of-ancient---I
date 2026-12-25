@@ -33,8 +33,8 @@ export function findPlace(world: World, kind: BuildingKind, flooded?: boolean) {
   const { w, d } = BUILDINGS[kind];
   let best: { x: number; z: number } | null = null;
   let bestDist = Infinity;
-  for (let z = 4; z < 90; z++) {
-    for (let x = 4; x < 90; x++) {
+  for (let z = Math.floor(spawn.z) - 42; z < spawn.z + 42; z++) {
+    for (let x = Math.floor(spawn.x) - 42; x < spawn.x + 42; x++) {
       const dist = Math.hypot(x - spawn.x, z - spawn.z);
       if (dist < 6 || dist >= bestDist || world.placementProblem(kind, x, z)) continue;
       if (flooded !== undefined && world.inFloodZone({ x, z, w, d }) !== flooded) continue;

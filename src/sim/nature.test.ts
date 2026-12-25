@@ -88,7 +88,7 @@ describe('animals', () => {
       const from = before.get(a.id)!;
       if (Math.hypot(a.x - from.x, a.z - from.z) > 0.5) moved++;
       expect(Math.hypot(a.x - a.home.x, a.z - a.home.z)).toBeLessThan(12);
-      expect(world.map.blocked[Math.floor(a.z) * 96 + Math.floor(a.x)]).toBe(0);
+      expect(world.map.blocked[Math.floor(a.z) * world.map.size + Math.floor(a.x)]).toBe(0);
     }
     expect(moved).toBeGreaterThan(before.size / 2);
   });

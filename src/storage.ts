@@ -9,6 +9,8 @@ export interface SavedGame {
   world: WorldSave;
   goals: string[];
   camera: { x: number; z: number };
+  /** Chapters of the story already told. Missing in older saves. */
+  story?: string[];
 }
 
 export function writeSave(game: SavedGame): boolean {
@@ -44,7 +46,7 @@ export function setAsideSave() {
   }
 }
 
-export type Setting = 'sound' | 'tutorial';
+export type Setting = 'sound' | 'tutorial' | 'effects' | 'music' | 'track' | 'story' | 'fps';
 
 export function readSetting(name: Setting): string | null {
   try {

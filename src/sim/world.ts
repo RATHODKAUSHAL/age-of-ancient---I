@@ -5,8 +5,7 @@ import {
   WORKPLACE_SLOTS, YEAR,
 } from './defs';
 import {
-  FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt,
-} from './map';
+  FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt, inCore, moveToBigMap } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
 import { createRng } from './rng';
@@ -143,6 +142,8 @@ export type Command =
 /** Everything needed to rebuild a world. The map itself is regenerated from the seed. */
 export interface WorldSave {
   seed: number;
+  /** Width of the map. Missing in saves from the first, smaller map. */
+  size?: number;
   tick: number;
   nextId: number;
   stock: Stock;
@@ -219,6 +220,7 @@ export class World {
   save(): WorldSave {
     return structuredClone({
       seed: this.seed,
+      size: this.map.size,
       tick: this.tick,
       nextId: this.nextId,
       stock: this.stock,
@@ -239,7 +241,7 @@ export class World {
   }
 
   private restore(saved: WorldSave): void {
-    const s = structuredClone(saved);
+    const s = saved.size ? structuredClone(saved) : moveToBigMap(saved);
     this.tick = s.tick;
     this.nextId = s.nextId;
     Object.assign(this.stock, s.stock);
@@ -276,8 +278,14 @@ export class World {
   }
 
   private restoreNodes(s: WorldSave): void {
-    const { nodes } = this.map;
+    const { nodes, herds } = this.map;
     if (Array.isArray(s.nodes)) {
+      if (!s.size) {
+        // The land around the old map is new, with its own trees, rocks and animals.
+        let id = Math.max(0, ...s.nodes.map((n) => n.id));
+        for (const n of nodes) if (!inCore(n)) s.nodes.push({ ...n, id: ++id });
+        for (const h of herds) if (!inCore(h)) this.wildlife.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
+      }
       for (const n of nodes) this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
       nodes.splice(0, nodes.length, ...s.nodes);
       this.nodes.clear();
@@ -348,6 +356,12 @@ export class World {
 
   issue(command: Command): void {
     this.pending.push(command);
+  }
+
+  /** Whether raiders come, counting an order that waits for the next step. The menu shows it while the game is held. */
+  get raidsOn(): boolean {
+    const order = this.pending.filter((c) => c.type === 'raids').at(-1);
+    return order ? order.on : this.raids.state.on;
   }
 
   step(): void {

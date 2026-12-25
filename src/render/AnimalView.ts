@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ANIMALS, type AnimalKind } from '../sim/defs';
 import type { Animal } from '../sim/wildlife';
+import type { Window } from './CameraRig';
 import type { Ground } from './scenery';
 import { elephantHide, fur, tigerStripes, tint } from './textures';
 
@@ -143,7 +144,7 @@ export class AnimalView {
     }
   }
 
-  update(animals: Map<number, Animal>, alpha: number, dt: number) {
+  update(animals: Map<number, Animal>, alpha: number, dt: number, window: Window) {
     for (const meshes of this.meshes.values()) for (const m of meshes) m.count = 0;
     for (const id of this.poses.keys()) if (!animals.has(id)) this.poses.delete(id);
     for (const a of animals.values()) {
@@ -163,6 +164,7 @@ export class AnimalView {
       }
       if (a.dead) pose.fallen = Math.min(1, pose.fallen + dt * 2.5);
 
+      if (Math.hypot(pose.x - window.x, pose.z - window.z) > window.r) continue;
       const { leg } = SHAPES[a.kind];
       const meshes = this.meshes.get(a.kind)!;
       if (meshes[0].count >= CAPACITY) continue;

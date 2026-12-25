@@ -18,6 +18,13 @@ const PAN_KEYS: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
 };
 
+/** A circle on the ground that holds everything in view. */
+export interface Window {
+  x: number;
+  z: number;
+  r: number;
+}
+
 /** Fixed-angle strategy camera: it pans over the ground and zooms, but never rotates. */
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(LENS, 1, 2, 320);
@@ -65,6 +72,17 @@ export class CameraRig {
     return (this.distance * Math.tan(THREE.MathUtils.degToRad(LENS / 2))) / Math.sin(PITCH);
   }
 
+  /** Half the width and half the depth of the ground in view, in tiles. */
+  get view(): { across: number; up: number } {
+    return { across: this.reach * Math.sin(PITCH) * this.camera.aspect, up: this.reach };
+  }
+
+  /** The ground in view, with room for tall trees and their shadows. */
+  get window(): Window {
+    const { across, up } = this.view;
+    return { x: this.target.x, z: this.target.z, r: Math.hypot(across, up) * 1.1 + 5 };
+  }
+
   /** On-screen size of one tile. */
   pixelsPerTile(viewHeight: number): number {
     return viewHeight / (2 * this.distance * Math.tan(THREE.MathUtils.degToRad(LENS / 2)));
@@ -100,5 +118,22 @@ export class CameraRig {
     );
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
+  }
+}
+
+/** Remembers which part of the map was drawn last, and says when to draw another. */
+export class DrawnWindow {
+  private at: Window = { x: 0, z: 0, r: -1 };
+
+  /** True when the view has left the part drawn last. The new part is a little larger than the view. */
+  moved(w: Window): boolean {
+    const { at } = this;
+    if (Math.hypot(w.x - at.x, w.z - at.z) + w.r <= at.r && w.r > at.r * 0.5) return false;
+    this.at = { x: w.x, z: w.z, r: w.r + 8 };
+    return true;
+  }
+
+  holds(x: number, z: number): boolean {
+    return (x - this.at.x) ** 2 + (z - this.at.z) ** 2 < this.at.r ** 2;
   }
 }

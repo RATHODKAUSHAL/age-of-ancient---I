@@ -1,25 +1,31 @@
 import * as THREE from 'three';
-import { type Place, Sound, type Effect } from './audio/Sound';
+import type { TrackName } from './audio/Music';
+import { type Channel, type Effect, type Place, Sound } from './audio/Sound';
 import { AnimalView } from './render/AnimalView';
 import { CameraRig } from './render/CameraRig';
 import { BuildingView, Ghost } from './render/BuildingView';
 import { CaravanView } from './render/CaravanView';
+import { MinimapView } from './render/MinimapView';
 import { NodeView } from './render/NodeView';
 import { Ground, Meadow } from './render/scenery';
 import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
-import { ANIMALS, BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, type GuardKind, type NodeKind, NODES, RECIPES, SIZE_NAMES } from './sim/defs';
-import { Terrain } from './sim/map';
-import { type SavedGame, writeSave } from './storage';
+import { ANIMALS, BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, type GuardKind, type NodeKind, NODES, RECIPES, type Resource } from './sim/defs';
+import { CORE_OFFSET, Terrain } from './sim/map';
+import { readSetting, type SavedGame, writeSave, writeSetting } from './storage';
 import { distanceTo, isField, TICKS_PER_SECOND, type Unit, type WorkTarget, World } from './sim/world';
+import { CHAPTERS } from './story/chapters';
+import { iconUrl } from './story/photos';
 import { Tutorial } from './tutorial';
-import { pushHudState, useHud } from './ui/store';
+import { type MenuPage, pushHudState, useHud } from './ui/store';
 
 const TICK = 1 / TICKS_PER_SECOND;
 const DRAG_THRESHOLD = 5;
 const MARKER_SECONDS = 0.6;
 const MAX_UNITS = 600;
 const AUTOSAVE_SECONDS = 15;
+/** Quiet time between two chapters of the story. */
+const CHAPTER_GAP = 15;
 const NOBODY = new Set<number>();
 export const SPEEDS = [0, 1, 2, 4];
 
@@ -52,6 +58,11 @@ export class Game {
   readonly sound = new Sound();
   /** Small pictures of the buildings, for the menu. */
   readonly thumbnails: Record<BuildingKind, string>;
+  readonly minimap: MinimapView;
+  private told: Set<string>;
+  private chapterWait = 0;
+  /** The symbol and amount shown above whatever is chosen. */
+  private tag = document.createElement('div');
   private tutorial: Tutorial;
   /** Camera travel since the lessons began. */
   private looked = 0;
@@ -107,6 +118,9 @@ export class Game {
     this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers);
     this.reached = new Set(options.saved?.goals);
     this.rig = new CameraRig(this.world.map.size);
+    this.minimap = new MinimapView(this.world, this.rig);
+    // An older village keeps growing without being told what it already did.
+    this.told = new Set(options.saved ? (options.saved.story ?? CHAPTERS.filter((c) => c.when(this.world)).map((c) => c.id)) : []);
 
     this.scene.background = new THREE.Color('#4a4029');
     this.scene.add(new THREE.HemisphereLight('#dfeaf2', '#8a7350', 1.5));
@@ -160,14 +174,23 @@ export class Game {
     this.box.className = 'selection-box';
     this.box.hidden = true;
     this.renderer.domElement.className = 'game-canvas';
-    host.append(this.renderer.domElement, this.box);
+    this.tag.className = 'object-tag';
+    this.tag.hidden = true;
+    host.append(this.renderer.domElement, this.box, this.tag);
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(host);
     this.resize();
-    if (options.saved) this.rig.lookAt(options.saved.camera.x, options.saved.camera.z);
+    if (options.saved) {
+      // The first map was smaller, and now lies in the middle of this one.
+      const moved = options.saved.world.size ? 0 : CORE_OFFSET;
+      this.rig.lookAt(options.saved.camera.x + moved, options.saved.camera.z + moved);
+    }
     else this.goHome();
     this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
-    useHud.setState({ muted: this.sound.muted });
+    useHud.setState({
+      muted: this.sound.muted, volumes: { ...this.sound.volumes }, track: this.sound.track,
+      storyOn: readSetting('story') !== 'off', showFps: readSetting('fps') === 'on', menu: null, chapter: null, told: [...this.told],
+    });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.bindInput();
     this.pushHud();
@@ -192,6 +215,7 @@ export class Game {
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.box.remove();
+    this.tag.remove();
   }
 
   goHome() {
@@ -204,7 +228,7 @@ export class Game {
     this.saveTimer = 0;
     if (!this.options.autosave || this.world.tick === this.savedTick) return;
     const { x, z } = this.rig.target;
-    const ok = writeSave({ world: this.world.save(), goals: [...this.reached], camera: { x, z } });
+    const ok = writeSave({ world: this.world.save(), goals: [...this.reached], camera: { x, z }, story: [...this.told] });
     if (ok) this.savedTick = this.world.tick;
     useHud.setState({ saving: ok ? 'on' : 'failed' });
   }
@@ -212,6 +236,62 @@ export class Game {
   toggleSound() {
     this.sound.setMuted(!this.sound.muted);
     useHud.setState({ muted: this.sound.muted });
+  }
+
+  setVolume(channel: Channel, value: number) {
+    this.sound.wake();
+    this.sound.setVolume(channel, value);
+    useHud.setState({ volumes: { ...this.sound.volumes } });
+  }
+
+  setTrack(track: TrackName) {
+    this.sound.setTrack(track);
+    useHud.setState({ track });
+  }
+
+  setStory(on: boolean) {
+    writeSetting('story', on ? 'on' : 'off');
+    useHud.setState({ storyOn: on });
+  }
+
+  setShowFps(on: boolean) {
+    writeSetting('fps', on ? 'on' : 'off');
+    useHud.setState({ showFps: on });
+  }
+
+  /** The game waits while the menu or a chapter is open. */
+  private get held(): boolean {
+    const { menu, chapter } = useHud.getState();
+    return menu !== null || chapter !== null;
+  }
+
+  openMenu(page: MenuPage) {
+    this.rig.releaseAll();
+    this.cancelDrag();
+    useHud.setState({ menu: page });
+  }
+
+  closeMenu() {
+    useHud.setState({ menu: null });
+    this.save();
+  }
+
+  closeChapter() {
+    this.chapterWait = CHAPTER_GAP;
+    useHud.setState({ chapter: null });
+  }
+
+  /** Opens the next chapter once the village has earned it, but never in the middle of something. */
+  private tellStory() {
+    const { menu, chapter, storyOn } = useHud.getState();
+    if (!this.options.autosave || !storyOn || menu || chapter || this.chapterWait > 0) return;
+    if (this.placing || this.drag || this.world.raids.state.raiders.length) return;
+    const next = CHAPTERS.find((c) => !this.told.has(c.id) && c.when(this.world));
+    if (!next) return;
+    this.told.add(next.id);
+    this.rig.releaseAll();
+    this.sound.play('info');
+    useHud.setState({ chapter: next.id, told: [...this.told] });
   }
 
   startTutorial() {
@@ -231,7 +311,7 @@ export class Game {
     const dz = z - this.rig.target.z;
     const reach = this.rig.reach;
     // The camera looks along the map's diagonal.
-    const across = (dx - dz) * Math.SQRT1_2;
+    const across = (dx + dz) * Math.SQRT1_2;
     return {
       pan: THREE.MathUtils.clamp(across / (reach * 1.6), -0.8, 0.8),
       near: Math.max(0, 1 - Math.hypot(dx, dz) / (reach * 2.2)) * THREE.MathUtils.clamp(34 / reach, 0.35, 1),
@@ -307,6 +387,7 @@ export class Game {
 
   setRaids(on: boolean) {
     this.world.issue({ type: 'raids', on });
+    this.pushHud();
   }
 
   /** Look at the raiders, or at the spot they are expected to come from. */
@@ -387,7 +468,9 @@ export class Game {
     // Cap the step so a background tab resumes calmly instead of fast-forwarding.
     const dt = Math.min((now - this.last) / 1000, 0.25);
     this.last = now;
-    this.accumulator += dt * this.speed;
+    const speed = this.held ? 0 : this.speed;
+    this.chapterWait -= dt;
+    this.accumulator += dt * speed;
     while (this.accumulator >= TICK) {
       this.world.step();
       this.accumulator -= TICK;
@@ -396,22 +479,24 @@ export class Game {
     this.rig.update(dt, this.host.clientWidth, this.host.clientHeight);
     const alpha = this.accumulator / TICK;
     // Nothing moves while the game is paused.
-    const moving = this.speed ? dt : 0;
+    const moving = speed ? dt : 0;
+    const { window } = this.rig;
     this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera);
     this.raiderView.update(this.world.raids.state.raiders, NOBODY, alpha, moving, this.rig.camera);
-    this.animals.update(this.world.wildlife.animals, alpha, moving);
-    this.meadow.update(this.world.buildings);
+    this.animals.update(this.world.wildlife.animals, alpha, moving, window);
+    this.meadow.update(this.world.buildings, window);
     this.ground.flow(moving, this.world.flood);
     this.sound.ambience(dt, this.water);
     this.looked += this.lastView.distanceTo(this.lastView.clone().set(this.rig.target.x, this.rig.zoomed, this.rig.target.z));
     this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
     this.shotView.update(this.world.raids.shots, dt);
-    this.nodes.update(moving);
+    this.nodes.update(moving, window);
     this.buildings.update();
     this.caravan.update(this.world.caravan, this.accumulator / TICK, dt);
     this.ground.setFlood(this.world.flood);
     this.updateGhost();
     this.updateOutline();
+    this.updateTag();
     this.updateSun();
     this.markerAge += dt;
     this.marker.visible = this.markerAge < MARKER_SECONDS;
@@ -479,6 +564,52 @@ export class Game {
     this.outline.scale.set(box.max.x - box.min.x, 1, box.max.z - box.min.z);
   }
 
+  /** The symbol and amount above the chosen tree, rock, animal or ripe field, or above a villager with a load. */
+  private updateTag() {
+    const { world } = this;
+    let what: { resource: Resource; amount: number; warning?: string } | null = null;
+    const at = new THREE.Vector3();
+    const box = this.inspected && this.boundsOf(this.inspected);
+    if (this.inspected && box) {
+      const { type, id } = this.inspected;
+      at.set((box.min.x + box.max.x) / 2, box.max.y + 0.25, (box.min.z + box.max.z) / 2);
+      if (type === 'node') {
+        const n = world.nodes.get(id)!;
+        what = { resource: NODES[n.kind].resource, amount: n.amount };
+      } else if (type === 'animal') {
+        const a = world.wildlife.animals.get(id)!;
+        what = { resource: 'food', amount: a.amount, warning: !a.dead && ANIMALS[a.kind].damage ? 'Fights back: send 3 or more' : undefined };
+      } else {
+        const crop = world.buildings.get(id)?.crop;
+        if (crop?.stage === 'ripe') what = { resource: 'food', amount: crop.food };
+      }
+    } else if (this.selected.size === 1) {
+      const u = world.getUnit([...this.selected][0]);
+      const pose = u && this.view.position(u.id);
+      if (u?.carry && pose) {
+        what = { resource: u.carry.resource, amount: u.carry.amount };
+        at.set(pose.x, pose.y + 1.75, pose.z);
+      }
+    }
+    this.tag.hidden = !what;
+    if (!what) return;
+    const key = JSON.stringify(what);
+    if (this.tag.dataset.key !== key) {
+      this.tag.dataset.key = key;
+      const icon = document.createElement('img');
+      icon.src = iconUrl(what.resource);
+      icon.alt = what.resource;
+      const amount = document.createElement('b');
+      amount.textContent = String(what.amount);
+      this.tag.replaceChildren(icon, amount);
+      if (what.warning) this.tag.append(Object.assign(document.createElement('small'), { textContent: what.warning }));
+    }
+    at.project(this.rig.camera);
+    const x = ((at.x + 1) / 2) * this.host.clientWidth;
+    const y = ((1 - at.y) / 2) * this.host.clientHeight;
+    this.tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+  }
+
   private boundsOf(t: Target): THREE.Box3 | null {
     const box = new THREE.Box3();
     if (t.type === 'node') {
@@ -518,6 +649,7 @@ export class Game {
     const workers = units.filter((u) => u.kind === 'villager').length;
     if (this.tutorial.update({ world, selectedVillagers: workers, looked: this.looked })) this.sound.play('good');
     this.listen();
+    this.tellStory();
     pushHudState({
       stock: { ...world.stock },
       people: world.units.length,
@@ -528,7 +660,7 @@ export class Game {
       lesson: this.tutorial.current,
       title: roster(units),
       raid: {
-        on: raids.on,
+        on: world.raidsOn,
         phase: raids.raiders.length ? 'here' : raids.from ? 'warning' : 'quiet',
         side: raids.from?.side ?? '',
         seconds: raids.next === null ? 0 : Math.max(0, Math.ceil((raids.next - world.tick) / TICKS_PER_SECOND)),
@@ -543,7 +675,6 @@ export class Game {
       building: b
         ? { building: { ...b, crop: b.crop && { ...b.crop } }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b) }
         : null,
-      thing: this.inspectedThing(),
       placing: this.placing,
       notices: world.notices.slice(-4),
       goals: this.goals(),
@@ -554,26 +685,6 @@ export class Game {
         secondsLeft: Math.max(0, Math.ceil((world.caravan.leaveAt - world.tick) / TICKS_PER_SECOND)),
       },
     });
-  }
-
-  /** What to say about the resource or animal being looked at. */
-  private inspectedThing(): { name: string; text: string } | null {
-    if (this.inspected?.type === 'node') {
-      const n = this.world.nodes.get(this.inspected.id)!;
-      const { name, resource, amounts, fell } = NODES[n.kind];
-      const cut = fell && n.fell <= 0;
-      return {
-        name: cut ? `Felled ${SIZE_NAMES[n.size].toLowerCase()} ${name}` : `${SIZE_NAMES[n.size]} ${name}`,
-        text: `${n.amount} of ${amounts[n.size]} ${resource} left. Select villagers, then right-click it.`,
-      };
-    }
-    if (this.inspected?.type === 'animal') {
-      const a = this.world.wildlife.animals.get(this.inspected.id)!;
-      const { name, food, damage } = ANIMALS[a.kind];
-      if (a.dead) return { name, text: `${a.amount} of ${food} food left to carry home.` };
-      return { name, text: `Gives ${food} food. ${damage ? 'It fights back: send at least 3 hunters.' : 'Easy to hunt.'} Select villagers, then right-click it.` };
-    }
-    return null;
   }
 
   private goals() {
@@ -632,7 +743,7 @@ export class Game {
     window.addEventListener('pointermove', (e) => {
       const p = this.localPoint(e);
       this.pointer = p;
-      this.rig.pointer = e.pointerType === 'mouse' ? p : null;
+      this.rig.pointer = e.pointerType === 'mouse' && !this.held ? p : null;
       if (!this.drag) return;
       if (Math.hypot(p.x - this.drag.x, p.y - this.drag.y) > DRAG_THRESHOLD) this.drag.active = true;
       if (this.drag.active) this.drawBox(this.drag, p);
@@ -667,6 +778,12 @@ export class Game {
     window.addEventListener('keyup', (e) => this.rig.setKey(e.code, false), { signal });
     window.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (this.held) {
+        if (e.code !== 'Escape') return;
+        if (useHud.getState().chapter) this.closeChapter();
+        else this.closeMenu();
+        return;
+      }
       if (CameraRig.isPanKey(e.code)) {
         e.preventDefault();
         this.rig.setKey(e.code, true);
@@ -688,6 +805,10 @@ export class Game {
       } else if (e.code === 'Escape') {
         if (this.placing) {
           this.stopPlacing();
+          return;
+        }
+        if (!this.selected.size && !this.inspected) {
+          this.openMenu('story');
           return;
         }
         this.selected.clear();

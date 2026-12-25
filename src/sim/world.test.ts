@@ -20,9 +20,9 @@ describe.each(SEEDS)('seed %i', (seed) => {
     const start = { x: units[0].x, z: units[0].z };
     let east = -1;
     for (let x = map.size - 1; x > 0 && east < 0; x--) {
-      if (map.region[58 * map.size + x] === map.region[tileAt(map, start.x, start.z)]) east = x;
+      if (map.region[118 * map.size + x] === map.region[tileAt(map, start.x, start.z)]) east = x;
     }
-    const path = findPath(map, start, { x: east + 0.5, z: 58.5 });
+    const path = findPath(map, start, { x: east + 0.5, z: 118.5 });
     expect(path).not.toBeNull();
     let from = start;
     let usedFord = false;
@@ -60,14 +60,14 @@ it('walks to the nearest reachable spot when the target is a building or off the
   world.issue({ type: 'move', unitIds: [u.id], ...target });
   run(world, 600);
   expect(Math.hypot(u.x - target.x, u.z - target.z)).toBeLessThan(4);
-  world.issue({ type: 'move', unitIds: [u.id], x: -50, z: 58 });
-  run(world, 1200);
+  world.issue({ type: 'move', unitIds: [u.id], x: -50, z: 118 });
+  run(world, 2400);
   expect(u.x).toBeLessThan(12);
 });
 
 it('stops on command and ignores unknown units', () => {
   const world = new World(1, 2);
-  world.issue({ type: 'move', unitIds: [world.units[0].id, 999], x: 36, z: 36 });
+  world.issue({ type: 'move', unitIds: [world.units[0].id, 999], x: 96, z: 96 });
   run(world, 10);
   world.issue({ type: 'stop', unitIds: [world.units[0].id] });
   run(world, 1);
@@ -80,9 +80,9 @@ it('gives identical results for identical commands', () => {
   const play = () => {
     const world = new World(42, 30);
     const ids = world.units.map((u) => u.id);
-    world.issue({ type: 'move', unitIds: ids, x: 80, z: 30 });
+    world.issue({ type: 'move', unitIds: ids, x: 140, z: 90 });
     run(world, 200);
-    world.issue({ type: 'move', unitIds: ids.slice(0, 15), x: 20, z: 70 });
+    world.issue({ type: 'move', unitIds: ids.slice(0, 15), x: 80, z: 130 });
     run(world, 300);
     return world.units.map((u) => [u.x, u.z]);
   };

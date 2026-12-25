@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FLOOD_REACH, type GameMap, Terrain } from '../sim/map';
 import { noise } from '../sim/rng';
 import type { Building } from '../sim/world';
+import { DrawnWindow, type Window } from './CameraRig';
 import { groundGrain, ripples, rock, tint } from './textures';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -165,8 +166,10 @@ export class Ground {
 /** Grass, wild flowers and pebbles. They have no effect on the game and vanish under buildings. */
 export class Meadow {
   readonly group = new THREE.Group();
-  private kinds: { mesh: THREE.InstancedMesh; spots: { x: number; z: number; matrix: THREE.Matrix4 }[] }[] = [];
+  /** Matrices of all plants of a kind, 16 numbers each. */
+  private kinds: { mesh: THREE.InstancedMesh; matrices: Float32Array; hidden: Uint8Array }[] = [];
   private seen = '';
+  private drawn = new DrawnWindow();
 
   constructor(map: GameMap, ground: Ground) {
     const blade = (x: number, z: number, h: number, lean: number, color: string) =>
@@ -192,39 +195,54 @@ export class Meadow {
     const { size, terrain } = map;
     const up = new THREE.Vector3(0, 1, 0);
     for (const [geometry, material, seed, perTile, chance] of list) {
-      const spots: { x: number; z: number; matrix: THREE.Matrix4 }[] = [];
+      const spots: number[] = [];
+      const matrix = new THREE.Matrix4();
+      const turn = new THREE.Quaternion();
       for (let i = 0; i < size * size * perTile; i++) {
         const tile = Math.floor(i / perTile);
         if (noise(i, 1, seed) >= chance(terrain[tile] as Terrain)) continue;
         const x = (tile % size) + noise(i, 2, seed);
         const z = Math.floor(tile / size) + noise(i, 3, seed);
         const s = 0.75 + noise(i, 4, seed) * 0.6;
-        spots.push({ x, z, matrix: new THREE.Matrix4().compose(
-          new THREE.Vector3(x, ground.heightAt(x, z), z),
-          new THREE.Quaternion().setFromAxisAngle(up, noise(i, 5, seed) * 6.3),
-          new THREE.Vector3(s, s, s),
-        ) });
+        matrix.makeRotationFromQuaternion(turn.setFromAxisAngle(up, noise(i, 5, seed) * 6.3));
+        matrix.scale(new THREE.Vector3(s, s, s)).setPosition(x, ground.heightAt(x, z), z);
+        spots.push(...matrix.elements);
       }
-      const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, spots.length));
+      const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, spots.length / 16));
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       this.group.add(mesh);
-      this.kinds.push({ mesh, spots });
+      this.kinds.push({ mesh, matrices: new Float32Array(spots), hidden: new Uint8Array(spots.length / 16) });
     }
   }
 
-  update(buildings: Map<number, Building>) {
-    const list = [...buildings.values()];
-    const key = list.map((b) => b.id).join();
-    if (key === this.seen && key) return;
+  update(buildings: Map<number, Building>, window: Window) {
+    const key = [...buildings.keys()].join();
+    const built = key !== this.seen;
+    if (!this.drawn.moved(window) && !built) return;
+    if (built) this.hideUnder([...buildings.values()]);
     this.seen = key;
-    for (const { mesh, spots } of this.kinds) {
+    for (const { mesh, matrices, hidden } of this.kinds) {
       mesh.count = 0;
-      for (const s of spots) {
-        if (list.some((b) => s.x > b.x - 0.1 && s.x < b.x + b.w + 0.1 && s.z > b.z - 0.1 && s.z < b.z + b.d + 0.1)) continue;
-        mesh.setMatrixAt(mesh.count++, s.matrix);
+      const out = mesh.instanceMatrix;
+      for (let i = 0; i < hidden.length; i++) {
+        if (hidden[i] || !this.drawn.holds(matrices[i * 16 + 12], matrices[i * 16 + 14])) continue;
+        out.array.set(matrices.subarray(i * 16, i * 16 + 16), mesh.count++ * 16);
       }
-      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = mesh.count > 0;
+      out.clearUpdateRanges();
+      out.addUpdateRange(0, mesh.count * 16);
+      out.needsUpdate = true;
+    }
+  }
+
+  private hideUnder(list: Building[]) {
+    for (const { matrices, hidden } of this.kinds) {
+      for (let i = 0; i < hidden.length; i++) {
+        const x = matrices[i * 16 + 12];
+        const z = matrices[i * 16 + 14];
+        hidden[i] = list.some((b) => x > b.x - 0.1 && x < b.x + b.w + 0.1 && z > b.z - 0.1 && z < b.z + b.d + 0.1) ? 1 : 0;
+      }
     }
   }
 }

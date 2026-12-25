@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { type NodeKind, NODES } from '../sim/defs';
 import type { ResourceNode } from '../sim/map';
 import type { World } from '../sim/world';
+import { DrawnWindow, type Window } from './CameraRig';
 import type { Ground } from './scenery';
 import { bark, leaves, rock, tint } from './textures';
 
@@ -58,7 +59,10 @@ export class NodeView {
   onFall: ((n: ResourceNode) => void) | null = null;
   private shapes = new Map<NodeKind, { mesh: THREE.InstancedMesh; leafy: boolean }[]>();
   private stumps: THREE.InstancedMesh;
-  private slots = new Map<number, { slot: number; node: ResourceNode }>();
+  /** Every node, with a matrix per shape. Only those in view are handed to the graphics card. */
+  private items = new Map<number, { node: ResourceNode; shapes: Float32Array; stump: Float32Array | null }>();
+  private drawn = new DrawnWindow();
+  private stale = true;
   /** How far each felled tree has tipped over, from 0 to 1. */
   private tipped = new Map<number, number>();
   private base = new THREE.Matrix4();
@@ -73,13 +77,12 @@ export class NodeView {
       const mine = nodes.filter((n) => n.kind === kind);
       this.shapes.set(kind, SHAPES[kind]().map(({ geometry, material, leafy }) => {
         const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, mine.length));
-        mesh.count = mine.length;
         mesh.castShadow = mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         this.group.add(mesh);
         return { mesh, leafy: !!leafy };
       }));
-      mine.forEach((node, slot) => this.slots.set(node.id, { slot, node }));
+      for (const node of mine) this.items.set(node.id, { node, shapes: new Float32Array(16 * this.shapes.get(kind)!.length), stump: null });
     }
     this.stumps = new THREE.InstancedMesh(
       mergeGeometries([
@@ -91,15 +94,15 @@ export class NodeView {
     );
     this.stumps.frustumCulled = false;
     this.group.add(this.stumps);
-    for (const { node } of this.slots.values()) {
+    for (const { node } of this.items.values()) {
       if (node.kind === 'tree' && node.fell <= 0) this.tipped.set(node.id, 1);
       this.place(node.id);
     }
   }
 
-  update(dt: number) {
+  update(dt: number, window: Window) {
     for (const id of this.world.changedNodes) {
-      const node = this.slots.get(id)?.node;
+      const node = this.items.get(id)?.node;
       if (!node) continue;
       if (node.kind === 'tree' && node.fell <= 0 && !this.tipped.has(id)) {
         this.tipped.set(id, 0);
@@ -113,10 +116,34 @@ export class NodeView {
       this.tipped.set(id, Math.min(1, t + dt / FALL_SECONDS));
       this.place(id);
     }
+    if (this.drawn.moved(window) || this.stale) this.fill();
+  }
+
+  /** Copies the nodes in view into the meshes. */
+  private fill() {
+    this.stale = false;
+    const all = [this.stumps, ...[...this.shapes.values()].flat().map((s) => s.mesh)];
+    for (const mesh of all) mesh.count = 0;
+    for (const { node, shapes, stump } of this.items.values()) {
+      if (!this.drawn.holds(node.x, node.z)) continue;
+      this.shapes.get(node.kind)!.forEach(({ mesh }, i) => {
+        // The last cell of a matrix is 1, and 0 here for a shape that is gone.
+        if (shapes[i * 16 + 15]) mesh.instanceMatrix.array.set(shapes.subarray(i * 16, i * 16 + 16), mesh.count++ * 16);
+      });
+      if (stump) this.stumps.instanceMatrix.array.set(stump, this.stumps.count++ * 16);
+    }
+    for (const mesh of all) {
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private place(id: number) {
-    const { slot, node } = this.slots.get(id)!;
+    const item = this.items.get(id)!;
+    const { node } = item;
+    this.stale = true;
     const { kind } = node;
     const left = Math.max(0, node.amount) / NODES[kind].amounts[node.size];
     const wild = ((id * 7919) % 97) / 97;
@@ -125,10 +152,8 @@ export class NodeView {
     const z = node.z + 0.5;
     const tip = this.tipped.get(id);
     this.base.makeTranslation(x, this.ground.heightAt(x, z), z);
-    if (kind === 'tree') {
-      const shown = tip === undefined ? 0 : full;
-      this.stumps.setMatrixAt(slot, this.step.copy(this.base).scale(new THREE.Vector3().setScalar(shown)));
-      this.stumps.instanceMatrix.needsUpdate = true;
+    if (tip !== undefined && !item.stump) {
+      item.stump = new Float32Array(this.step.copy(this.base).scale(new THREE.Vector3().setScalar(full)).elements);
     }
     if (tip !== undefined) {
       // It starts slowly, gathers speed, and lands in its own direction.
@@ -138,11 +163,12 @@ export class NodeView {
       this.base.multiply(this.step.makeRotationAxis(axis, tip * tip * tip * LYING));
     }
     this.base.multiply(this.step.makeRotationY(wild * Math.PI * 2));
-    for (const { mesh, leafy } of this.shapes.get(kind)!) {
-      const size = left <= 0 || (leafy && tip === 1 && left < 0.75) ? 0 : full * (kind === 'tree' ? 0.6 + 0.4 * left : 0.55 + 0.45 * left);
-      mesh.setMatrixAt(slot, this.step.copy(this.base).scale(new THREE.Vector3().setScalar(size)));
-      mesh.instanceMatrix.needsUpdate = true;
-    }
+    this.shapes.get(kind)!.forEach(({ leafy }, i) => {
+      const gone = left <= 0 || (leafy && tip === 1 && left < 0.75);
+      const size = full * (kind === 'tree' ? 0.6 + 0.4 * left : 0.55 + 0.45 * left);
+      item.shapes.set(this.step.copy(this.base).scale(new THREE.Vector3().setScalar(size)).elements, i * 16);
+      if (gone) item.shapes[i * 16 + 15] = 0;
+    });
   }
 
   bounds(n: ResourceNode, out: THREE.Box3): THREE.Box3 {

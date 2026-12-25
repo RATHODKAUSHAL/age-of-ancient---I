@@ -4,4 +4,4 @@ import { crowdStaysMobile } from './crowd';
 
 it.each([1, 2, 3, 4, 5, 6])('never leaves anyone walking forever (seed %i)', (seed) => {
   expect(crowdStaysMobile(seed)).toEqual([]);
-}, 30_000);
+});

@@ -24,7 +24,7 @@ const working = (w: World, test: (task: World['units'][number]['task']) => boole
 export const LESSONS: Lesson[] = [
   {
     title: 'Look around',
-    text: 'Move the view with W A S D, or push the mouse against the screen edge. The wheel zooms.',
+    text: 'Move the view with W A S D, or push the mouse against the screen edge. The wheel zooms. Click the small map to travel far.',
     done: (s) => s.looked > 5,
   },
   {

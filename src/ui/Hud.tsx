@@ -1,17 +1,21 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { type Game, SPEEDS } from '../Game';
-import { RESOURCE_COLORS } from '../render/UnitView';
+import { iconUrl } from '../story/photos';
 import {
   BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, FLOOD, GUARD_KINDS, GUARDS, type HouseLevel, HOUSES, RECIPES, RESOURCES, type Resource, type Stock,
   VILLAGER, WORKPLACE_SLOTS, YEAR,
 } from '../sim/defs';
+import { MainMenu } from './MainMenu';
+import { Minimap } from './Minimap';
+import { StoryPage } from './StoryPage';
 import { LESSONS } from '../tutorial';
 import { type BuildingInfo, useHud, useHudFields } from './store';
 
 const affordable = (stock: Stock, cost: Cost) => RESOURCES.every((r) => stock[r] >= (cost[r] ?? 0));
 
-function Dot({ resource }: { resource: Resource }) {
-  return <i className="dot" style={{ background: RESOURCE_COLORS[resource] }} />;
+/** The photo that stands for a material. It is named for screen readers and on hover. */
+function Icon({ resource }: { resource: Resource }) {
+  return <img className="icon" src={iconUrl(resource)} alt={resource} title={resource} />;
 }
 
 /** The parts of a price the village cannot pay, such as "wood,stone". */
@@ -22,8 +26,8 @@ function Price({ cost, short }: { cost: Cost; short: string }) {
     <span className="price">
       {RESOURCES.filter((r) => cost[r]).map((r) => (
         <span key={r} className={short.split(',').includes(r) ? 'short' : ''}>
-          <Dot resource={r} />
-          {cost[r]} {r}
+          <Icon resource={r} />
+          {cost[r]}
         </span>
       ))}
     </span>
@@ -44,8 +48,8 @@ function Action(props: { onClick: () => void; cost?: Cost; hotkey?: string; disa
 
 export function Hud({ game, onNewVillage }: { game: Game; onNewVillage: () => void }) {
   return (
-    // Keep keyboard focus on the game when buttons are clicked with the mouse.
-    <div onMouseDown={(e) => e.preventDefault()}>
+    // Keep keyboard focus on the game when buttons are clicked with the mouse. Pages with text and sliders behave as usual.
+    <div onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
       <TopBar game={game} />
       <div className="left">
         <Guide game={game} />
@@ -54,10 +58,14 @@ export function Hud({ game, onNewVillage }: { game: Game; onNewVillage: () => vo
         <Notices />
       </div>
       <div className="right">
-        <Menu game={game} onNewVillage={onNewVillage} />
         <Catalogue game={game} />
       </div>
-      <section className="panel" aria-label="Selection"><Panel game={game} /></section>
+      <div className="bottom">
+        <Minimap game={game} />
+        <Panel game={game} />
+      </div>
+      <StoryPage game={game} />
+      <MainMenu game={game} onNewVillage={onNewVillage} />
     </div>
   );
 }
@@ -69,10 +77,11 @@ function TopBar({ game }: { game: Game }) {
   const wait = Math.ceil(FLOOD.rise - t + (t >= FLOOD.end ? YEAR : 0));
   return (
     <header className="topbar">
+      <button className="small" onClick={() => game.openMenu('story')}>☰ Menu</button>
       {RESOURCES.map((r) => (
-        <span key={r} className={r === 'food' && hungry ? 'stat short' : 'stat'}>
-          <Dot resource={r} />
-          <b>{stock[r]}</b> {r}
+        <span key={r} className={r === 'food' && hungry ? 'stat short' : 'stat'} title={r}>
+          <Icon resource={r} />
+          <b>{stock[r]}</b>
         </span>
       ))}
       <span className={people >= housing ? 'stat short' : 'stat'} title="Villagers and homes"><b>{people}/{housing}</b> people</span>
@@ -83,6 +92,7 @@ function TopBar({ game }: { game: Game }) {
         <span className="river"><i style={{ width: `${(t / YEAR) * 100}%` }} /><u style={{ left: `${(FLOOD.rise / YEAR) * 100}%`, width: `${((FLOOD.end - FLOOD.rise) / YEAR) * 100}%` }} /></span>
         <span className="flood-text">{flooding ? 'River in flood' : `Flood in ${wait}s`}</span>
       </span>
+      <Fps />
       <span className="speeds" role="group" aria-label="Game speed">
         {SPEEDS.map((s) => (
           <button key={s} className="small" aria-pressed={speed === s} aria-label={s ? `${s} times speed` : 'Pause'} onClick={() => game.setSpeed(s)}>
@@ -92,6 +102,11 @@ function TopBar({ game }: { game: Game }) {
       </span>
     </header>
   );
+}
+
+function Fps() {
+  const { fps, showFps } = useHudFields('fps', 'showFps');
+  return showFps && <span className="fps">{fps} fps</span>;
 }
 
 function RaidButton({ game }: { game: Game }) {
@@ -140,45 +155,6 @@ function Goals() {
   );
 }
 
-/** Saving is automatic; starting over asks first, because it replaces the saved village. */
-function Menu({ game, onNewVillage }: { game: Game; onNewVillage: () => void }) {
-  const raidsOn = useHud((s) => s.raid.on);
-  const fps = useHud((s) => s.fps);
-  const saving = useHud((s) => s.saving);
-  const muted = useHud((s) => s.muted);
-  const [asking, setAsking] = useState(false);
-  return (
-    <div className="menu">
-      <div className="row">
-        {saving === 'failed' && <span className="short">Saving failed: browser storage is full or off</span>}
-        <span className="fps">{fps} fps</span>
-        <button className="small" aria-pressed={!muted} onClick={() => game.toggleSound()}>Sound: {muted ? 'off' : 'on'} <kbd>M</kbd></button>
-      </div>
-      <details>
-        <summary>Menu and controls</summary>
-        <span>{{ on: 'Your village saves by itself.', failed: 'Your village is not being saved.', off: 'Test map: not saved.' }[saving]}</span>
-        <div className="row">
-          <button className="small" aria-pressed={raidsOn} onClick={() => game.setRaids(!raidsOn)}>Raids: {raidsOn ? 'on' : 'off'}</button>
-          <button className="small" onClick={() => game.startTutorial()}>Show tutorial</button>
-          {saving !== 'off' && !asking && <button className="small" onClick={() => setAsking(true)}>New village</button>}
-        </div>
-        {asking && (
-          <div className="row">
-            <span>Give up this village?</span>
-            <button className="small" onClick={onNewVillage}>Start new</button>
-            <button className="small" onClick={() => setAsking(false)}>Keep playing</button>
-          </div>
-        )}
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or screen edge: pan. Wheel: zoom</span>
-        <span>Right-click: move, gather, hunt, build, repair or attack</span>
-        <span><kbd>H</kbd> home, <kbd>E</kbd> all villagers, <kbd>G</kbd> all guards</span>
-        <span><kbd>Shift</kbd> add to selection, <kbd>Esc</kbd> deselect</span>
-        <span><kbd>Space</kbd> pause</span>
-      </details>
-    </div>
-  );
-}
-
 /** Each message stays for a few seconds of real time. */
 function Notices() {
   const notices = useHud((s) => s.notices);
@@ -195,32 +171,30 @@ function Notices() {
   );
 }
 
+/** Appears only when there is something to do with what is chosen. */
 function Panel({ game }: { game: Game }) {
-  const { selected, title, doing, building, thing, placing, placingNote } = useHudFields('selected', 'title', 'doing', 'building', 'thing', 'placing', 'placingNote');
+  const { selected, title, doing, building, placing, placingNote } = useHudFields('selected', 'title', 'doing', 'building', 'placing', 'placingNote');
   if (placing) {
     return (
-      <div className="info">
-        <h2>Place: {BUILDINGS[placing].name}</h2>
-        <p className={placingNote ? 'note' : ''}>{placingNote || BUILDINGS[placing].about}</p>
-        <p>{placing === 'wall' ? 'Hold and drag to draw.' : 'Click to build.'} <kbd>Shift</kbd> keeps going. Right-click cancels.</p>
-      </div>
+      <section className="panel" aria-label="Selection">
+        <div className="info">
+          <h2>Place: {BUILDINGS[placing].name}</h2>
+          <p className={placingNote ? 'note' : ''}>{placingNote || BUILDINGS[placing].about}</p>
+          <p>{placing === 'wall' ? 'Hold and drag to draw.' : 'Click to build.'} <kbd>Shift</kbd> keeps going. Right-click cancels.</p>
+        </div>
+      </section>
     );
   }
-  if (building) return <BuildingPanel game={game} info={building} />;
-  if (thing) {
-    return (
-      <div className="info">
-        <h2>{thing.name}</h2>
-        <p>{thing.text}</p>
-      </div>
-    );
-  }
+  if (building) return <section className="panel" aria-label="Selection"><BuildingPanel game={game} info={building} /></section>;
+  if (!selected) return null;
   return (
-    <div className="info">
-        <h2>{selected ? title : 'Nothing selected'}</h2>
-        <p>{selected ? doing : 'Drag a box around villagers, then right-click a tree, rock, animal or building.'}</p>
-        {selected > 0 && <div className="row"><Action onClick={() => game.stopSelected()} hotkey="X">Stop</Action></div>}
-    </div>
+    <section className="panel" aria-label="Selection">
+      <div className="info">
+        <h2>{title}</h2>
+        <p>{doing}</p>
+        <div className="row"><Action onClick={() => game.stopSelected()} hotkey="X">Stop</Action></div>
+      </div>
+    </section>
   );
 }
 
@@ -322,7 +296,7 @@ function Offers({ game }: { game: Game }) {
   const stock = useHud((s) => s.stock);
   const offers = useHud((s) => s.caravan?.offers) ?? [];
   const list = (goods: Cost) => RESOURCES.filter((r) => goods[r]).map((r) => (
-    <b key={r} className="goods"><Dot resource={r} />{goods[r]} {r}</b>
+    <b key={r} className="goods"><Icon resource={r} />{goods[r]}</b>
   ));
   return offers.map((o, i) => (
     <button key={i} onClick={() => game.trade(i)} disabled={!o.left || !affordable(stock, o.give)}>

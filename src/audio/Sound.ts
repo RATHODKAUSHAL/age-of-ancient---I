@@ -1,5 +1,6 @@
 import type { AnimalKind } from '../sim/defs';
 import { type Setting, readSetting, writeSetting } from '../storage';
+import { Music, TRACKS, TRACK_SETTING, type TrackName } from './Music';
 
 export type Effect = 'chop' | 'pick' | 'dig' | 'rustle' | 'hammer' | 'throw' | 'clash' | 'fall' | 'click' | 'place' | 'good' | 'bad' | 'info' | 'horn' | 'traders';
 
@@ -13,11 +14,22 @@ const KEY: Setting = 'sound';
 /** Seconds that must pass before the same sound may play again, so a crowd does not turn into noise. */
 const GAP: Partial<Record<Effect, number>> = { chop: 0.09, pick: 0.09, dig: 0.12, rustle: 0.15, hammer: 0.09, throw: 0.1, clash: 0.08 };
 
+export type Channel = 'effects' | 'music';
+const DEFAULT_VOLUME: Record<Channel, number> = { effects: 0.8, music: 0.5 };
+const savedVolume = (channel: Channel) => {
+  const text = readSetting(channel);
+  const value = Number(text);
+  return text !== null && value >= 0 && value <= 1 ? value : DEFAULT_VOLUME[channel];
+};
+
 /** All sound is made in code with WebAudio. Browsers only allow it after the player's first click or key. */
 export class Sound {
   muted = readSetting(KEY) === 'off';
+  readonly volumes: Record<Channel, number> = { effects: savedVolume('effects'), music: savedVolume('music') };
+  track: TrackName = (Object.keys(TRACKS) as TrackName[]).find((t) => t === readSetting(TRACK_SETTING)) ?? 'morning';
   private context: AudioContext | null = null;
-  private master!: GainNode;
+  private channels!: Record<Channel, GainNode>;
+  private music: Music | null = null;
   private river!: GainNode;
   private noise!: AudioBuffer;
   private played = new Map<Effect, number>();
@@ -32,10 +44,15 @@ export class Sound {
     }
     const c = new AudioContext();
     this.context = c;
-    this.master = c.createGain();
-    this.master.gain.value = 0.5;
     const limiter = c.createDynamicsCompressor();
-    this.master.connect(limiter).connect(c.destination);
+    limiter.connect(c.destination);
+    const channel = (name: Channel) => {
+      const gain = c.createGain();
+      gain.gain.value = this.volumes[name] * 0.65;
+      gain.connect(limiter);
+      return gain;
+    };
+    this.channels = { effects: channel('effects'), music: channel('music') };
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -55,9 +72,23 @@ export class Sound {
     swell.connect(depth).connect(low.frequency);
     this.river = c.createGain();
     this.river.gain.value = 0;
-    water.connect(low).connect(this.river).connect(this.master);
+    water.connect(low).connect(this.river).connect(this.channels.effects);
     water.start();
     swell.start();
+    this.music = new Music(c, this.channels.music, this.noise);
+    this.music.play(this.track);
+  }
+
+  setVolume(channel: Channel, value: number) {
+    this.volumes[channel] = value;
+    writeSetting(channel, String(value));
+    if (this.context) this.channels[channel].gain.setTargetAtTime(value * 0.65, this.context.currentTime, 0.05);
+  }
+
+  setTrack(track: TrackName) {
+    this.track = track;
+    writeSetting(TRACK_SETTING, track);
+    this.music?.play(track);
   }
 
   setMuted(muted: boolean) {
@@ -75,6 +106,7 @@ export class Sound {
   /** `water` is how much river is in view, from 0 to 1. */
   ambience(dt: number, water: number) {
     if (!this.ready) return;
+    if (this.volumes.music > 0) this.music!.update();
     this.river.gain.setTargetAtTime(water * 0.2, this.context!.currentTime, 0.6);
     this.nextBird -= dt;
     if (this.nextBird > 0) return;
@@ -180,7 +212,7 @@ export class Sound {
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
     const panner = c.createStereoPanner();
     panner.pan.value = pan;
-    gain.connect(panner).connect(this.master);
+    gain.connect(panner).connect(this.channels.effects);
     return gain;
   }
 

@@ -22,7 +22,7 @@ describe('saving', () => {
     build(world, world.units, 'tradingYard', false);
     for (let s = 0; s < 180 && world.caravan?.phase !== 'coming'; s++) run(world, 1);
     expect(world.caravan?.phase).toBe('coming');
-    world.issue({ type: 'move', unitIds: [world.units[0].id], x: 20, z: 40 });
+    world.issue({ type: 'move', unitIds: [world.units[0].id], x: 80, z: 100 });
     const loaded = reload(world);
     for (const w of [world, loaded]) run(w, 200);
     expect(loaded.save()).toEqual(world.save());
@@ -32,8 +32,30 @@ describe('saving', () => {
     const world = new World(3);
     const saved = world.save();
     const text = JSON.stringify(saved);
-    world.issue({ type: 'move', unitIds: [world.units[0].id], x: 20, z: 40 });
+    world.issue({ type: 'move', unitIds: [world.units[0].id], x: 80, z: 100 });
     run(world, 30);
     expect(JSON.stringify(saved)).toBe(text);
   });
+});
+
+it('moves a village from the first, smaller map to the middle of the big one', () => {
+  const world = new World(2600);
+  run(world, 90, () => playerTurn(world));
+  const old = JSON.parse(JSON.stringify(world.save(), (key, v) => {
+    if (typeof v !== 'number') return v;
+    if (['x', 'z', 'prevX', 'prevZ'].includes(key)) return v - 60;
+    if (key === 'spot' && v >= 0) return (Math.floor(v / 216) - 60) * 96 + (v % 216) - 60;
+    return v;
+  })) as WorldSave;
+  delete old.size;
+  const inside = (p: { x: number; z: number }) => p.x >= 0 && p.z >= 0 && p.x < 96 && p.z < 96;
+  old.nodes = (old.nodes as { x: number; z: number }[]).filter(inside) as typeof old.nodes;
+  old.wildlife!.animals = old.wildlife!.animals.filter((a) => inside(a.home));
+  const loaded = World.load(old);
+  expect(loaded.units).toEqual(world.units);
+  expect([...loaded.buildings.values()]).toEqual([...world.buildings.values()]);
+  expect(loaded.nodes.size).toBe(world.nodes.size);
+  expect(loaded.wildlife.animals.size).toBe(world.wildlife.animals.size);
+  expect(loaded.map.blocked).toEqual(world.map.blocked);
+  run(loaded, 60, () => playerTurn(loaded));
 });

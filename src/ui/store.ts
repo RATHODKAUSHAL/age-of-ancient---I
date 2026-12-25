@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { type BuildingKind, START, type Stock } from '../sim/defs';
+import type { TrackName } from '../audio/Music';
+import type { Channel } from '../audio/Sound';
 import type { Building, Caravan, Notice } from '../sim/world';
+
+export type MenuPage = 'story' | 'settings' | 'controls' | 'music' | 'indus' | 'developer';
 
 export interface BuildingInfo {
   building: Building;
@@ -28,6 +32,15 @@ interface HudState {
   speed: number;
   guards: number;
   muted: boolean;
+  volumes: Record<Channel, number>;
+  track: TrackName;
+  showFps: boolean;
+  /** Which page of the menu is open. */
+  menu: MenuPage | null;
+  /** The chapter being told, and all told so far. */
+  chapter: string | null;
+  told: string[];
+  storyOn: boolean;
   /** Which lesson of the tutorial is showing. */
   lesson: number | null;
   raid: { on: boolean; phase: 'quiet' | 'warning' | 'here'; side: string; seconds: number; raiders: number };
@@ -37,8 +50,6 @@ interface HudState {
   title: string;
   doing: string;
   building: BuildingInfo | null;
-  /** The resource or animal being looked at. */
-  thing: { name: string; text: string } | null;
   placing: BuildingKind | null;
   placingNote: string;
   notices: Notice[];
@@ -59,6 +70,13 @@ export const useHud = create<HudState>(() => ({
   speed: 1,
   guards: 0,
   muted: false,
+  volumes: { effects: 0.8, music: 0.5 },
+  track: 'morning',
+  showFps: false,
+  menu: null,
+  chapter: null,
+  told: [],
+  storyOn: true,
   lesson: null,
   raid: { on: true, phase: 'quiet', side: '', seconds: 0, raiders: 0 },
   selected: 0,
@@ -66,7 +84,6 @@ export const useHud = create<HudState>(() => ({
   title: '',
   doing: '',
   building: null,
-  thing: null,
   placing: null,
   placingNote: '',
   notices: [],

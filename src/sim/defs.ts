@@ -177,7 +177,7 @@ export const FIGHTERS: Record<FighterKind, FighterDef> = {
 export const GUARD_KINDS: GuardKind[] = ['spearman', 'archer', 'slinger'];
 export const GUARDS = { time: 10, queue: 5 };
 export const TOWER = { range: 9, damage: 9, every: 1.2 };
-export const RAIDS = { first: 380, between: 190, warning: 30, stay: 100, loot: 25, lootTime: 4 };
+export const RAIDS = { first: 380, between: 190, warning: 30, stay: 125, loot: 25, lootTime: 4 };
 
 /** One year, with the flood near its end. */
 export const YEAR = 240;

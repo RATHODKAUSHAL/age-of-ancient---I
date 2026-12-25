@@ -1,4 +1,4 @@
-import { isWalkable } from './map';
+import { CORE_OFFSET, CORE_SIZE, isWalkable } from './map';
 import { createRng } from './rng';
 import { World } from './world';
 
@@ -8,7 +8,7 @@ export function crowdStaysMobile(seed: number): string[] {
   const rng = createRng(seed);
   const world = new World(seed, 40);
   for (let order = 0; order < 4; order++) {
-    const target = { x: rng() * 96, z: rng() * 96 };
+    const target = { x: CORE_OFFSET + rng() * CORE_SIZE, z: CORE_OFFSET + rng() * CORE_SIZE };
     world.issue({ type: 'move', unitIds: world.units.map((u) => u.id), ...target });
     for (let i = 0; i < 1600; i++) {
       world.step();
