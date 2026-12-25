@@ -1,0 +1,1266 @@
+import {
+  type BuildingKind, BUILDINGS, CARRY, COPPER_TOOLS, type Cost, FARM_RATE, FERTILE_BONUS, FLOOD, floodLevel,
+  FIGHTERS, type GuardKind, GUARDS, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
+  type Resource, RESOURCES, START, type Stock, STOREHOUSE_HOMES, TRADE, TRADERS, VILLAGER, WATER_REACH,
+  WORKPLACE_SLOTS, YEAR,
+} from './defs';
+import {
+  FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, PLAIN_REACH, type ResourceNode, Terrain, tileAt,
+} from './map';
+import { findPath, hasClearLine, type Point } from './pathfinding';
+import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
+import { createRng } from './rng';
+
+export const TICKS_PER_SECOND = 20;
+const SPEED = 2.6 / TICKS_PER_SECOND;
+const UNIT_RADIUS = 0.3;
+const REPATH_COOLDOWN = 10;
+const MAX_REPATHS = 6;
+/** Within this distance of a corner, a unit may turn early if the next leg is clear. */
+const CORNER_CUT = 0.8;
+/** Ticks without getting closer to the next waypoint before planning again. */
+const STALL_TICKS = 20;
+/** How far from its target's edge a villager can work. */
+export const REACH = 1.25;
+const MAX_TRIES = 4;
+
+export interface Rect {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+}
+
+export interface Building extends Rect {
+  id: number;
+  kind: BuildingKind;
+  /** 0 to 1. Usable once it reaches 1. */
+  progress: number;
+  /** Foundations can be walked over until work starts. */
+  solid: boolean;
+  hp: number;
+  /** Houses only; see HOUSES. */
+  level: HouseLevel;
+  /** Progress of the running upgrade, or null. */
+  upgrading: number | null;
+  /** Villagers waiting to arrive, and progress of the first. */
+  queue: number;
+  arriving: number;
+  /** Guardhouse only: who is being trained, in order. */
+  drafts: GuardKind[];
+  /** Towers only: ticks until the next shot. */
+  cooldown: number;
+  /** Farms only: covered in fresh flood soil. */
+  fertile: boolean;
+}
+
+export type Task =
+  | { type: 'idle' | 'move' | 'deliver' }
+  | { type: 'attack'; id: number; auto?: boolean }
+  | { type: 'gather'; id: number; kind: NodeKind; x: number; z: number }
+  | { type: 'build' | 'farm' | 'craft'; id: number };
+
+export interface Notice {
+  id: number;
+  text: string;
+  tone: 'good' | 'bad' | 'info';
+}
+
+/** Anything that walks along paths. */
+export interface Walker {
+  x: number;
+  z: number;
+  /** Position at the previous tick, for smooth rendering between ticks. */
+  prevX: number;
+  prevZ: number;
+  /** Remaining waypoints. Empty when idle. */
+  path: Point[];
+  repaths: number;
+  nextRepathTick: number;
+  /** Closest we have been to the next waypoint, and ticks since that improved. */
+  closest: number;
+  stalled: number;
+  /** Raiders cannot use gates. */
+  foe?: true;
+  /** Speed compared to a villager. */
+  pace?: number;
+}
+
+/** Traders with an ox cart. At most one party visits at a time. */
+export interface Caravan extends Walker {
+  phase: 'coming' | 'trading' | 'leaving';
+  name: string;
+  offers: Offer[];
+  /** Where they came in, and go out again. */
+  exit: Point;
+  leaveAt: number;
+  tries: number;
+}
+
+export interface Unit extends Walker {
+  id: number;
+  kind: 'villager' | GuardKind;
+  hp: number;
+  /** Ticks until the next blow. */
+  cooldown: number;
+  /** Where a guard stands watch. */
+  post: Point;
+  task: Task;
+  /** Walking home with a load, to this building. */
+  dropId: number | null;
+  carry: { resource: Resource; amount: number } | null;
+  /** Fraction of the next unit of work. */
+  work: number;
+  tries: number;
+  /** Tile this unit is standing on or heading for, so others pick another one. */
+  spot: number;
+  /** Doing work this tick, and what it is facing. */
+  working: boolean;
+  focus: Point | null;
+}
+
+/** Every change to the world goes through a command, so a match can be replayed or networked. */
+export type Command =
+  | { type: 'move'; unitIds: number[]; x: number; z: number }
+  | { type: 'stop'; unitIds: number[] }
+  | { type: 'work'; unitIds: number[]; target: 'node' | 'building'; id: number }
+  | { type: 'build'; unitIds: number[]; kind: BuildingKind; x: number; z: number }
+  | { type: 'train'; id: number }
+  | { type: 'upgrade'; id: number }
+  | { type: 'demolish'; id: number }
+  | { type: 'tools' }
+  | { type: 'trade'; offer: number }
+  | { type: 'attack'; unitIds: number[]; id: number }
+  | { type: 'draft'; id: number; kind: GuardKind }
+  | { type: 'raids'; on: boolean };
+
+/** Everything needed to rebuild a world. The map itself is regenerated from the seed. */
+export interface WorldSave {
+  seed: number;
+  tick: number;
+  nextId: number;
+  stock: Stock;
+  copperTools: boolean;
+  hungry: boolean;
+  trades: number;
+  visits: number;
+  nextVisit: number | null;
+  caravan: Caravan | null;
+  units: Unit[];
+  buildings: Building[];
+  /** Amount left in every resource that still exists. */
+  nodes: Record<number, number>;
+  notices: Notice[];
+  pending: Command[];
+  /** Missing in saves from before there were raids. */
+  raids?: RaidState;
+}
+
+/** The whole game state. Knows nothing about Three.js, React or the DOM. */
+export class World {
+  readonly map: GameMap;
+  /** The same map with every gate shut. */
+  readonly foeMap: GameMap;
+  readonly raids = new Raids(this);
+  readonly units: Unit[] = [];
+  readonly buildings = new Map<number, Building>();
+  readonly nodes = new Map<number, ResourceNode>();
+  readonly stock: Stock = { ...START };
+  readonly notices: Notice[] = [];
+  /** Nodes that shrank or vanished since the renderer last looked. */
+  readonly changedNodes = new Set<number>();
+  copperTools = false;
+  caravan: Caravan | null = null;
+  /** Swaps made so far. */
+  trades = 0;
+  private visits = 0;
+  private nextVisit: number | null = null;
+  hungry = false;
+  tick = 0;
+  private byId = new Map<number, Unit>();
+  private pending: Command[] = [];
+  private nextId = 1;
+
+  constructor(
+    readonly seed: number,
+    villagers = 6,
+    saved?: WorldSave,
+  ) {
+    this.map = generateMap(seed);
+    this.foeMap = closedCopy(this.map);
+    for (const n of this.map.nodes) this.nodes.set(n.id, n);
+    if (saved) {
+      this.restore(saved);
+      return;
+    }
+    const { x, z } = this.map.spawn;
+    for (const [kind, dx, dz] of [['storehouse', -1, -2], ['house', -6, -1], ['house', 4, -4]] as const) {
+      this.raise(kind, Math.floor(x) + dx, Math.floor(z) + dz);
+    }
+    for (const p of this.freeTilesNear({ x, z: z + 3 }, villagers)) this.addVillager(p.x, p.z);
+  }
+
+  static load(saved: WorldSave): World {
+    return new World(saved.seed, 0, saved);
+  }
+
+  /** A deep copy that survives JSON. */
+  save(): WorldSave {
+    const nodes: Record<number, number> = {};
+    for (const n of this.nodes.values()) nodes[n.id] = n.amount;
+    return structuredClone({
+      seed: this.seed,
+      tick: this.tick,
+      nextId: this.nextId,
+      stock: this.stock,
+      copperTools: this.copperTools,
+      hungry: this.hungry,
+      trades: this.trades,
+      visits: this.visits,
+      nextVisit: this.nextVisit,
+      caravan: this.caravan,
+      units: this.units,
+      buildings: [...this.buildings.values()],
+      nodes,
+      notices: this.notices,
+      pending: this.pending,
+      raids: this.raids.state,
+    });
+  }
+
+  private restore(saved: WorldSave): void {
+    const s = structuredClone(saved);
+    this.tick = s.tick;
+    this.nextId = s.nextId;
+    Object.assign(this.stock, s.stock);
+    this.copperTools = s.copperTools;
+    this.hungry = s.hungry;
+    this.trades = s.trades;
+    this.visits = s.visits;
+    this.nextVisit = s.nextVisit;
+    this.caravan = s.caravan;
+    this.notices.push(...s.notices);
+    this.pending = s.pending;
+    if (s.raids) this.raids.state = s.raids;
+    // An older village gets time to prepare before its first raid.
+    else this.raids.state.next = s.tick + RAIDS.first * TICKS_PER_SECOND;
+    const { nodes } = this.map;
+    for (const n of nodes) {
+      n.amount = s.nodes[n.id] ?? 0;
+      if (n.amount > 0) continue;
+      this.nodes.delete(n.id);
+      this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
+    }
+    for (const b of s.buildings) {
+      this.buildings.set(b.id, b);
+      b.drafts ??= [];
+      b.cooldown ??= 0;
+      if (b.solid && b.kind !== 'farm') this.mark(b, 1, b.kind === 'gate');
+    }
+    this.relabel();
+    for (const u of s.units) {
+      this.units.push(u);
+      this.byId.set(u.id, u);
+      u.hp ??= FIGHTERS[u.kind].hp;
+      u.cooldown ??= 0;
+      u.post ??= { x: u.x, z: u.z };
+    }
+    // JSON has no Infinity and stores it as null.
+    for (const w of [...s.units, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : [])]) w.closest ??= Infinity;
+  }
+
+  takeId(): number {
+    return this.nextId++;
+  }
+
+  addVillager(x: number, z: number): Unit {
+    return this.addUnit('villager', x, z);
+  }
+
+  addUnit(kind: Unit['kind'], x: number, z: number): Unit {
+    const unit: Unit = {
+      id: this.nextId++,
+      kind,
+      hp: FIGHTERS[kind].hp,
+      pace: FIGHTERS[kind].pace,
+      cooldown: 0,
+      post: { x, z },
+      x,
+      z,
+      prevX: x,
+      prevZ: z,
+      path: [],
+      repaths: 0,
+      nextRepathTick: 0,
+      closest: Infinity,
+      stalled: 0,
+      task: { type: 'idle' },
+      dropId: null,
+      carry: null,
+      work: 0,
+      tries: 0,
+      spot: tileAt(this.map, x, z),
+      working: false,
+      focus: null,
+    };
+    this.units.push(unit);
+    this.byId.set(unit.id, unit);
+    return unit;
+  }
+
+  getUnit(id: number): Unit | undefined {
+    return this.byId.get(id);
+  }
+
+  issue(command: Command): void {
+    this.pending.push(command);
+  }
+
+  step(): void {
+    for (const command of this.pending) this.apply(command);
+    this.pending.length = 0;
+    for (const u of this.units) {
+      u.prevX = u.x;
+      u.prevZ = u.z;
+      this.advance(u);
+    }
+    for (const r of this.raids.state.raiders) {
+      r.prevX = r.x;
+      r.prevZ = r.z;
+      this.advance(r);
+    }
+    this.separate();
+    for (const u of this.units) if (!this.raids.command(u)) this.think(u);
+    this.raids.step();
+    this.tick++;
+    this.runBuildings();
+    this.runTrade();
+    this.runYear();
+  }
+
+  private apply(command: Command): void {
+    if (command.type === 'train' || command.type === 'upgrade' || command.type === 'demolish') {
+      const b = this.buildings.get(command.id);
+      if (!b) return;
+      if (command.type === 'train') this.train(b);
+      else if (command.type === 'upgrade') this.upgrade(b);
+      else this.demolish(b);
+      return;
+    }
+    if (command.type === 'raids') {
+      this.raids.setOn(command.on);
+      return;
+    }
+    if (command.type === 'draft') {
+      const b = this.buildings.get(command.id);
+      if (b) this.raids.draft(b, command.kind);
+      return;
+    }
+    if (command.type === 'trade') {
+      this.trade(command.offer);
+      return;
+    }
+    if (command.type === 'tools') {
+      if (!this.copperTools && this.pay(COPPER_TOOLS.cost)) {
+        this.copperTools = true;
+        this.notify('Copper tools: everyone works faster.', 'good');
+      }
+      return;
+    }
+    const units = [...new Set(command.unitIds)]
+      .map((id) => this.byId.get(id))
+      .filter((u): u is Unit => !!u);
+    if (command.type === 'stop') {
+      for (const u of units) {
+        this.rest(u);
+        u.post = { x: u.x, z: u.z };
+      }
+      return;
+    }
+    if (command.type === 'attack') {
+      for (const u of units) this.setTask(u, { type: 'attack', id: command.id });
+      return;
+    }
+    if (command.type === 'work') {
+      for (const u of units) this.assign(u, command.target, command.id);
+      return;
+    }
+    if (command.type === 'build') {
+      const { kind, x, z } = command;
+      const builders = units.filter((u) => u.kind === 'villager');
+      if (!builders.length || this.placementProblem(kind, x, z) || !this.pay(BUILDINGS[kind].cost)) return;
+      const b = this.addBuilding(kind, x, z);
+      // Someone already busy on a site finishes it first, then moves on to this one.
+      for (const u of builders) if (!this.isBuilding(u)) this.setTask(u, { type: 'build', id: b.id });
+      return;
+    }
+    if (!Number.isFinite(command.x) || !Number.isFinite(command.z)) return;
+
+    // Units cut off from the target walk to the closest point they can reach.
+    const groups = new Map<number, Unit[]>();
+    for (const u of units) {
+      const region = this.map.region[tileAt(this.map, u.x, u.z)];
+      const group = groups.get(region);
+      if (group) group.push(u);
+      else groups.set(region, [u]);
+    }
+    for (const [region, group] of groups) {
+      const slots = this.freeTilesNear(command, group.length, region);
+      const waiting = [...group];
+      for (const slot of slots) {
+        let best = 0;
+        let bestDist = Infinity;
+        waiting.forEach((u, i) => {
+          const d = (u.x - slot.x) ** 2 + (u.z - slot.z) ** 2;
+          if (d < bestDist) {
+            best = i;
+            bestDist = d;
+          }
+        });
+        const [u] = waiting.splice(best, 1);
+        this.setTask(u, { type: 'move' });
+        u.repaths = 0;
+        u.post = { ...slot };
+        u.spot = tileAt(this.map, slot.x, slot.z);
+        this.follow(u, findPath(this.map, u, slot));
+      }
+    }
+  }
+
+  /** Up to `count` distinct standing spots, spreading outwards from the tile nearest `target`. */
+  spotsAround(target: Point, count: number, map: GameMap): Point[] {
+    return this.freeTilesNear(target, count, undefined, map);
+  }
+
+  center(tile: number): Point {
+    const { size } = this.map;
+    return { x: (tile % size) + 0.5, z: Math.floor(tile / size) + 0.5 };
+  }
+
+  private freeTilesNear(target: Point, count: number, wantedRegion?: number, map = this.map): Point[] {
+    const { size, region } = map;
+    const wanted = wantedRegion ?? region[tileAt(map, target.x, target.z)];
+    let start = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < region.length; i++) {
+      if (region[i] !== wanted) continue;
+      const d = ((i % size) + 0.5 - target.x) ** 2 + (Math.floor(i / size) + 0.5 - target.z) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        start = i;
+      }
+    }
+    if (start < 0 || !wanted) return [];
+
+    const seen = new Set([start]);
+    const queue = [start];
+    for (let q = 0; q < queue.length && queue.length < count; q++) {
+      const i = queue[q];
+      const x = i % size;
+      for (const [n, ok] of [
+        [i - 1, x > 0],
+        [i + 1, x < size - 1],
+        [i - size, i >= size],
+        [i + size, i < size * (size - 1)],
+      ] as const) {
+        if (ok && region[n] === wanted && !seen.has(n)) {
+          seen.add(n);
+          queue.push(n);
+        }
+      }
+    }
+    return queue
+      .slice(0, count)
+      .map((i) => ({ x: (i % size) + 0.5, z: Math.floor(i / size) + 0.5 }));
+  }
+
+  private mapFor(u: Walker): GameMap {
+    return u.foe ? this.foeMap : this.map;
+  }
+
+  follow(u: Walker, path: Point[] | null): void {
+    u.path = path ?? [];
+    u.closest = Infinity;
+    u.stalled = 0;
+  }
+
+  private nextWaypoint(u: Walker): void {
+    u.path.shift();
+    u.closest = Infinity;
+    u.stalled = 0;
+    u.repaths = 0;
+  }
+
+  private advance(u: Walker): void {
+    if (!u.path.length) return;
+    // Units sharing a corner would otherwise jostle for the exact same point forever.
+    const gap = Math.sqrt((u.path[0].x - u.x) ** 2 + (u.path[0].z - u.z) ** 2);
+    if (u.path.length > 1 && gap < CORNER_CUT && hasClearLine(this.mapFor(u), u, u.path[1])) {
+      this.nextWaypoint(u);
+    } else if (gap < u.closest - 0.01) {
+      u.closest = gap;
+      u.stalled = 0;
+    } else if (++u.stalled > STALL_TICKS) {
+      this.repath(u);
+    }
+
+    let budget = SPEED * (u.pace ?? 1);
+    while (u.path.length && budget > 1e-9) {
+      const target = u.path[0];
+      const dx = target.x - u.x;
+      const dz = target.z - u.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const travel = Math.min(budget, dist);
+      const nx = dist > 0 ? u.x + (dx / dist) * travel : u.x;
+      const nz = dist > 0 ? u.z + (dz / dist) * travel : u.z;
+      if (!isWalkable(this.mapFor(u), nx, nz)) {
+        this.repath(u);
+        return;
+      }
+      u.x = nx;
+      u.z = nz;
+      budget -= travel;
+      if (dist - travel < 1e-6) this.nextWaypoint(u);
+      else return;
+    }
+  }
+
+  /** A shove from the crowd can put a corner in the way; plan again from where we are now. */
+  private repath(u: Walker): void {
+    if (this.tick < u.nextRepathTick) return;
+    const goal = u.path[u.path.length - 1];
+    u.nextRepathTick = this.tick + REPATH_COOLDOWN;
+    this.follow(u, ++u.repaths > MAX_REPATHS ? null : findPath(this.mapFor(u), u, goal));
+  }
+
+  /** Gently push overlapping units apart, without pushing anyone into an obstacle. */
+  private separate(): void {
+    const { size } = this.map;
+    const bodies: (Walker & { id: number })[] = [...this.units, ...this.raids.state.raiders];
+    const cells = new Map<number, typeof bodies>();
+    for (const u of bodies) {
+      const key = tileAt(this.map, u.x, u.z);
+      const cell = cells.get(key);
+      if (cell) cell.push(u);
+      else cells.set(key, [u]);
+    }
+    for (const u of bodies) {
+      const tx = Math.floor(u.x);
+      const tz = Math.floor(u.z);
+      for (let z = Math.max(0, tz - 1); z <= Math.min(size - 1, tz + 1); z++) {
+        for (let x = Math.max(0, tx - 1); x <= Math.min(size - 1, tx + 1); x++) {
+          for (const v of cells.get(z * size + x) ?? []) {
+            if (v.id <= u.id) continue;
+            let dx = v.x - u.x;
+            let dz = v.z - u.z;
+            let dist = Math.sqrt(dx * dx + dz * dz);
+            const overlap = UNIT_RADIUS * 2 - dist;
+            if (overlap <= 0) continue;
+            if (dist < 1e-6) {
+              dx = 1;
+              dz = 0;
+              dist = 1;
+            }
+            const push = (overlap * 0.25) / dist;
+            // The small sideways part lets units that meet head-on slip past each other.
+            const px = (dx - dz * 0.4) * push;
+            const pz = (dz + dx * 0.4) * push;
+            this.shove(u, -px, -pz);
+            this.shove(v, px, pz);
+          }
+        }
+      }
+    }
+  }
+
+  private shove(u: Walker, dx: number, dz: number): void {
+    const map = this.mapFor(u);
+    if (isWalkable(map, u.x + dx, u.z)) u.x += dx;
+    if (isWalkable(map, u.x, u.z + dz)) u.z += dz;
+  }
+
+  // ---- Economy -------------------------------------------------------------
+
+  get seconds(): number {
+    return this.tick / TICKS_PER_SECOND;
+  }
+
+  get flood(): number {
+    return floodLevel(this.seconds);
+  }
+
+  /** How many people the village can house. Badly damaged homes stand empty. */
+  get housing(): number {
+    let total = 0;
+    for (const b of this.buildings.values()) {
+      if (b.progress < 1 || b.hp <= FLOOD.damage) continue;
+      if (b.kind === 'storehouse') total += STOREHOUSE_HOMES;
+      else if (b.kind === 'house') total += HOUSES[b.level].homes;
+    }
+    return total;
+  }
+
+  canAfford(cost: Cost): boolean {
+    return RESOURCES.every((r) => this.stock[r] >= (cost[r] ?? 0));
+  }
+
+  has(kind: BuildingKind): boolean {
+    for (const b of this.buildings.values()) if (b.kind === kind && b.progress >= 1) return true;
+    return false;
+  }
+
+  hasWater(b: Building): boolean {
+    if (this.nearestRiver(b) <= WATER_REACH + 3.6) return true;
+    for (const w of this.buildings.values()) {
+      if (w.kind === 'well' && w.progress >= 1 && distanceTo(b, w.x + 0.5, w.z + 0.5) <= WATER_REACH) return true;
+    }
+    return false;
+  }
+
+  inFloodZone(r: Rect): boolean {
+    return this.nearestRiver(r) < FLOOD_REACH;
+  }
+
+  workersAt(id: number): number {
+    return this.units.filter((u) => (u.task.type === 'farm' || u.task.type === 'craft') && u.task.id === id).length;
+  }
+
+  /** Why a building cannot stand here, or null when it can. */
+  placementProblem(kind: BuildingKind, x: number, z: number): string | null {
+    const { map } = this;
+    const { w, d } = BUILDINGS[kind];
+    if (!Number.isInteger(x) || !Number.isInteger(z)) return 'Not on the grid';
+    if (x < 0 || z < 0 || x + w > map.size || z + d > map.size) return 'Outside the map';
+    for (const b of this.buildings.values()) {
+      if (x < b.x + b.w && x + w > b.x && z < b.z + b.d && z + d > b.z) return 'Another building is in the way';
+    }
+    for (let tz = z; tz < z + d; tz++) {
+      for (let tx = x; tx < x + w; tx++) {
+        const i = tz * map.size + tx;
+        if (map.terrain[i] === Terrain.Water || map.terrain[i] === Terrain.Ford) return 'Cannot build on water';
+        if (map.blocked[i]) return 'Something is in the way';
+        if (kind === 'farm' && map.riverDist[i] > PLAIN_REACH) return 'Too dry here. Farms need land near the river';
+      }
+    }
+    return null;
+  }
+
+  private nearestRiver(r: Rect): number {
+    let best = Infinity;
+    for (let z = r.z; z < r.z + r.d; z++) {
+      for (let x = r.x; x < r.x + r.w; x++) best = Math.min(best, this.map.riverDist[z * this.map.size + x]);
+    }
+    return best;
+  }
+
+  notify(text: string, tone: Notice['tone']): void {
+    this.notices.push({ id: (this.notices.at(-1)?.id ?? 0) + 1, text, tone });
+    if (this.notices.length > 20) this.notices.shift();
+  }
+
+  pay(cost: Cost): boolean {
+    if (!this.canAfford(cost)) return false;
+    for (const r of RESOURCES) this.stock[r] -= cost[r] ?? 0;
+    return true;
+  }
+
+  private receive(goods: Cost): void {
+    for (const r of RESOURCES) this.stock[r] += goods[r] ?? 0;
+  }
+
+  private addBuilding(kind: BuildingKind, x: number, z: number): Building {
+    const { w, d } = BUILDINGS[kind];
+    const b: Building = {
+      id: this.nextId++, kind, x, z, w, d, progress: 0, solid: false, hp: 100, level: 1,
+      upgrading: null, queue: 0, arriving: 0, fertile: false, drafts: [], cooldown: 0,
+    };
+    this.buildings.set(b.id, b);
+    return b;
+  }
+
+  private mark(r: Rect, value: 0 | 1, foesOnly = false): void {
+    for (let z = r.z; z < r.z + r.d; z++) {
+      for (let x = r.x; x < r.x + r.w; x++) {
+        const i = z * this.map.size + x;
+        this.foeMap.blocked[i] = value;
+        if (!foesOnly) this.map.blocked[i] = value;
+      }
+    }
+  }
+
+  private relabel(): void {
+    this.map.region = labelRegions(this.map.blocked, this.map.size);
+    this.foeMap.region = labelRegions(this.foeMap.blocked, this.map.size);
+  }
+
+  private setBlocked(r: Rect, value: 0 | 1, foesOnly = false): void {
+    this.mark(r, value, foesOnly);
+    this.relabel();
+  }
+
+  /** Put up a finished building at once, without cost. For tests and scenarios. */
+  raise(kind: BuildingKind, x: number, z: number): Building {
+    const b = this.addBuilding(kind, x, z);
+    b.progress = 1;
+    this.solidify(b);
+    return b;
+  }
+
+  clearNode(n: ResourceNode): void {
+    n.amount = 0;
+    this.changedNodes.add(n.id);
+    this.removeNode(n);
+  }
+
+  removeUnit(u: Unit): void {
+    this.units.splice(this.units.indexOf(u), 1);
+    this.byId.delete(u.id);
+  }
+
+  /** Without a storehouse nothing can be delivered, so the last one always survives. */
+  isLastStorehouse(b: Building): boolean {
+    if (b.kind !== 'storehouse' || b.progress < 1) return false;
+    for (const o of this.buildings.values()) if (o !== b && o.kind === 'storehouse' && o.progress >= 1) return false;
+    return true;
+  }
+
+  damageBuilding(b: Building, damage: number): void {
+    b.hp -= (100 * damage) / strengthOf(b);
+    if (b.hp > 0) return;
+    if (this.isLastStorehouse(b)) {
+      b.hp = 5;
+      return;
+    }
+    this.removeBuilding(b);
+    this.notify(b.kind === 'wall' || b.kind === 'gate' ? 'Raiders broke through the wall!' : `Raiders destroyed a ${BUILDINGS[b.kind].name.toLowerCase()}.`, 'bad');
+  }
+
+  private solidify(b: Building): void {
+    b.solid = true;
+    if (b.kind !== 'farm') this.setBlocked(b, 1, b.kind === 'gate');
+  }
+
+  private removeBuilding(b: Building): void {
+    this.buildings.delete(b.id);
+    if (b.solid && b.kind !== 'farm') this.setBlocked(b, 0);
+    // Anyone on their way here decides again right away instead of finishing the walk.
+    for (const u of this.units) {
+      if (u.dropId === b.id || ('id' in u.task && u.task.type !== 'gather' && u.task.type !== 'attack' && u.task.id === b.id)) this.follow(u, null);
+    }
+  }
+
+  private removeNode(n: ResourceNode): void {
+    this.nodes.delete(n.id);
+    this.setBlocked({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
+  }
+
+  private train(b: Building): void {
+    if (b.kind !== 'storehouse' || b.progress < 1 || b.queue >= VILLAGER.queue) return;
+    if (this.pay(VILLAGER.cost)) b.queue++;
+  }
+
+  private upgrade(b: Building): void {
+    if (b.kind !== 'house' || b.progress < 1 || b.level === 3 || b.upgrading !== null) return;
+    if (this.hasWater(b) && this.pay(HOUSES[(b.level + 1) as HouseLevel].cost)) b.upgrading = 0;
+  }
+
+  /** Unfinished work is refunded in full. The last storehouse stays, or the village could never recover. */
+  private demolish(b: Building): void {
+    if (b.progress < 1) {
+      this.receive(BUILDINGS[b.kind].cost);
+    } else if (this.isLastStorehouse(b)) {
+      return;
+    }
+    if (b.kind === 'guardhouse') for (const kind of b.drafts) this.receive(FIGHTERS[kind].cost!);
+    else this.stock.food += b.queue * (VILLAGER.cost.food ?? 0);
+    this.removeBuilding(b);
+  }
+
+  private runBuildings(): void {
+    for (const b of this.buildings.values()) {
+      if (b.upgrading !== null) {
+        const next = (b.level + 1) as HouseLevel;
+        b.upgrading += 1 / (HOUSES[next].time * TICKS_PER_SECOND);
+        if (b.upgrading >= 1) {
+          b.upgrading = null;
+          b.level = next;
+          b.hp = 100;
+          this.notify(`${HOUSES[next].name} finished.`, 'good');
+        }
+      }
+      if (!b.queue) continue;
+      if (b.arriving < 1) b.arriving += 1 / ((b.kind === 'guardhouse' ? GUARDS.time : VILLAGER.time) * TICKS_PER_SECOND);
+      if (b.arriving < 1 || this.units.length >= this.housing) continue;
+      const door = this.pickSpot({ x: b.x + b.w / 2, z: b.z + b.d }, b, false);
+      if (door < 0) continue;
+      const { x, z } = this.center(door);
+      this.addUnit(b.drafts.shift() ?? 'villager', x, z);
+      b.queue--;
+      b.arriving = 0;
+    }
+  }
+
+  // ---- Trade ---------------------------------------------------------------
+
+  tradingYard(): Building | undefined {
+    for (const b of this.buildings.values()) if (b.kind === 'tradingYard' && b.progress >= 1) return b;
+    return undefined;
+  }
+
+  private runTrade(): void {
+    const yard = this.tradingYard();
+    const c = this.caravan;
+    if (!c) {
+      if (!yard) this.nextVisit = null;
+      else if (this.nextVisit === null) this.nextVisit = this.tick + TRADE.firstVisit * TICKS_PER_SECOND;
+      else if (this.tick >= this.nextVisit) this.welcomeCaravan(yard);
+      return;
+    }
+    c.prevX = c.x;
+    c.prevZ = c.z;
+    this.advance(c);
+    if (c.phase !== 'leaving' && !yard) this.sendAway(c);
+    if (c.phase === 'trading') {
+      if (this.tick >= c.leaveAt) this.sendAway(c);
+      return;
+    }
+    if (c.path.length) return;
+    if (c.phase === 'coming') {
+      if (distanceTo(yard!, c.x, c.z) <= REACH) {
+        c.phase = 'trading';
+        c.leaveAt = this.tick + TRADE.stay * TICKS_PER_SECOND;
+        this.notify(`${c.name} have come to trade.`, 'good');
+      } else if (++c.tries > MAX_TRIES || !this.walkToYard(c, yard!)) {
+        this.sendAway(c);
+      }
+    } else if (distanceTo({ ...c.exit, w: 0, d: 0 }, c.x, c.z) < 1 || ++c.tries > MAX_TRIES) {
+      this.caravan = null;
+      this.nextVisit = this.tick + TRADE.between * TICKS_PER_SECOND;
+    } else {
+      this.follow(c, findPath(this.map, c, c.exit));
+    }
+  }
+
+  /** Traders come in from the western edge, at the open spot closest to the yard. */
+  private welcomeCaravan(yard: Building): void {
+    this.nextVisit = this.tick + TRADE.between * TICKS_PER_SECOND;
+    const { size, region } = this.map;
+    const door = this.pickSpot({ x: yard.x, z: yard.z + yard.d }, yard, false);
+    let row = -1;
+    for (let z = 0; z < size; z++) {
+      if (door >= 0 && region[z * size] === region[door] && (row < 0 || Math.abs(z - yard.z) < Math.abs(row - yard.z))) row = z;
+    }
+    if (row < 0) {
+      this.notify('Traders could not find a way to your yard.', 'bad');
+      return;
+    }
+    const visit = this.visits++;
+    const rng = createRng(this.seed * 31 + visit);
+    const party = TRADERS[(this.seed + visit) % TRADERS.length];
+    const exit = { x: 0.5, z: row + 0.5 };
+    const c: Caravan = {
+      ...exit, prevX: exit.x, prevZ: exit.z, path: [], repaths: 0, nextRepathTick: 0, closest: Infinity, stalled: 0,
+      phase: 'coming',
+      name: party.name,
+      offers: party.offers.map(({ give, get }) => {
+        // Some years are better than others.
+        const luck = 0.85 + rng() * 0.4;
+        const goods: Cost = {};
+        for (const r of RESOURCES) if (get[r]) goods[r] = Math.round(get[r] * luck);
+        return { give: { ...give }, get: goods, left: TRADE.deals };
+      }),
+      exit,
+      leaveAt: 0,
+      tries: 0,
+    };
+    if (this.walkToYard(c, yard)) this.caravan = c;
+  }
+
+  private walkToYard(c: Caravan, yard: Building): boolean {
+    const { size } = this.map;
+    const spot = this.pickSpot(c, yard, false, c);
+    if (spot < 0) return false;
+    const path = findPath(this.map, c, { x: (spot % size) + 0.5, z: Math.floor(spot / size) + 0.5 });
+    if (path) this.follow(c, path);
+    return !!path;
+  }
+
+  scareCaravan(): void {
+    if (!this.caravan) return;
+    this.notify('Bandits robbed the caravan. The traders are fleeing!', 'bad');
+    this.sendAway(this.caravan);
+  }
+
+  private sendAway(c: Caravan): void {
+    c.phase = 'leaving';
+    c.tries = 0;
+    c.repaths = 0;
+    this.follow(c, findPath(this.map, c, c.exit));
+  }
+
+  private trade(index: number): void {
+    const c = this.caravan;
+    const offer = c?.offers[index];
+    if (c?.phase !== 'trading' || !offer || offer.left <= 0 || !this.pay(offer.give)) return;
+    this.receive(offer.get);
+    offer.left--;
+    this.trades++;
+  }
+
+  private runYear(): void {
+    if (this.tick % (MEAL_EVERY * TICKS_PER_SECOND) === 0) {
+      const meal = Math.ceil(this.units.length * (this.has('granary') ? 0.75 : 1));
+      const hungry = this.stock.food < meal;
+      if (hungry && !this.hungry) this.notify('Food has run out. Hungry villagers work at half pace.', 'bad');
+      this.hungry = hungry;
+      this.stock.food = Math.max(0, this.stock.food - meal);
+    }
+    const now = this.tick % (YEAR * TICKS_PER_SECOND);
+    if (now === FLOOD.warning * TICKS_PER_SECOND) {
+      this.notify('Storms in the hills. The river will flood soon.', 'info');
+    } else if (now === FLOOD.peak * TICKS_PER_SECOND) {
+      this.floodLand();
+    }
+  }
+
+  private floodLand(): void {
+    let hurt = 0;
+    const lost: string[] = [];
+    let farms = 0;
+    for (const b of [...this.buildings.values()]) {
+      const wet = this.inFloodZone(b);
+      if (b.kind === 'farm') {
+        b.fertile = wet && b.progress >= 1;
+        if (b.fertile) farms++;
+      } else if (wet && !BUILDINGS[b.kind].floodproof && b.progress >= 1) {
+        b.hp -= FLOOD.damage;
+        if (b.hp <= 0 && this.isLastStorehouse(b)) b.hp = 5;
+        if (b.hp > 0) hurt++;
+        else {
+          lost.push(BUILDINGS[b.kind].name.toLowerCase());
+          this.removeBuilding(b);
+        }
+      }
+    }
+    if (lost.length) this.notify(`Never repaired, washed away by the flood: ${lost.join(', ')}.`, 'bad');
+    if (hurt) this.notify(`The flood damaged ${hurt} building${hurt > 1 ? 's' : ''}. Send villagers to repair.`, 'bad');
+    if (farms) this.notify(`Fresh soil covers ${farms} farm${farms > 1 ? 's' : ''}: richer harvests this year.`, 'good');
+    if (!hurt && !farms && !lost.length) this.notify('The river flooded, and your village stayed dry.', 'info');
+  }
+
+  // ---- Villagers -----------------------------------------------------------
+
+  setTask(u: Unit, task: Task): void {
+    u.task = task;
+    u.dropId = null;
+    u.tries = 0;
+    u.work = 0;
+    this.follow(u, null);
+  }
+
+  rest(u: Unit): void {
+    this.setTask(u, { type: 'idle' });
+    u.spot = tileAt(this.map, u.x, u.z);
+  }
+
+  private isBuilding(u: Unit): boolean {
+    return u.task.type === 'build' && this.buildings.has(u.task.id);
+  }
+
+  private assign(u: Unit, target: 'node' | 'building', id: number): void {
+    if (u.kind !== 'villager') {
+      const n = target === 'node' ? this.nodes.get(id) : undefined;
+      const place = n ? { x: n.x, z: n.z, w: 1, d: 1 } : this.buildings.get(id);
+      if (!place) return;
+      this.setTask(u, { type: 'move' });
+      if (this.goTo(u, place, false)) u.post = this.center(u.spot);
+      return;
+    }
+    if (target === 'node') {
+      const n = this.nodes.get(id);
+      if (n) this.setTask(u, { type: 'gather', id, kind: n.kind, x: n.x, z: n.z });
+      return;
+    }
+    const b = this.buildings.get(id);
+    if (!b) return;
+    if (b.progress < 1 || b.hp < 100) this.setTask(u, { type: 'build', id });
+    else if (b.kind === 'farm') this.setTask(u, { type: 'farm', id });
+    else if (RECIPES[b.kind]) this.setTask(u, { type: 'craft', id });
+    else if (u.carry && BUILDINGS[b.kind].stores?.includes(u.carry.resource)) this.setTask(u, { type: 'deliver' });
+    else {
+      this.setTask(u, { type: 'move' });
+      this.goTo(u, b, false);
+    }
+  }
+
+  /** Decide what a villager does once it has finished walking. */
+  private think(u: Unit): void {
+    u.working = false;
+    if (u.path.length) return;
+    if (u.dropId !== null) {
+      this.unload(u);
+      return;
+    }
+    const { task } = u;
+    switch (task.type) {
+      case 'idle':
+        return;
+      case 'move':
+        this.rest(u);
+        return;
+      case 'deliver':
+        if (u.carry) this.goHome(u);
+        else this.rest(u);
+        return;
+      case 'gather':
+        this.gather(u, task);
+        return;
+      case 'attack':
+        return; // Handled by the raids module.
+      default: {
+        const b = this.buildings.get(task.id);
+        if (task.type === 'build') this.construct(u, b);
+        else if (task.type === 'farm') this.farm(u, b);
+        else this.craft(u, b);
+      }
+    }
+  }
+
+  private pace(): number {
+    return (this.hungry ? HUNGRY_PACE : 1) * (this.copperTools ? COPPER_TOOLS.bonus : 1);
+  }
+
+  /** True when the villager can work now. Otherwise sends it on its way, giving up after a few tries. */
+  private atWork(u: Unit, target: Rect, inside: boolean): boolean {
+    if (distanceTo(target, u.x, u.z) <= (inside ? 0.2 : REACH)) {
+      u.tries = 0;
+      u.working = true;
+      u.focus = { x: target.x + target.w / 2, z: target.z + target.d / 2 };
+      return true;
+    }
+    if (++u.tries > MAX_TRIES || !this.goTo(u, target, inside)) this.rest(u);
+    return false;
+  }
+
+  private load(u: Unit, resource: Resource): void {
+    if (u.carry?.resource !== resource) u.carry = { resource, amount: 0 };
+    u.carry.amount++;
+  }
+
+  private gather(u: Unit, task: Extract<Task, { type: 'gather' }>): void {
+    const region = this.map.region[tileAt(this.map, u.x, u.z)];
+    let node = this.nodes.get(task.id);
+    if (!node || !this.touches(node, region)) {
+      node = this.nearestNode(task.kind, task, region);
+      if (!node) {
+        this.setTask(u, { type: u.carry ? 'deliver' : 'idle' });
+        return;
+      }
+      u.task = { type: 'gather', id: node.id, kind: node.kind, x: node.x, z: node.z };
+    }
+    const { resource, rate } = NODES[node.kind];
+    if (u.carry?.resource === resource && u.carry.amount >= CARRY) {
+      this.goHome(u);
+      return;
+    }
+    if (!this.atWork(u, { x: node.x, z: node.z, w: 1, d: 1 }, false)) return;
+    u.work += (rate * this.pace()) / TICKS_PER_SECOND;
+    if (u.work < 1) return;
+    u.work -= 1;
+    this.load(u, resource);
+    this.changedNodes.add(node.id);
+    if (--node.amount <= 0) this.removeNode(node);
+  }
+
+  private farm(u: Unit, b: Building | undefined): void {
+    if (!b || !this.claimSlot(u, b)) {
+      const next = [...this.buildings.values()].find(
+        (o) => o.kind === 'farm' && o.progress >= 1 && this.workersAt(o.id) < WORKPLACE_SLOTS && distanceTo(o, u.x, u.z) < 14,
+      );
+      this.setTask(u, next ? { type: 'farm', id: next.id } : { type: u.carry ? 'deliver' : 'idle' });
+      return;
+    }
+    if (u.carry?.resource === 'food' && u.carry.amount >= CARRY) {
+      this.goHome(u);
+      return;
+    }
+    if (!this.atWork(u, b, true)) return;
+    if (this.flood > 0.3 && this.inFloodZone(b)) {
+      u.working = false;
+      return;
+    }
+    u.work += (FARM_RATE * (b.fertile ? FERTILE_BONUS : 1) * this.pace()) / TICKS_PER_SECOND;
+    if (u.work < 1) return;
+    u.work -= 1;
+    this.load(u, 'food');
+  }
+
+  private craft(u: Unit, b: Building | undefined): void {
+    const recipe = b && RECIPES[b.kind];
+    if (!b || !recipe || !this.claimSlot(u, b)) {
+      this.rest(u);
+      return;
+    }
+    if (!this.atWork(u, b, false)) return;
+    if (u.work < 1) u.work += this.pace() / (recipe.time * TICKS_PER_SECOND);
+    if (u.work < 1) return;
+    if (!this.pay(recipe.uses)) {
+      u.working = false;
+      return;
+    }
+    u.work -= 1;
+    this.receive(recipe.makes);
+  }
+
+  /** Workplaces hold a few people; the earliest-born villagers keep their place. */
+  private claimSlot(u: Unit, b: Building): boolean {
+    if (b.progress < 1) return false;
+    let ahead = 0;
+    for (const o of this.units) {
+      if (o === u) break;
+      if ((o.task.type === 'farm' || o.task.type === 'craft') && o.task.id === b.id) ahead++;
+    }
+    return ahead < WORKPLACE_SLOTS;
+  }
+
+  private construct(u: Unit, b: Building | undefined): void {
+    if (!b) {
+      this.nextSite(u);
+      return;
+    }
+    if (b.progress >= 1 && b.hp >= 100) {
+      if (b.kind === 'farm') this.setTask(u, { type: 'farm', id: b.id });
+      else if (RECIPES[b.kind]) this.setTask(u, { type: 'craft', id: b.id });
+      else this.nextSite(u);
+      return;
+    }
+    if (!this.atWork(u, b, false)) return;
+    if (!b.solid && b.kind !== 'farm' && this.raids.state.raiders.some((r) => distanceTo(b, r.x, r.z) === 0)) return;
+    if (!b.solid && !isOpen(b)) {
+      const inTheWay = this.units.filter((o) => distanceTo(b, o.x, o.z) === 0);
+      for (const o of inTheWay) if (!o.path.length) this.goTo(o, b, false);
+      if (inTheWay.length) return;
+    }
+    if (!b.solid) this.solidify(b);
+    const effort = this.pace() / TICKS_PER_SECOND;
+    if (b.progress >= 1) {
+      b.hp = Math.min(100, b.hp + (100 / REPAIR_TIME) * effort);
+      return;
+    }
+    b.progress = Math.min(1, b.progress + effort / BUILDINGS[b.kind].work);
+    // Walls come by the dozen; announcing each piece would bury everything else.
+    if (b.progress >= 1 && b.kind !== 'wall') this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good');
+  }
+
+  private nextSite(u: Unit): void {
+    let best: Building | undefined;
+    let bestDist = 16;
+    for (const b of this.buildings.values()) {
+      const d = distanceTo(b, u.x, u.z);
+      if (b.progress < 1 && d < bestDist) {
+        best = b;
+        bestDist = d;
+      }
+    }
+    if (best) this.setTask(u, { type: 'build', id: best.id });
+    else this.rest(u);
+  }
+
+  private goHome(u: Unit): void {
+    const { carry } = u;
+    const stores = [...this.buildings.values()]
+      .filter((b) => b.progress >= 1 && carry && BUILDINGS[b.kind].stores?.includes(carry.resource))
+      .sort((a, b) => distanceTo(a, u.x, u.z) - distanceTo(b, u.x, u.z) || a.id - b.id);
+    for (const b of stores) {
+      if (!this.goTo(u, b, false)) continue;
+      u.dropId = b.id;
+      return;
+    }
+    this.rest(u);
+  }
+
+  private unload(u: Unit): void {
+    const b = this.buildings.get(u.dropId!);
+    u.dropId = null;
+    if (!u.carry) return;
+    if (b && distanceTo(b, u.x, u.z) <= REACH) {
+      this.stock[u.carry.resource] += u.carry.amount;
+      u.carry = null;
+      u.tries = 0;
+    } else if (++u.tries > MAX_TRIES) {
+      this.rest(u);
+    } else {
+      this.goHome(u);
+    }
+  }
+
+  private nearestNode(kind: NodeKind, near: Point, region: number): ResourceNode | undefined {
+    let best: ResourceNode | undefined;
+    let bestDist = 15 ** 2;
+    for (const n of this.nodes.values()) {
+      if (n.kind !== kind) continue;
+      const d = (n.x - near.x) ** 2 + (n.z - near.z) ** 2;
+      if (d < bestDist && this.touches(n, region)) {
+        best = n;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  private touches(n: ResourceNode, region: number): boolean {
+    const { size } = this.map;
+    for (let z = Math.max(0, n.z - 1); z <= Math.min(size - 1, n.z + 1); z++) {
+      for (let x = Math.max(0, n.x - 1); x <= Math.min(size - 1, n.x + 1); x++) {
+        if (this.map.region[z * size + x] === region) return true;
+      }
+    }
+    return false;
+  }
+
+  private goTo(u: Unit, target: Rect, inside: boolean): boolean {
+    const spot = this.pickSpot(u, target, inside, u);
+    if (spot < 0) return false;
+    const { size } = this.map;
+    const path = findPath(this.map, u, { x: (spot % size) + 0.5, z: Math.floor(spot / size) + 0.5 });
+    if (!path) return false;
+    u.spot = spot;
+    u.repaths = 0;
+    this.follow(u, path);
+    return true;
+  }
+
+  /** The closest standing tile in or around a target, preferring ones nobody else has taken. */
+  pickSpot(from: Point, r: Rect, inside: boolean, u?: Walker, map = this.map): number {
+    const { size, region } = map;
+    const home = u ? region[tileAt(this.map, u.x, u.z)] : 0;
+    const taken = new Map<number, number>();
+    for (const o of this.units) if (o !== u) taken.set(o.spot, (taken.get(o.spot) ?? 0) + 1);
+    for (const o of this.raids.state.raiders) if (o !== u) taken.set(o.spot, (taken.get(o.spot) ?? 0) + 1);
+    const edge = inside ? 0 : 1;
+    let best = -1;
+    let bestScore = Infinity;
+    for (let z = Math.max(0, r.z - edge); z < Math.min(size, r.z + r.d + edge); z++) {
+      for (let x = Math.max(0, r.x - edge); x < Math.min(size, r.x + r.w + edge); x++) {
+        const i = z * size + x;
+        if (!region[i] || (home && region[i] !== home)) continue;
+        if (!inside && x >= r.x && x < r.x + r.w && z >= r.z && z < r.z + r.d) continue;
+        const dx = x + 0.5 - from.x;
+        const dz = z + 0.5 - from.z;
+        const score = Math.sqrt(dx * dx + dz * dz) + (taken.get(i) ?? 0) * 3;
+        if (score < bestScore) {
+          best = i;
+          bestScore = score;
+        }
+      }
+    }
+    return best;
+  }
+}
+
+/** Distance from a point to the edge of a rectangle, 0 inside it. */
+export function distanceTo(r: Rect, x: number, z: number): number {
+  const dx = Math.max(r.x - x, 0, x - (r.x + r.w));
+  const dz = Math.max(r.z - z, 0, z - (r.z + r.d));
+  return Math.sqrt(dx * dx + dz * dz);
+}

@@ -1,0 +1,156 @@
+/** All balance numbers live here. Times are in seconds, rates in units per second. */
+export const RESOURCES = ['food', 'wood', 'clay', 'bricks', 'pottery', 'copper'] as const;
+export type Resource = (typeof RESOURCES)[number];
+export type Stock = Record<Resource, number>;
+export type Cost = Partial<Stock>;
+
+export type NodeKind = 'tree' | 'bush' | 'goat' | 'clay' | 'copper';
+export const NODES: Record<NodeKind, { name: string; resource: Resource; amount: number; rate: number }> = {
+  tree: { name: 'Acacia tree', resource: 'wood', amount: 40, rate: 0.6 },
+  bush: { name: 'Jujube bush', resource: 'food', amount: 90, rate: 0.7 },
+  goat: { name: 'Wild goat', resource: 'food', amount: 60, rate: 1 },
+  clay: { name: 'Clay bank', resource: 'clay', amount: 220, rate: 0.7 },
+  copper: { name: 'Copper ore', resource: 'copper', amount: 150, rate: 0.5 },
+};
+
+export type BuildingKind = 'storehouse' | 'house' | 'farm' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
+  | 'guardhouse' | 'tower' | 'wall' | 'gate';
+export interface BuildingDef {
+  name: string;
+  w: number;
+  d: number;
+  cost: Cost;
+  /** Seconds of work for one villager. */
+  work: number;
+  stores?: readonly Resource[];
+  /** Baked brick stands up to the flood; mud and reed do not. */
+  floodproof?: boolean;
+  /** Damage it takes before it falls to raiders. */
+  strength?: number;
+  about: string;
+}
+export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
+  house: { name: 'Reed hut', w: 3, d: 2, cost: { wood: 25 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
+  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 30 }, work: 12, about: 'Endless food for up to 4 farmers. Only on the river plain; flood soil makes it richer.' },
+  storehouse: { name: 'Storehouse', w: 3, d: 3, cost: { wood: 60 }, work: 25, strength: 260, stores: RESOURCES, about: 'Villagers drop goods here. Welcomes new villagers.' },
+  brickyard: { name: 'Brickyard', w: 3, d: 3, cost: { wood: 40 }, work: 18, about: 'Up to 4 workers turn clay into bricks.' },
+  kiln: { name: 'Potter\'s kiln', w: 3, d: 3, cost: { bricks: 20, wood: 30 }, work: 22, about: 'Up to 4 potters turn clay and firewood into pottery.' },
+  tradingYard: { name: 'Trading yard', w: 4, d: 3, cost: { bricks: 25, wood: 50 }, work: 30, about: 'Caravans from distant lands come here to barter.' },
+  well: { name: 'Well', w: 1, d: 1, cost: { bricks: 10 }, work: 10, floodproof: true, about: 'Gives water to homes that are far from the river.' },
+  granary: { name: 'Granary', w: 6, d: 5, cost: { bricks: 50, wood: 40 }, work: 50, stores: ['food'], floodproof: true, about: 'Baked brick, safe from floods. Takes in food. Your people eat a quarter less.' },
+  greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
+  guardhouse: { name: 'Guardhouse', w: 4, d: 3, cost: { bricks: 25, wood: 50 }, work: 28, floodproof: true, strength: 260, about: 'Trains spearmen, archers and slingers.' },
+  tower: { name: 'Watchtower', w: 2, d: 2, cost: { bricks: 30, wood: 30 }, work: 24, floodproof: true, strength: 260, about: 'Shoots at raiders who come near.' },
+  wall: { name: 'City wall', w: 1, d: 1, cost: { bricks: 4 }, work: 4, floodproof: true, strength: 260, about: 'Drag to draw a line of wall. Leave room for a gate.' },
+  gate: { name: 'Gate', w: 1, d: 1, cost: { bricks: 8, wood: 15 }, work: 8, floodproof: true, strength: 200, about: 'Your people and traders walk through. Raiders cannot.' },
+};
+export const BUILD_MENUS = {
+  village: ['house', 'farm', 'storehouse', 'brickyard', 'kiln', 'tradingYard', 'well', 'granary', 'greatBath'],
+  defence: ['guardhouse', 'tower', 'wall', 'gate'],
+} satisfies Record<string, BuildingKind[]>;
+export type BuildMenuName = keyof typeof BUILD_MENUS;
+
+export type HouseLevel = 1 | 2 | 3;
+/** What it takes to reach each house level, and how many people live there. */
+export const HOUSES: Record<HouseLevel, { name: string; homes: number; cost: Cost; time: number }> = {
+  1: { name: 'Reed hut', homes: 3, cost: {}, time: 0 },
+  2: { name: 'Mud-brick house', homes: 6, cost: { bricks: 30 }, time: 10 },
+  3: { name: 'Courtyard house', homes: 9, cost: { bricks: 40, pottery: 12 }, time: 15 },
+};
+export const COPPER_TOOLS = { cost: { copper: 40, wood: 40 } as Cost, bonus: 1.3 };
+export const VILLAGER = { cost: { food: 40 } as Cost, time: 8, queue: 5 };
+export const START: Stock = { food: 120, wood: 110, clay: 0, bricks: 0, pottery: 0, copper: 0 };
+
+export const STOREHOUSE_HOMES = 4;
+export const CARRY = 10;
+export const FARM_RATE = 0.5;
+export const FERTILE_BONUS = 1.6;
+export const WORKPLACE_SLOTS = 4;
+/** What workshops make. Time is for one worker and one batch. */
+export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; time: number; doing: string }>> = {
+  brickyard: { uses: { clay: 2 }, makes: { bricks: 2 }, time: 3, doing: 'Making bricks' },
+  kiln: { uses: { clay: 2, wood: 1 }, makes: { pottery: 1 }, time: 4, doing: 'Making pottery' },
+};
+
+export interface Offer {
+  give: Cost;
+  get: Cost;
+  /** How many more times the traders will make this swap. */
+  left: number;
+}
+export const TRADE = { firstVisit: 15, between: 80, stay: 75, deals: 3 };
+/** Each partner is short of some things and rich in others. */
+export const TRADERS: { name: string; offers: { give: Cost; get: Cost }[] }[] = [
+  { name: 'Miners from the Aravalli hills', offers: [
+    { give: { pottery: 6 }, get: { copper: 30 } },
+    { give: { food: 50 }, get: { copper: 20 } },
+    { give: { bricks: 25 }, get: { copper: 15 } },
+  ] },
+  { name: 'Herders from the hills of Baluchistan', offers: [
+    { give: { pottery: 5 }, get: { food: 70 } },
+    { give: { copper: 10 }, get: { food: 60 } },
+    { give: { bricks: 20 }, get: { wood: 35 } },
+  ] },
+  { name: 'Timber cutters from the Himalayan foothills', offers: [
+    { give: { pottery: 6 }, get: { wood: 80 } },
+    { give: { food: 40 }, get: { wood: 50 } },
+    { give: { copper: 12 }, get: { wood: 65 } },
+  ] },
+  { name: 'Coast people from Makran', offers: [
+    { give: { pottery: 7 }, get: { bricks: 45 } },
+    { give: { wood: 45 }, get: { food: 50 } },
+    { give: { copper: 15 }, get: { bricks: 40 } },
+  ] },
+];
+export const REPAIR_TIME = 15;
+export const MEAL_EVERY = 20;
+export const HUNGRY_PACE = 0.5;
+export const WATER_REACH = 10;
+
+export type GuardKind = 'spearman' | 'archer' | 'slinger';
+export type RaiderKind = 'bandit' | 'bowman' | 'brute';
+export type FighterKind = 'villager' | GuardKind | RaiderKind;
+export interface FighterDef {
+  article: 'A' | 'An';
+  name: string;
+  plural: string;
+  hp: number;
+  damage: number;
+  range: number;
+  /** Seconds between blows. */
+  every: number;
+  /** Deals BONUS times the damage to this kind. */
+  strong?: FighterKind;
+  pace: number;
+  /** Raiders: how close a defender must be before they turn on it. */
+  sight: number;
+  /** Raiders: damage multiplier against buildings. */
+  siege: number;
+  cost?: Cost;
+}
+export const BONUS = 2;
+export const FIGHTERS: Record<FighterKind, FighterDef> = {
+  villager: { article: 'A', name: 'Villager', plural: 'villagers', hp: 30, damage: 3, range: 1.2, every: 1.2, pace: 1, sight: 0, siege: 0 },
+  spearman: { article: 'A', name: 'Spearman', plural: 'spearmen', hp: 70, damage: 8, range: 1.5, every: 1.2, strong: 'brute', pace: 1.05, sight: 0, siege: 0, cost: { food: 40, copper: 8 } },
+  archer: { article: 'An', name: 'Archer', plural: 'archers', hp: 40, damage: 6, range: 6.5, every: 1.5, strong: 'bandit', pace: 1.05, sight: 0, siege: 0, cost: { food: 40, wood: 30 } },
+  slinger: { article: 'A', name: 'Slinger', plural: 'slingers', hp: 45, damage: 5, range: 6, every: 1.3, strong: 'bowman', pace: 1.1, sight: 0, siege: 0, cost: { food: 30, clay: 15 } },
+  bandit: { article: 'A', name: 'Bandit', plural: 'bandits', hp: 45, damage: 6, range: 1.2, every: 1.1, strong: 'slinger', pace: 1.12, sight: 3, siege: 0.15 },
+  bowman: { article: 'A', name: 'Raider bowman', plural: 'raider bowmen', hp: 35, damage: 6, range: 6, every: 1.6, strong: 'spearman', pace: 1, sight: 8, siege: 0.4 },
+  brute: { article: 'A', name: 'Brute', plural: 'brutes', hp: 110, damage: 10, range: 1.3, every: 1.5, strong: 'archer', pace: 0.8, sight: 3.5, siege: 2.5 },
+};
+export const GUARD_KINDS: GuardKind[] = ['spearman', 'archer', 'slinger'];
+export const GUARDS = { time: 10, queue: 5 };
+export const TOWER = { range: 9, damage: 9, every: 1.2 };
+export const RAIDS = { first: 380, between: 190, warning: 30, stay: 100, loot: 25, lootTime: 4 };
+
+/** One year, with the flood near its end. */
+export const YEAR = 240;
+export const FLOOD = { warning: 170, rise: 195, peak: 205, fall: 218, end: 230, damage: 50 };
+
+export function floodLevel(seconds: number): number {
+  const t = seconds % YEAR;
+  if (t < FLOOD.rise || t >= FLOOD.end) return 0;
+  if (t < FLOOD.peak) return (t - FLOOD.rise) / (FLOOD.peak - FLOOD.rise);
+  if (t < FLOOD.fall) return 1;
+  return (FLOOD.end - t) / (FLOOD.end - FLOOD.fall);
+}
