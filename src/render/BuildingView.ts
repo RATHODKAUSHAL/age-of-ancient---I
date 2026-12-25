@@ -190,7 +190,7 @@ export class BuildingView {
     this.ground.decks = [...buildings.values()].filter((b) => b.kind === 'bridge' && b.progress >= 1);
     for (const b of buildings.values()) {
       if (this.isPlainWall(b)) continue;
-      const key = `${b.level}${b.fertile}`;
+      const key = `${b.level}${b.fertile}${b.kind === 'center' ? this.world.progress.state.age : ''}`;
       let view = this.views.get(b.id);
       if (!view || view.key !== key) {
         if (view) this.drop(view.root);
@@ -341,7 +341,7 @@ export class BuildingView {
   private create(b: Building, key: string) {
     const root = new THREE.Group();
     root.position.set(b.x + b.w / 2, this.baseHeight(b), b.z + b.d / 2);
-    const model = buildModel(b, this.materials);
+    const model = buildModel(b, this.materials, key ? this.world.progress.state.age : 2);
     const plot = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.1, 0.3, b.d - 0.1).translate(0, -0.1, 0), this.materials.plot);
     plot.receiveShadow = true;
     const badge = new THREE.Sprite(this.hammer);

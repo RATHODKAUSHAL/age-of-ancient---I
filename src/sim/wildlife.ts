@@ -1,4 +1,4 @@
-import { ANIMALS, type AnimalKind, CARRY, COPPER_TOOLS, FIGHTERS, HUNT_RATE, NEW_ANIMAL_EVERY, NEW_FISH_EVERY, PREDATORS } from './defs';
+import { ANIMALS, type AnimalKind, COPPER_TOOLS, FIGHTERS, HUNT_RATE, NEW_ANIMAL_EVERY, NEW_FISH_EVERY, PREDATORS } from './defs';
 import { isWalkable, tileAt } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
 import { createRng } from './rng';
@@ -291,7 +291,7 @@ export class Wildlife {
     const { world } = this;
     const worker = u.kind === 'villager';
     u.working = false;
-    if (worker && u.carry?.resource === catchOf(u.task.kind) && u.carry.amount >= CARRY) {
+    if (worker && u.carry?.resource === catchOf(u.task.kind) && u.carry.amount >= this.world.armful) {
       world.goHome(u);
       return true;
     }

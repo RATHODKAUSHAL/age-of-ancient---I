@@ -13,6 +13,7 @@ import { Ground, Meadow } from './render/scenery';
 import { Sky } from './render/Sky';
 import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
+import type { Age, Difficulty, TechName } from './sim/ages';
 import { ANIMALS, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isStreet, isWall, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
 import { hourOf, seasonAt } from './sim/climate';
 import { CORE_OFFSET, Terrain } from './sim/map';
@@ -60,6 +61,8 @@ export interface GameOptions {
   autosave: boolean;
   /** Which known place this village stands at. Missing for the open valley. */
   site?: SiteId;
+  /** For a new village. */
+  difficulty?: Difficulty;
 }
 
 /** `sharpness` is the most screen dots drawn per dot of the page, `rest` how many frames one picture of the shadows lasts. */
@@ -125,6 +128,9 @@ export class Game {
   private listeners = new AbortController();
   private resizer: ResizeObserver;
   private last = performance.now();
+  /** What the player was already told about. */
+  private seenAge: Age;
+  private seenWon: number | null;
   private accumulator = 0;
   private hudTimer = 0;
   private frames = 0;
@@ -137,7 +143,9 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
-    this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers, undefined, options.site);
+    this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers, undefined, options.site, options.difficulty);
+    this.seenAge = this.world.progress.state.age;
+    this.seenWon = this.world.progress.state.won;
     this.reached = new Set(options.saved?.goals);
     this.rig = new CameraRig(this.world.map.size);
     this.minimap = new MinimapView(this.world, this.rig);
@@ -325,10 +333,10 @@ export class Game {
     this.buildings.setGraphics(graphics);
   }
 
-  /** The game waits while the menu or a chapter is open. */
+  /** The game waits while the menu or a page is open. */
   private get held(): boolean {
-    const { menu, chapter } = useHud.getState();
-    return menu !== null || chapter !== null;
+    const { menu, chapter, moment } = useHud.getState();
+    return menu !== null || chapter !== null || moment !== null;
   }
 
   openMenu(page: MenuPage) {
@@ -347,10 +355,43 @@ export class Game {
     useHud.setState({ chapter: null });
   }
 
+  advance() {
+    this.world.issue({ type: 'advance' });
+  }
+
+  study(name: TechName) {
+    this.world.issue({ type: 'study', name });
+    this.sound.play('click');
+  }
+
+  closeMoment() {
+    // Nobody is left to go on with.
+    if (useHud.getState().moment === 'lost') return;
+    this.chapterWait = CHAPTER_GAP;
+    useHud.setState({ moment: null });
+    this.save();
+  }
+
+  /** A new age, victory and defeat each get a page. */
+  private tellMoment() {
+    const { age, won, lost } = this.world.progress.state;
+    const { menu, chapter, moment } = useHud.getState();
+    if (menu || chapter || moment) return;
+    const next = lost ? 'lost' : won !== this.seenWon ? 'won' : age !== this.seenAge ? 'age' : null;
+    if (!next) return;
+    if (next === 'won') this.seenWon = won;
+    this.seenAge = age;
+    if (this.placing) this.stopPlacing();
+    this.rig.releaseAll();
+    this.cancelDrag();
+    if (next !== 'lost') this.sound.play('good');
+    useHud.setState({ moment: next, agesOpen: false });
+  }
+
   /** Opens the next chapter once the village has earned it, but never in the middle of something. */
   private tellStory() {
-    const { menu, chapter, storyOn } = useHud.getState();
-    if (!this.options.autosave || !storyOn || menu || chapter || this.chapterWait > 0) return;
+    const { menu, chapter, moment, storyOn } = useHud.getState();
+    if (!this.options.autosave || !storyOn || menu || chapter || moment || this.chapterWait > 0) return;
     if (this.placing || this.drag || this.world.raids.state.raiders.length) return;
     const next = CHAPTERS.find((c) => !this.told.has(c.id) && c.when(this.world));
     if (!next) return;
@@ -510,7 +551,7 @@ export class Game {
   }
 
   startPlacing(kind: BuildingKind) {
-    if (!this.world.canAfford(BUILDINGS[kind].cost)) return;
+    if (!this.world.canAfford(BUILDINGS[kind].cost) || !this.world.progress.canBuild(kind)) return;
     // Building needs hands: without a selection, call the idle villagers, or else the nearest one.
     if (![...this.selected].some((id) => this.world.getUnit(id)?.kind === 'villager')) {
       const villagers = this.world.units.filter((u) => u.kind === 'villager');
@@ -775,9 +816,11 @@ export class Game {
     if (this.inspected && !this.boundsOf(this.inspected)) this.inspected = null;
     const b = this.inspected?.type === 'building' ? world.buildings.get(this.inspected.id) : undefined;
     const workers = units.filter((u) => u.kind === 'villager').length;
-    if (this.tutorial.update({ world, selectedVillagers: workers, looked: this.looked })) this.sound.play('good');
+    if (this.tutorial.update({ world, selectedVillagers: workers, looked: this.looked, agesOpen: useHud.getState().agesOpen })) this.sound.play('good');
     this.listen();
+    this.tellMoment();
     this.tellStory();
+    const { progress } = world;
     pushHudState({
       stock: { ...world.stock },
       people: world.units.length,
@@ -803,6 +846,16 @@ export class Game {
       needs: world.city.needs.map((n) => ({ ...n, met: Math.round(n.met * 100) / 100 })),
       requests: world.city.state.requests.map(({ until, ...r }) => ({ ...r, seconds: Math.max(0, Math.ceil((until - world.tick) / TICKS_PER_SECOND)) })),
       copperTools: world.copperTools,
+      age: progress.state.age,
+      difficulty: progress.state.difficulty,
+      goal: progress.goal,
+      ripe: progress.ripe,
+      traded: Math.floor(progress.traded),
+      answered: world.city.state.answered,
+      most: progress.state.most,
+      known: [...progress.state.known],
+      study: progress.state.study && { ...progress.state.study },
+      won: progress.state.won,
       seconds: Math.floor(world.seconds),
       speed: this.speed,
       selected: units.length,
@@ -837,14 +890,18 @@ export class Game {
       goal('Raise 3 mud-brick houses', all.filter((b) => b.kind === 'house' && b.level >= 2).length >= 3),
       goal('Fire 10 pots', world.stock.pottery >= 10),
       goal('Make 3 trades', world.trades >= 3),
+      goal('Become a town', world.progress.state.age >= 2),
       goal('Reach 75% happiness with 15 people', world.units.length >= 15 && world.city.state.happiness >= 75),
       goal('Answer 3 requests from afar', world.city.state.answered >= 3),
+      goal('Learn 3 new things', world.progress.state.known.length >= 3),
       goal('Lay 20 tiles of street', all.filter((b) => isStreet(b.kind) && b.progress >= 1).length >= 20),
       goal('Weave 10 cloth', world.stock.cloth >= 10),
       goal('Raise a courtyard house', all.some((b) => b.level === 3)),
+      goal('Become a city', world.progress.state.age >= 3),
       goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length >= 4),
       goal('Beat a raid without losing goods', world.raids.state.beaten >= 1),
       goal('Build the Great Bath', world.has('greatBath')),
+      goal('Win: a great, rich and happy city', world.progress.state.won !== null),
     ];
   }
 
@@ -921,6 +978,7 @@ export class Game {
       if (this.held) {
         if (e.code !== 'Escape') return;
         if (useHud.getState().chapter) this.closeChapter();
+        else if (useHud.getState().moment) this.closeMoment();
         else this.closeMenu();
         return;
       }
@@ -931,6 +989,7 @@ export class Game {
       else if (e.code === 'KeyX') this.stopSelected();
       else if (e.code === 'KeyE') this.selectAll();
       else if (e.code === 'KeyG') this.selectGuards();
+      else if (e.code === 'KeyC') useHud.setState((s) => ({ agesOpen: !s.agesOpen }));
       else if (e.code === 'KeyM') this.toggleSound();
       else if (e.code === 'KeyT') this.train();
       else if (e.code === 'KeyU') this.upgrade();
@@ -950,6 +1009,10 @@ export class Game {
           if (name) this.openCategory(name);
         }
       } else if (e.code === 'Escape') {
+        if (useHud.getState().agesOpen) {
+          useHud.setState({ agesOpen: false });
+          return;
+        }
         if (this.placing) {
           this.stopPlacing();
           return;

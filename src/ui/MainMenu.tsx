@@ -155,6 +155,7 @@ const KEYS: [string[], string][] = [
   [['H'], 'Back to the village'],
   [['Space'], 'Pause'],
   [['M'], 'Sound on or off'],
+  [['C'], 'Ages and learning'],
   [['Esc'], 'Cancel, or open this menu'],
 ];
 

@@ -57,7 +57,11 @@ export function build(world: World, units: Unit[], kind: BuildingKind, flooded?:
   return [...world.buildings.values()].find((b) => b.x === place.x && b.z === place.z)!;
 }
 
-export const rich = (world: World) => Object.assign(world.stock, { food: 5000, wood: 5000, stone: 5000, clay: 5000, bricks: 5000, pottery: 500, copper: 5000, gold: 500, cotton: 500, cloth: 500, beads: 500, bangles: 500, vessels: 500 });
+/** Plenty of everything, and every building allowed. */
+export const rich = (world: World) => {
+  world.progress.state.age = 4;
+  Object.assign(world.stock, { food: 5000, wood: 5000, stone: 5000, clay: 5000, bricks: 5000, pottery: 500, copper: 5000, gold: 500, cotton: 500, cloth: 500, beads: 500, bangles: 500, vessels: 500 });
+};
 
 /** One decision of a simple player, using only the commands a real player has. Call once a second. */
 export function playerTurn(world: World) {
@@ -100,6 +104,7 @@ export function playerTurn(world: World) {
 
 export function expectGreatBath(seed: number) {
   const world = new World(seed);
+  world.progress.state.age = 4;
   let done = 0;
   run(world, 1500, () => {
     if (!done && world.has('greatBath')) done = world.seconds;

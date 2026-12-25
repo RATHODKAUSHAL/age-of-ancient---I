@@ -70,12 +70,17 @@ export class Raids {
     for (const r of [...this.state.raiders]) if (r.hp > 0) this.act(r);
   }
 
+  /** Ticks from one raid to the next. */
+  private get pause(): number {
+    return Math.round(RAIDS.between * this.world.progress.rules.peace) * TICKS_PER_SECOND;
+  }
+
   setOn(on: boolean): void {
     const { state, world } = this;
     if (state.on === on) return;
     state.on = on;
     state.from = null;
-    state.next = on ? world.tick + RAIDS.between * TICKS_PER_SECOND : null;
+    state.next = on ? world.tick + this.pause : null;
     if (!on) state.endsAt = world.tick;
   }
 
@@ -87,7 +92,7 @@ export class Raids {
     if (!state.from && world.tick >= state.next - RAIDS.warning * TICKS_PER_SECOND) {
       state.from = this.chooseEntry();
       if (!state.from) {
-        state.next = world.tick + RAIDS.between * TICKS_PER_SECOND;
+        state.next = world.tick + this.pause;
         return;
       }
       world.notify(`Raiders are gathering in the ${state.from.side}.`, 'bad');
@@ -125,13 +130,15 @@ export class Raids {
     const add = (kind: RaiderKind, count: number) => {
       for (let i = 0; i < count && party.length < limit; i++) party.push(kind);
     };
-    add('bandit', 2 + Math.min(6, Math.floor(n / 2)));
-    add('bowman', Math.min(5, Math.floor((n + 1) / 2)));
-    add('brute', Math.min(5, Math.floor(n / 2)));
+    const { raiders } = world.progress.rules;
+    const scaled = (count: number) => Math.round(count * raiders);
+    add('bandit', Math.max(1, scaled(2 + Math.min(6, Math.floor(n / 2)))));
+    add('bowman', scaled(Math.min(5, Math.floor((n + 1) / 2))));
+    add('brute', scaled(Math.min(5, Math.floor(n / 2))));
     const spots = world.spotsAround(from, party.length, world.foeMap);
     party.slice(0, spots.length).forEach((kind, i) => this.addRaider(kind, spots[i], from));
     state.from = null;
-    state.next = world.tick + RAIDS.between * TICKS_PER_SECOND;
+    state.next = world.tick + this.pause;
     state.endsAt = world.tick + RAIDS.stay * TICKS_PER_SECOND;
     state.stolen = false;
   }

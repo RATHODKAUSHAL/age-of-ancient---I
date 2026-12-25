@@ -58,7 +58,9 @@ export class City {
     if (world.tick % TICKS_PER_SECOND === 0) {
       this.needs = this.reckon();
       const all = this.needs.reduce((sum, n) => sum + n.weight, 0);
-      const goal = (100 * this.needs.reduce((sum, n) => sum + n.weight * n.met, 0)) / all;
+      const mood = (100 * this.needs.reduce((sum, n) => sum + n.weight * n.met, 0)) / all;
+      // Nothing else matters to those who go hungry.
+      const goal = Math.min(100, (world.hungry ? mood * 0.4 : mood) + (world.progress.knows('festivals') ? 10 : 0));
       // Moods change slowly.
       const step = NEEDS.drift;
       state.happiness += Math.max(-step, Math.min(step, goal - state.happiness));
@@ -135,8 +137,8 @@ export class City {
       return;
     }
     if (state.nextRequest === null) state.nextRequest = world.tick + REQUESTS.first * TICKS_PER_SECOND;
-    if (world.tick < state.nextRequest || state.requests.length >= REQUESTS.most) return;
-    state.nextRequest = world.tick + REQUESTS.between * TICKS_PER_SECOND;
+    if (world.tick < state.nextRequest || state.requests.length >= REQUESTS.most + (world.progress.knows('sails') ? 1 : 0)) return;
+    state.nextRequest = world.tick + REQUESTS.between * (world.progress.knows('sails') ? 0.6 : 1) * TICKS_PER_SECOND;
     this.ask();
   }
 
@@ -155,7 +157,7 @@ export class City {
     const round = (v: number) => (v < 12 ? Math.max(2, Math.round(v)) : Math.round(v / 5) * 5);
     const amount = round(value / MARKET.worth[want]);
     const pays = gives[Math.floor(rng() * gives.length)];
-    const worth = amount * MARKET.worth[want] * (REQUESTS.generous + Math.min(REQUESTS.friendMost, state.friends[who] * REQUESTS.friend));
+    const worth = amount * MARKET.worth[want] * (REQUESTS.generous + Math.min(REQUESTS.friendMost, state.friends[who] * REQUESTS.friend)) * world.progress.rules.reward * (world.progress.knows('signs') ? 1.2 : 1);
     state.requests.push({ id: n + 1, who, want, amount, reward: { [pays]: Math.max(1, Math.round(worth / MARKET.worth[pays])) }, until: world.tick + REQUESTS.patience * TICKS_PER_SECOND });
   }
 
@@ -166,6 +168,7 @@ export class City {
     state.requests = state.requests.filter((q) => q !== r);
     state.answered++;
     state.friends[r.who]++;
+    world.progress.barter({ [r.want]: r.amount });
     world.receive(this.sealed(r.reward));
     world.notify(`${REQUESTERS[r.who].name} thanks you.`, 'good');
   }

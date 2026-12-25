@@ -1,3 +1,4 @@
+import type { Age } from '../sim/ages';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { type BuildingKind } from '../sim/defs';
@@ -494,7 +495,8 @@ function greatHouse(b: Builder, w: number, d: number, look: number) {
 }
 
 /** The seat of the village council: terraces, a pillared porch, and a pavilion on the roof. */
-function mainBuilding(b: Builder, w: number, d: number) {
+/** It grows with the village: a hall under reeds, an upper floor, gold and bulls, and at last four domed corner towers. */
+function mainBuilding(b: Builder, w: number, d: number, age: Age) {
   b.box('stone', w, 0.62, d, 0, -0.3, 0);
   b.box('brick', w - 0.5, 0.3, d - 0.5, 0, 0.32, 0);
   for (let i = 0; i < 4; i++) b.box('paving', 1.5, 0.155 * (4 - i), 0.2, 0, 0, d / 2 - 0.27 + i * 0.17);
@@ -525,15 +527,38 @@ function mainBuilding(b: Builder, w: number, d: number) {
   for (let i = 0; i < 5; i++) for (const s of [-1, 1]) b.put('plaster', slab(0.1, 0.2, 0.24).translate(s * (w / 2 - 0.42), y + 1.61, back + (i - 2) * d * 0.13));
   // The upper hall.
   const top = y + 1.5;
+  if (age === 1) {
+    b.gable('thatch', 'mudbrick', w - 1, d * 0.58, 0, top, back, 0.95, false, 0.2, 0.14);
+    for (const s of [-1, 1]) {
+      b.banner(s * (w / 2 - 0.55), y + 1.5, front, 1.1, s < 0 ? '#b8322a' : '#2f7f88');
+      b.pot(s * (w / 2 - 0.16), d / 2 - 0.16, 0.95, 0.32);
+      b.pot(s * (w / 2 - 0.95), d / 2 - 0.42, 1.2, 0.62);
+    }
+    return;
+  }
   b.box('brick', w * 0.52, 0.92, d * 0.4, 0, top, back);
   b.colorBox('#e0b04a', w * 0.525, 0.06, d * 0.405, 0, top + 0.78, back);
   for (const x of [-0.7, 0, 0.7]) b.opening('z', x, top + 0.2, back + d * 0.2 + 0.01, 0.3, 0.46);
   b.opening('x', -w * 0.26 - 0.01, top + 0.2, back, 0.34, 0.46);
   b.gable('roof', 'planks', w * 0.52, d * 0.42, 0, top + 0.92, back, 0.62, false, 0.24, 0.1);
+  if (age === 4) {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const [tx, tz] = [sx * (w / 2 - 0.62), back + sz * (d * 0.3 - 0.2)];
+      b.box('brick', 0.62, 0.8, 0.62, tx, top, tz);
+      b.colorBox('#e0b04a', 0.66, 0.06, 0.66, tx, top + 0.76, tz);
+      b.color('#2f7f88', new THREE.SphereGeometry(0.33, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(tx, top + 0.82, tz));
+      b.color('#e8b84c', new THREE.ConeGeometry(0.05, 0.3, 8).translate(tx, top + 1.28, tz));
+      b.opening('z', tx, top + 0.22, tz + 0.32, 0.22, 0.36);
+    }
+  }
   for (const s of [-1, 1]) {
     b.color('#e8b84c', new THREE.SphereGeometry(0.08, 10, 8).translate(s * (w * 0.26 + 0.2), top + 1.72, back));
     b.color('#e8b84c', new THREE.ConeGeometry(0.035, 0.26, 8).translate(s * (w * 0.26 + 0.2), top + 1.9, back));
     b.banner(s * (w / 2 - 0.55), y + 1.5, front, 1.25, s < 0 ? '#b8322a' : '#2f7f88');
+    b.pot(s * (w / 2 - 0.16), d / 2 - 0.16, 0.95, 0.32);
+    b.pot(s * (w / 2 - 0.95), d / 2 - 0.42, 1.2, 0.62);
+    b.plant(s * (w / 2 - 0.45), d / 2 - 0.42, 1.2, '#e8583c', 0.62);
+    if (age < 3) continue;
     // Humped bulls guard the steps, like those on the seals.
     const bx = s * 1.12;
     const bz = d / 2 - 0.28;
@@ -546,9 +571,6 @@ function mainBuilding(b: Builder, w: number, d: number) {
       for (const f of [-0.14, 0.12]) bull(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 6).translate(l * 0.07, 0.06, f));
       b.color('#5a4030', new THREE.ConeGeometry(0.018, 0.16, 6).rotateZ(-l * 0.5).translate(bx + l * 0.075, 0.96, bz + 0.22));
     }
-    b.pot(s * (w / 2 - 0.16), d / 2 - 0.16, 0.95, 0.32);
-    b.pot(s * (w / 2 - 0.95), d / 2 - 0.42, 1.2, 0.62);
-    b.plant(s * (w / 2 - 0.45), d / 2 - 0.42, 1.2, '#e8583c', 0.62);
   }
 }
 
@@ -660,7 +682,7 @@ function bridge(b: Builder, r: { x: number; w: number; d: number }) {
   }
 }
 
-export function buildModel(b: Building, materials: Materials): THREE.Group {
+export function buildModel(b: Building, materials: Materials, age: Age = 2): THREE.Group {
   const m = new Builder();
   const w = b.w - 0.3;
   const d = b.d - 0.3;
@@ -670,7 +692,7 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
     case 'house':
       [hut, brickHouse, courtyardHouse, greatHouse][b.level - 1](m, w, d, look);
       break;
-    case 'center': mainBuilding(m, w, d); break;
+    case 'center': mainBuilding(m, w, d, age); break;
     case 'guardhouse': armyHouse(m, w, d); break;
     case 'tower': tower(m, b.w, b.d, false); break;
     case 'woodTower': tower(m, b.w, b.d, true); break;

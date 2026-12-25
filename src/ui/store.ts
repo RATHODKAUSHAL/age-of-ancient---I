@@ -5,6 +5,8 @@ import { type BuildingKind, type BuildMenuName, START, type Stock } from '../sim
 import { type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
 import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
 import { type Channel, savedVolume } from '../audio/Sound';
+import type { Age, Difficulty, TechName } from '../sim/ages';
+import type { Progress, ProgressState } from '../sim/progress';
 import type { Need, Request } from '../sim/city';
 import type { Building, Caravan, Notice } from '../sim/world';
 
@@ -47,6 +49,20 @@ interface HudState {
   needs: Need[];
   requests: (Omit<Request, 'until'> & { seconds: number })[];
   copperTools: boolean;
+  age: Age;
+  difficulty: Difficulty;
+  /** What the next age asks for, and whether the village is ready for it. */
+  goal: Progress['goal'];
+  ripe: boolean;
+  traded: number;
+  answered: number;
+  most: number;
+  known: TechName[];
+  study: ProgressState['study'];
+  won: number | null;
+  agesOpen: boolean;
+  /** A page about something that happens once: a new age, victory, or the end. */
+  moment: 'age' | 'won' | 'lost' | null;
   seconds: number;
   fps: number;
   speed: number;
@@ -108,6 +124,18 @@ export const useHud = create<HudState>(() => ({
   needs: [],
   requests: [],
   copperTools: false,
+  age: 1,
+  difficulty: 'normal',
+  goal: { people: 1, happiness: 1, traded: 1 },
+  ripe: false,
+  traded: 0,
+  answered: 0,
+  most: 0,
+  known: [],
+  study: null,
+  won: null,
+  agesOpen: false,
+  moment: null,
   seconds: 0,
   fps: 0,
   speed: 1,

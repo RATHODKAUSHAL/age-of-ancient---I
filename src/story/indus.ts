@@ -121,6 +121,7 @@ export const TOPICS: Topic[] = [
       'Farming: at Kalibangan a field from before the great cities was found with furrows crossing at right angles. The fields in this game look like it.',
       'Goods: cotton cloth, beads, shell bangles, copper pots and seals were all made in Indus towns. A few threads of cotton dyed red with madder were found at Mohenjo-daro, stuck to a silver pot. Bead makers used carnelian and agate, which came from special places; here any stone will do.',
       'Streets: in Mohenjo-daro waste water ran from the houses into drains along the streets, mostly covered with bricks and with openings for cleaning. Seals did mark goods, but that a seal raised the price is our idea. So are the requests: Dilmun, Magan and Ur did trade with the Indus region, but what they asked for in words is lost.',
+      'Ages: people did live at Harappa in a village first, then a town, then a great city, but that took more than 700 years and nobody pressed a button. Things to learn: cube-shaped weights, bricks of 1 by 2 by 4, wells lined with wedge-shaped bricks, the potter\'s wheel and drills for hard stone are all known. That ships sailed to Oman with the monsoon winds is likely, but argued about. Flood banks, and by how much each thing helps, are our idea.',
       'Made up: the windmill. Nothing like it is known from the Indus cities. The great round granary and the temple are imagined too: no building has been found that was certainly a temple. Gold was used for jewellery, but it did not lie beside every village, and nobody paid with it.',
       'Made up: raiders and battles, all names and characters, how long things take, and what people said. Archaeologists have found no clear signs of a great war.',
     ],
@@ -128,6 +129,9 @@ export const TOPICS: Topic[] = [
 ];
 
 export const SOURCES: { title: string; url: string }[] = [
+  { title: 'Harappa.com: cubical weights', url: 'https://www.harappa.com/blog/cubical-weights' },
+  { title: 'Harappa.com: the wells of Mohenjo-daro', url: 'https://www.harappa.com/blog/mohenjo-daro-city-wells' },
+  { title: 'Harappa.com: the phases of Harappa', url: 'https://www.harappa.com/indus4/e1.html' },
   { title: 'J. M. Kenoyer, "Indus Civilization", Encyclopedia of Archaeology (2008)', url: 'https://southasiaoutreach.wisc.edu/wp-content/uploads/sites/757/2015/02/Kenoyer2008_Indus-Civilization.pdf' },
   { title: 'Wikipedia: Indus Valley Civilisation', url: 'https://en.wikipedia.org/wiki/Indus_Valley_Civilisation' },
   { title: 'Wikipedia: Mohenjo-daro', url: 'https://en.wikipedia.org/wiki/Mohenjo-daro' },

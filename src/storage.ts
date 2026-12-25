@@ -1,3 +1,4 @@
+import { DIFFICULTIES, type Difficulty } from './sim/ages';
 import { SITE_IDS, type SiteId } from './sim/sites';
 import type { WorldSave } from './sim/world';
 
@@ -93,12 +94,15 @@ export function setAsideSave(place: Place) {
   }
 }
 
-export type Setting = 'sound' | 'tutorial' | 'effects' | 'music' | 'track' | 'story' | 'fps' | 'place' | 'day' | 'weather' | 'graphics';
+export type Setting = 'sound' | 'tutorial' | 'effects' | 'music' | 'track' | 'story' | 'fps' | 'place' | 'day' | 'weather' | 'graphics' | 'difficulty';
 
 /** How much work the computer may put into the picture. */
 export type Graphics = 'low' | 'medium' | 'high';
 export const GRAPHICS: Graphics[] = ['low', 'medium', 'high'];
 export const savedGraphics = (): Graphics => GRAPHICS.find((g) => g === readSetting('graphics')) ?? 'medium';
+
+/** Chosen for the next new village. */
+export const savedDifficulty = (): Difficulty => (Object.keys(DIFFICULTIES) as Difficulty[]).find((d) => d === readSetting('difficulty')) ?? 'normal';
 
 export function readSetting(name: Setting): string | null {
   try {

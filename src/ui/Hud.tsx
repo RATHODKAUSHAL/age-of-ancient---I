@@ -7,8 +7,10 @@ import {
 } from '../sim/defs';
 import { SITES } from '../story/sites';
 import { LESSONS } from '../tutorial';
+import { ageOf, AGES, HOUSE_AGE } from '../sim/ages';
+import { AgeButton, AgesWindow, MomentPage } from './Ages';
 import { Mood, Needs, Requests } from './City';
-import { iconUrl, menuIconUrl, peopleIconUrl, skyIconUrl } from './icons';
+import { anyIconUrl, iconUrl, menuIconUrl, peopleIconUrl, skyIconUrl } from './icons';
 import { MainMenu } from './MainMenu';
 import { Market } from './Market';
 import { Minimap } from './Minimap';
@@ -26,7 +28,7 @@ function Icon({ resource }: { resource: Resource }) {
 /** The parts of a price the village cannot pay, such as "wood,stone". */
 const missing = (stock: Stock, cost: Cost) => shortOf(stock, cost).join();
 
-function Price({ cost, short }: { cost: Cost; short: string }) {
+export function Price({ cost, short }: { cost: Cost; short: string }) {
   return (
     <span className="price">
       {RESOURCES.filter((r) => cost[r]).map((r) => (
@@ -78,7 +80,9 @@ export function Hud({ game, onRestart, onLeave }: { game: Game; onRestart: () =>
       </div>
       <MarketWindow game={game} />
       <TrainBar game={game} />
+      <AgesWindow game={game} />
       <StoryPage game={game} />
+      <MomentPage game={game} onRestart={onRestart} onLeave={onLeave} />
       <MainMenu game={game} onRestart={onRestart} onLeave={onLeave} />
     </div>
   );
@@ -98,6 +102,7 @@ function Badge({ game }: { game: Game }) {
           {guards > 0 && <button className="small" onClick={() => game.selectGuards()}>{guards} {guards === 1 ? 'soldier' : 'soldiers'} <kbd>G</kbd></button>}
         </div>
       </div>
+      <AgeButton />
     </header>
   );
 }
@@ -200,7 +205,7 @@ function Goals() {
   const won = goals.length > 0 && goals.every((g) => g.done);
   return (
     <aside className="goals">
-      <h2>{won ? 'Your village is now a city' : `${place === 'valley' ? 'Goals' : 'Objectives'}: ${goals.filter((g) => g.done).length} of ${goals.length}`}</h2>
+      <h2>{won ? 'You reached every goal' : `${place === 'valley' ? 'Goals' : 'Objectives'}: ${goals.filter((g) => g.done).length} of ${goals.length}`}</h2>
       <ul>
         {(won ? goals : goals.filter((g) => !g.done).slice(0, 4)).map((g) => (
           <li key={g.text} className={g.done ? 'done' : ''}><span aria-hidden>{g.done ? '✓' : '○'}</span> {g.text}</li>
@@ -295,12 +300,13 @@ function Card({ game, kind, hotkey, hint }: { game: Game; kind: BuildingKind; ho
   const def = BUILDINGS[kind];
   const short = useHud((s) => missing(s.stock, def.cost));
   const active = useHud((s) => s.placing === kind);
+  const locked = useHud((s) => s.age < ageOf(kind));
   return (
-    <button className={hint ? 'card hint' : 'card'} aria-pressed={active} disabled={!!short} onClick={() => game.startPlacing(kind)}>
+    <button className={hint ? 'card hint' : locked ? 'card locked' : 'card'} aria-pressed={active} disabled={!!short || locked} onClick={() => game.startPlacing(kind)}>
       <img src={game.thumbnails[kind]} alt="" />
       <span className="name">{def.name}</span>
       <kbd>{hotkey}</kbd>
-      <Price cost={def.cost} short={short} />
+      {locked ? <span className="price"><img className="icon" src={anyIconUrl('learn-locked')} alt="" />Needs: {AGES[ageOf(kind)].name}</span> : <Price cost={def.cost} short={short} />}
       <small>{def.about}</small>
     </button>
   );
@@ -346,12 +352,13 @@ function TrainButton(props: { kind: FighterKind; cost: Cost; time: number; count
 }
 
 function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
-  const { people, housing, copperTools, caravan } = useHudFields('people', 'housing', 'copperTools', 'caravan');
+  const { people, housing, copperTools, caravan, age } = useHudFields('people', 'housing', 'copperTools', 'caravan', 'age');
   const { building: b, workers, hasWater, floodZone } = info;
   const def = BUILDINGS[b.kind];
   const ready = b.progress >= 1;
   const name = b.kind === 'house' ? HOUSES[b.level].name : def.name;
   const next = b.kind === 'house' && b.level < 4 ? HOUSES[(b.level + 1) as HouseLevel] : null;
+  const nextAge = next ? HOUSE_AGE[(b.level + 1) as HouseLevel] : 1;
   const crop = CROPS[b.kind];
   const lines: string[] = [];
   if (!ready) lines.push(`Under construction: ${Math.floor(b.progress * 100)}%`);
@@ -387,8 +394,8 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
         {ready && b.kind === 'tradingYard' && caravan?.phase === 'trading' && <Offers game={game} />}
         {ready && !!b.herd && <Action onClick={() => game.slaughter()}>Take one for <Icon resource="meat" />{HERD.meat}</Action>}
         {ready && next && b.upgrading === null && (
-          <Action onClick={() => game.upgrade()} cost={next.cost} hotkey="U" disabled={!hasWater}>
-            {hasWater ? `Rebuild as ${next.name.toLowerCase()}` : 'Needs a well nearby'}
+          <Action onClick={() => game.upgrade()} cost={next.cost} hotkey="U" disabled={!hasWater || nextAge > age}>
+            {nextAge > age ? `${next.name}: needs the age ${AGES[nextAge].name}` : hasWater ? `Rebuild as ${next.name.toLowerCase()}` : 'Needs a well nearby'}
           </Action>
         )}
         <Action onClick={() => game.demolish()}>{ready ? 'Tear down' : 'Cancel and refund'}</Action>

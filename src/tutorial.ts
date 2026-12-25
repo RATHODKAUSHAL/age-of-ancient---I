@@ -8,6 +8,8 @@ export interface Scene {
   selectedVillagers: number;
   /** How far the player has moved or zoomed the camera since the lessons began. */
   looked: number;
+  /** Whether the window with the ages is open. */
+  agesOpen: boolean;
 }
 
 export interface Lesson {
@@ -60,6 +62,11 @@ export const LESSONS: Lesson[] = [
     text: 'Click the main building, then the villager symbol above it. It costs 10 food. Tap again for more, as long as there are homes.',
     // The village begins with six, and a new one arrives in under a second.
     done: ({ world }) => world.units.length > 6 || [...world.buildings.values()].some((b) => b.queue > 0),
+  },
+  {
+    title: 'Look ahead',
+    text: 'With enough people, happiness and trade, your village becomes a town, then a city. Each age brings new buildings and things to learn. Click the bar under the village name, or press C.',
+    done: (s) => s.agesOpen,
   },
   {
     title: 'You are ready',

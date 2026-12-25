@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { DIFFICULTIES, type Difficulty } from '../sim/ages';
 import { YEAR } from '../sim/defs';
 import { TICKS_PER_SECOND } from '../sim/world';
 import { ROUTES, SITES } from '../story/sites';
-import { type Place, PLACES, readSetting, villages } from '../storage';
+import { type Place, PLACES, readSetting, savedDifficulty, villages, writeSetting } from '../storage';
 import { iconUrl, peopleIconUrl } from './icons';
 import type { Resource } from '../sim/defs';
 import { IndusMap, type MapView } from './IndusMap';
@@ -15,7 +16,7 @@ import { type MenuPage, useHud } from './store';
 const VALLEY = {
   name: 'Open valley', line: 'A village of your own', age: 'About 2600 BCE',
   intro: ['Six people, a wide river and nobody to tell you what to do. A short tutorial shows the first steps.', 'This is the best place to begin.'],
-  objectives: ['Plant a farm by the river', 'Raise a courtyard house', 'Beat a raid', 'Build the Great Bath'],
+  objectives: ['Plant a farm by the river', 'Raise a courtyard house', 'Become a town, then a city', 'Build the Great Bath'],
   hint: 'The land is made up. If you start again, you get a new one.',
 };
 const LINKS: [MenuPage, string][] = [['indus', 'The Indus civilisation'], ['settings', 'Settings'], ['controls', 'Controls'], ['music', 'Music'], ['developer', 'About the developer']];
@@ -87,16 +88,22 @@ export function StartScreen({ onPlay }: { onPlay: (place: Place, fresh: boolean)
               <p className="saved"><img className="icon" src={peopleIconUrl('villager')} alt="" />Your village: {saved.people} people, year {Math.floor(saved.tick / TICKS_PER_SECOND / YEAR) + 1}</p>
             )}
             {asking ? (
+              <>
+              <DifficultyChoice />
               <div className="row">
                 <span>Give up the old village?</span>
                 <button onClick={() => onPlay(place, true)}>Start again</button>
                 <button onClick={() => setAsking(false)}>Keep it</button>
               </div>
+              </>
             ) : (
+              <>
+              {!saved && <DifficultyChoice />}
               <div className="row">
                 <button className="main begin" onClick={() => onPlay(place, !saved)}>{saved ? 'Continue' : 'Begin'}</button>
                 {saved && <button onClick={() => setAsking(true)}>Start again</button>}
               </div>
+              </>
             )}
           </section>
         </>
@@ -122,6 +129,25 @@ export function StartScreen({ onPlay }: { onPlay: (place: Place, fresh: boolean)
       {reading && site && <History site={site} onClose={() => setReading(false)} />}
       {menu && <MainMenu game={null} />}
     </main>
+  );
+}
+
+/** How hard a new village will be. */
+function DifficultyChoice() {
+  const [chosen, setChosen] = useState(savedDifficulty);
+  return (
+    <div className="difficulty">
+      <h3 id="difficulty">Difficulty</h3>
+      <div className="row" role="group" aria-labelledby="difficulty">
+        {(Object.keys(DIFFICULTIES) as Difficulty[]).map((d) => (
+          <button key={d} className="small" aria-pressed={chosen === d} onClick={() => {
+            writeSetting('difficulty', d);
+            setChosen(d);
+          }}>{DIFFICULTIES[d].name}</button>
+        ))}
+      </div>
+      <p>{DIFFICULTIES[chosen].about}</p>
+    </div>
   );
 }
 

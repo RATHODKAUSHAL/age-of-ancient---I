@@ -8,6 +8,8 @@ import {
   CORE_OFFSET, FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt, inCore, moveToBigMap, onPeak, type Peak } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
 import { City, type CityState, newCity } from './city';
+import { type Difficulty, DIFFICULTIES, type TechName } from './ages';
+import { newProgress, Progress, type ProgressState } from './progress';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
 import { createRng } from './rng';
 import { growthAt } from './climate';
@@ -158,6 +160,8 @@ export type Command =
   | { type: 'rule'; id: number; rule: SellRule | null }
   | { type: 'slaughter'; id: number }
   | { type: 'answer'; id: number }
+  | { type: 'advance' }
+  | { type: 'study'; name: TechName }
   | { type: 'attack'; unitIds: number[]; id: number }
   | { type: 'draft'; id: number; kind: GuardKind }
   | { type: 'raids'; on: boolean };
@@ -192,6 +196,8 @@ export interface WorldSave {
   pending: Command[];
   /** Missing in saves from before people had needs. */
   city?: CityState;
+  /** Missing in saves from before there were ages. */
+  progress?: ProgressState;
   /** Missing in saves from before there were raids. */
   raids?: RaidState;
 }
@@ -206,6 +212,7 @@ export class World {
   readonly raids = new Raids(this);
   readonly wildlife = new Wildlife(this);
   readonly city = new City(this);
+  readonly progress = new Progress(this);
   readonly units: Unit[] = [];
   readonly buildings = new Map<number, Building>();
   readonly nodes = new Map<number, ResourceNode>();
@@ -239,6 +246,7 @@ export class World {
     villagers = 6,
     saved?: WorldSave,
     site?: SiteId,
+    difficulty: Difficulty = 'normal',
   ) {
     this.site = saved ? saved.site : site;
     const land = this.site ? LANDS[this.site] : VALLEY;
@@ -262,7 +270,10 @@ export class World {
       this.restore(saved);
       return;
     }
+    this.progress.state = newProgress(difficulty);
+    this.raids.state.next = Math.round(RAIDS.first * DIFFICULTIES[difficulty].peace) * TICKS_PER_SECOND;
     this.receive(land.extra);
+    this.receive(DIFFICULTIES[difficulty].extra);
     const { x, z } = this.map.spawn;
     for (const [kind, dx, dz] of [['center', -2, -4], ['house', -6, -1], ['house', 4, -4]] as const) {
       this.raise(kind, Math.floor(x) + dx, Math.floor(z) + dz);
@@ -301,6 +312,7 @@ export class World {
       pending: this.pending,
       raids: this.raids.state,
       city: this.city.state,
+      progress: this.progress.state,
     });
   }
 
@@ -319,6 +331,7 @@ export class World {
     this.caravan = s.caravan;
     this.notices.push(...s.notices);
     this.pending = s.pending;
+    this.progress.state = s.progress ? { ...newProgress(), ...s.progress } : Progress.guess(s.buildings, s.trades);
     if (s.city) this.city.state = { ...newCity(), ...s.city };
     if (s.raids) this.raids.state = s.raids;
     // An older village gets time to prepare before its first raid.
@@ -491,6 +504,7 @@ export class World {
     this.runTrade();
     this.runYear();
     this.city.step();
+    this.progress.step();
   }
 
   private apply(command: Command): void {
@@ -518,6 +532,14 @@ export class World {
     if (command.type === 'rule') {
       const b = this.buildings.get(command.id);
       if (b?.kind === 'market') b.rule = command.rule;
+      return;
+    }
+    if (command.type === 'advance') {
+      this.progress.advance();
+      return;
+    }
+    if (command.type === 'study') {
+      this.progress.study(command.name);
       return;
     }
     if (command.type === 'answer') {
@@ -563,7 +585,7 @@ export class World {
     if (command.type === 'build') {
       const { kind, x, z } = command;
       const builders = units.filter((u) => u.kind === 'villager');
-      if (!builders.length || this.placementProblem(kind, x, z) || !this.pay(BUILDINGS[kind].cost)) return;
+      if (!builders.length || !this.progress.canBuild(kind) || this.placementProblem(kind, x, z) || !this.pay(BUILDINGS[kind].cost)) return;
       for (const o of [...this.buildings.values()]) if (this.replaces(kind, o) && o.x === x && o.z === z) this.removeBuilding(o);
       const b = this.addBuilding(kind, x, z);
       // Someone already busy on a site finishes it first, then moves on to this one.
@@ -851,10 +873,21 @@ export class World {
     return false;
   }
 
+  /** How much one person carries. */
+  get armful(): number {
+    return this.progress.knows('baskets') ? CARRY * 1.5 : CARRY;
+  }
+
+  /** What one flood does to a building. */
+  private get floodDamage(): number {
+    return FLOOD.damage * (this.progress.knows('banks') ? 0.5 : 1);
+  }
+
   hasWater(b: Building): boolean {
+    const reach = this.progress.knows('wells') ? WATER_REACH * 1.5 : WATER_REACH;
     if (this.nearestRiver(b) <= WATER_REACH + 3.6) return true;
     for (const w of this.buildings.values()) {
-      if (w.kind === 'well' && w.progress >= 1 && distanceTo(b, w.x + 0.5, w.z + 0.5) <= WATER_REACH) return true;
+      if (w.kind === 'well' && w.progress >= 1 && distanceTo(b, w.x + 0.5, w.z + 0.5) <= reach) return true;
     }
     return false;
   }
@@ -1122,6 +1155,7 @@ export class World {
 
   private upgrade(b: Building): void {
     if (b.kind !== 'house' || b.progress < 1 || b.level === 4 || b.upgrading !== null) return;
+    if (!this.progress.canRaise((b.level + 1) as HouseLevel)) return;
     if (this.hasWater(b) && this.pay(HOUSES[(b.level + 1) as HouseLevel].cost)) b.upgrading = 0;
   }
 
@@ -1146,7 +1180,7 @@ export class World {
       if (b.crop?.stage === 'grow' && !this.underWater(b)) {
         const { grow, food } = CROPS[b.kind]!;
         const mill = mills.some((m) => distanceTo(b, m.x + 1, m.z + 1) <= WINDMILL.reach);
-        b.crop.progress += ((b.fertile ? FERTILE_BONUS : 1) * (mill ? WINDMILL.bonus : 1) * weather) / (grow * TICKS_PER_SECOND);
+        b.crop.progress += ((b.fertile ? FERTILE_BONUS : 1) * (mill ? WINDMILL.bonus : 1) * (this.progress.knows('furrows') ? 1.2 : 1) * weather) / (grow * TICKS_PER_SECOND);
         if (b.crop.progress >= 1) b.crop = { stage: 'ripe', progress: 0, food };
       }
       if (b.upgrading !== null) {
@@ -1180,7 +1214,7 @@ export class World {
     const drop = this.dropFor(give, amount);
     // The price falls while the sale goes on, so the middle of the fall counts.
     const price = MARKET.worth[give] * (1 - (this.glut[give] + drop) / 2);
-    return Math.floor((amount * price * (1 - MARKET.fee)) / MARKET.worth[get] + 1e-9);
+    return Math.floor((amount * price * (1 - (this.progress.knows('weights') ? 0.05 : MARKET.fee))) / MARKET.worth[get] + 1e-9);
   }
 
   private dropFor(give: Resource, amount: number): number {
@@ -1230,7 +1264,7 @@ export class World {
       }
     } else if (distanceTo({ ...c.exit, w: 0, d: 0 }, c.x, c.z) < 1 || ++c.tries > MAX_TRIES) {
       this.caravan = null;
-      this.nextVisit = this.tick + TRADE.between * TICKS_PER_SECOND;
+      this.nextVisit = this.tick + TRADE.between * (this.progress.knows('carts') ? 0.6 : 1) * TICKS_PER_SECOND;
     } else {
       this.follow(c, findPath(this.map, c, c.exit));
     }
@@ -1262,7 +1296,7 @@ export class World {
         const luck = 0.85 + rng() * 0.4;
         const goods: Cost = {};
         for (const r of RESOURCES) if (get[r]) goods[r] = Math.round(get[r] * luck);
-        return { give: { ...give }, get: goods, left: TRADE.deals };
+        return { give: { ...give }, get: goods, left: this.progress.knows('carts') ? 5 : TRADE.deals };
       }),
       exit,
       leaveAt: 0,
@@ -1297,6 +1331,7 @@ export class World {
     const c = this.caravan;
     const offer = c?.offers[index];
     if (c?.phase !== 'trading' || !offer || offer.left <= 0 || !this.pay(offer.give)) return;
+    this.progress.barter(offer.give);
     this.receive(this.city.sealed(offer.get));
     offer.left--;
     this.trades++;
@@ -1328,7 +1363,7 @@ export class World {
         b.fertile = wet && b.progress >= 1;
         if (b.fertile) farms++;
       } else if (wet && !BUILDINGS[b.kind].floodproof && b.progress >= 1) {
-        b.hp -= FLOOD.damage;
+        b.hp -= this.floodDamage;
         if (b.hp <= 0 && this.isLastCenter(b)) b.hp = 5;
         if (b.hp > 0) hurt++;
         else {
@@ -1463,7 +1498,7 @@ export class World {
       u.task = { type: 'gather', id: node.id, kind: node.kind, x: node.x, z: node.z };
     }
     const { resource, rate } = NODES[node.kind];
-    if (u.carry?.resource === resource && u.carry.amount >= CARRY) {
+    if (u.carry?.resource === resource && u.carry.amount >= this.armful) {
       this.goHome(u);
       return;
     }
@@ -1492,7 +1527,7 @@ export class World {
     const crop = b.crop!;
     const { sow } = CROPS[b.kind]!;
     // Take home what is in the basket once it is full or the field is bare.
-    if (u.carry && (u.carry.amount >= CARRY || crop.stage !== 'ripe')) {
+    if (u.carry && (u.carry.amount >= this.armful || crop.stage !== 'ripe')) {
       this.goHome(u);
       return;
     }
@@ -1553,7 +1588,7 @@ export class World {
       return;
     }
     if (!this.atWork(u, b, false)) return;
-    let speed = 1;
+    let speed = this.progress.skill(b.kind);
     if (b.herd !== undefined) {
       if (!b.herd) {
         // The last animal was taken. A neighbour lends a cow, in time.
