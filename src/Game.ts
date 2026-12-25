@@ -8,17 +8,23 @@ import { CaravanView } from './render/CaravanView';
 import { MinimapView } from './render/MinimapView';
 import { Mountains } from './render/Mountains';
 import { NodeView } from './render/NodeView';
+import { OxenView } from './render/OxenView';
 import { Ground, Meadow } from './render/scenery';
+import { Sky } from './render/Sky';
 import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
-import { ANIMALS, BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isWall, type GuardKind, type NodeKind, NODES, RECIPES, type Resource } from './sim/defs';
+import { ANIMALS, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isWall, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
+import { hourOf, seasonAt } from './sim/climate';
 import { CORE_OFFSET, Terrain } from './sim/map';
-import { readSetting, type SavedGame, writeSave, writeSetting } from './storage';
-import { distanceTo, isField, TICKS_PER_SECOND, type Unit, type WorkTarget, World } from './sim/world';
+import type { SiteId } from './sim/sites';
+import { catchOf } from './sim/wildlife';
+import { type SavedGame, writeSave, writeSetting } from './storage';
+import { distanceTo, isField, TICKS_PER_SECOND, type SellRule, type Unit, type WorkTarget, World } from './sim/world';
 import { CHAPTERS } from './story/chapters';
+import { SITES } from './story/sites';
 import { iconUrl } from './ui/icons';
 import { Tutorial } from './tutorial';
-import { type MenuPage, pushHudState, useHud } from './ui/store';
+import { type MenuPage, preferences, pushHudState, useHud } from './ui/store';
 
 const TICK = 1 / TICKS_PER_SECOND;
 const DRAG_THRESHOLD = 5;
@@ -28,15 +34,17 @@ const AUTOSAVE_SECONDS = 15;
 /** Quiet time between two chapters of the story. */
 const CHAPTER_GAP = 15;
 const NOBODY = new Set<number>();
+/** Stands in for the man who drives the traders' cart. He is only drawn. */
+const DRIVER = 999_999;
 export const SPEEDS = [0, 1, 2, 4];
 
 type Target = { type: WorkTarget; id: number };
 const GATHERING: Record<NodeKind, string> = {
-  tree: 'Cutting wood', bush: 'Picking jujube', stone: 'Breaking stone', clay: 'Digging clay', copper: 'Mining copper',
+  tree: 'Cutting wood', bush: 'Picking jujube', stone: 'Breaking stone', clay: 'Digging clay', copper: 'Mining copper', gold: 'Mining gold',
 };
 const STROKES: Record<ToolKind, Effect> = {
   axe: 'chop', pick: 'pick', shovel: 'dig', hoe: 'dig', hammer: 'hammer', basket: 'rustle',
-  spear: 'throw', sword: 'clash', bow: 'throw', sling: 'throw', knife: 'clash', club: 'clash',
+  spear: 'throw', sword: 'clash', bow: 'throw', sling: 'throw', knife: 'clash', club: 'clash', sickle: 'rustle',
 };
 interface Pixel {
   x: number;
@@ -49,6 +57,8 @@ export interface GameOptions {
   /** Continue this game instead of starting a new one. */
   saved: SavedGame | null;
   autosave: boolean;
+  /** Which known place this village stands at. Missing for the open valley. */
+  site?: SiteId;
 }
 
 /** Joins the simulation, the renderer and the player's input. */
@@ -76,7 +86,8 @@ export class Game {
   private meadow: Meadow;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private sun = new THREE.DirectionalLight('#fff0d4', 2.6);
+  private sky: Sky;
+  private oxen: OxenView;
   private ground: Ground;
   private view: UnitView;
   private raiderView: UnitView;
@@ -118,7 +129,7 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
-    this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers);
+    this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers, undefined, options.site);
     this.reached = new Set(options.saved?.goals);
     this.rig = new CameraRig(this.world.map.size);
     this.minimap = new MinimapView(this.world, this.rig);
@@ -126,11 +137,9 @@ export class Game {
     this.told = new Set(options.saved ? (options.saved.story ?? CHAPTERS.filter((c) => c.when(this.world)).map((c) => c.id)) : []);
 
     this.scene.background = new THREE.Color('#4a4029');
-    this.scene.add(new THREE.HemisphereLight('#dfeaf2', '#8a7350', 1.5));
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sun, this.sun.target);
+    this.sky = new Sky(this.world.seed);
+    this.sky.onThunder = () => this.sound.play('thunder');
+    this.scene.fog = this.sky.fog;
 
     this.ground = new Ground(this.world.map);
     this.view = new UnitView(MAX_UNITS, this.ground, true);
@@ -144,6 +153,8 @@ export class Game {
     const stroke: UnitView['onStroke'] = (u, tool) => this.sound.play(tool ? STROKES[tool] : 'dig', this.placeOf(u.x, u.z));
     this.view.onStroke = stroke;
     this.raiderView.onStroke = stroke;
+    this.view.stageOf = (id) => this.world.buildings.get(id)?.crop?.stage;
+    this.oxen = new OxenView(this.ground);
     this.nodes.onFall = (n) => this.sound.play('fall', this.placeOf(n.x, n.z));
     this.tutorial = new Tutorial(options.autosave && !options.saved);
     this.heard.notice = this.world.notices.at(-1)?.id ?? 0;
@@ -160,6 +171,8 @@ export class Game {
     );
     this.marker.visible = false;
     this.scene.add(
+      this.sky.group,
+      this.oxen.group,
       this.ground.group,
       new Mountains(this.world.map, this.ground).group,
       this.meadow.group,
@@ -191,10 +204,10 @@ export class Game {
     }
     else this.goHome();
     this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
-    useHud.setState({
-      muted: this.sound.muted, volumes: { ...this.sound.volumes }, track: this.sound.track,
-      storyOn: readSetting('story') !== 'off', showFps: readSetting('fps') === 'on', menu: null, chapter: null, told: [...this.told],
-    });
+    const choices = preferences();
+    this.sky.dayAndNight = choices.dayAndNight;
+    this.sky.weather = choices.weather;
+    useHud.setState({ ...choices, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.bindInput();
     this.pushHud();
@@ -218,7 +231,8 @@ export class Game {
     this.raiderView.dispose();
     this.animals.dispose();
     this.sound.dispose();
-    this.sun.dispose();
+    this.oxen.dispose();
+    this.sky.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.box.remove();
@@ -235,7 +249,10 @@ export class Game {
     this.saveTimer = 0;
     if (!this.options.autosave || this.world.tick === this.savedTick) return;
     const { x, z } = this.rig.target;
-    const ok = writeSave({ world: this.world.save(), goals: [...this.reached], camera: { x, z }, story: [...this.told] });
+    const ok = writeSave(
+      { world: this.world.save(), goals: [...this.reached], camera: { x, z }, story: [...this.told] },
+      { people: this.world.units.length, tick: this.world.tick, at: Date.now(), done: [...this.reached] },
+    );
     if (ok) this.savedTick = this.world.tick;
     useHud.setState({ saving: ok ? 'on' : 'failed' });
   }
@@ -264,6 +281,18 @@ export class Game {
   setShowFps(on: boolean) {
     writeSetting('fps', on ? 'on' : 'off');
     useHud.setState({ showFps: on });
+  }
+
+  setDayAndNight(on: boolean) {
+    writeSetting('day', on ? 'on' : 'off');
+    this.sky.dayAndNight = on;
+    useHud.setState({ dayAndNight: on });
+  }
+
+  setWeather(on: boolean) {
+    writeSetting('weather', on ? 'on' : 'off');
+    this.sky.weather = on;
+    useHud.setState({ weather: on });
   }
 
   /** The game waits while the menu or a chapter is open. */
@@ -359,6 +388,38 @@ export class Game {
 
   trade(offer: number) {
     this.world.issue({ type: 'trade', offer });
+  }
+
+  /** What the market gives for some goods right now. */
+  quote(give: Resource, get: Resource, amount: number): number {
+    return this.world.quote(give, get, amount);
+  }
+
+  sell(give: Resource, get: Resource, amount: number) {
+    this.world.issue({ type: 'sell', give, get, amount });
+    this.sound.play('coins');
+  }
+
+  setRule(rule: SellRule | null) {
+    if (this.inspected?.type === 'building') this.world.issue({ type: 'rule', id: this.inspected.id, rule });
+    this.sound.play('click');
+  }
+
+  slaughter() {
+    if (this.inspected?.type === 'building') this.world.issue({ type: 'slaughter', id: this.inspected.id });
+  }
+
+  /** Choose nothing. */
+  clearSelection() {
+    this.selected.clear();
+    this.inspected = null;
+    this.pushHud();
+  }
+
+  /** Opens one group of buildings, or closes it. */
+  openCategory(category: BuildMenuName | null) {
+    useHud.setState({ category });
+    this.sound.play('click');
   }
 
   /** Show the trading yard and what the visitors offer. */
@@ -490,24 +551,25 @@ export class Game {
     // Nothing moves while the game is paused.
     const moving = speed ? dt : 0;
     const { window } = this.rig;
+    this.sky.update(this.world.seconds, dt, moving, this.rig);
     this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera, window);
-    this.raiderView.update(this.world.raids.state.raiders, NOBODY, alpha, moving, this.rig.camera, window);
+    this.caravan.update(this.world.caravan, alpha, moving);
+    this.raiderView.update([...this.world.raids.state.raiders, ...this.driver()], NOBODY, alpha, moving, this.rig.camera, window);
+    this.oxen.update(this.world, this.view, this.caravan.place, moving, window);
     this.animals.update(this.world.wildlife.animals, alpha, moving, window);
     this.meadow.update(this.world.buildings, window);
     this.ground.flow(moving, this.world.flood);
-    this.sound.ambience(dt, this.water);
+    this.sound.ambience(dt, this.water, speed ? this.sky.wet : 0, this.sky.night);
     this.looked += this.lastView.distanceTo(this.lastView.clone().set(this.rig.target.x, this.rig.zoomed, this.rig.target.z));
     this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
     this.shotView.update(this.world.raids.shots, dt);
     this.nodes.update(moving, window);
-    this.buildings.update();
-    this.caravan.update(this.world.caravan, this.accumulator / TICK, dt);
+    this.buildings.update(moving, this.sky.night, 0.5 + this.sky.wet * 0.5);
     this.ground.setFlood(this.world.flood);
     this.updateGhost();
     this.updateOutline();
     this.updateTag();
     this.updateTrainBar();
-    this.updateSun();
     this.markerAge += dt;
     this.marker.visible = this.markerAge < MARKER_SECONDS;
     const t = this.markerAge / MARKER_SECONDS;
@@ -532,6 +594,22 @@ export class Game {
       this.hudTimer = 0;
       this.pushHud();
     }
+  }
+
+  private driver(): Unit[] {
+    const cart = this.caravan.place;
+    if (!cart) return [];
+    // He walks beside the oxen.
+    const at = (dx: number, dz: number) => ({
+      x: cart.x + Math.cos(cart.facing) * dx + Math.sin(cart.facing) * dz,
+      z: cart.z - Math.sin(cart.facing) * dx + Math.cos(cart.facing) * dz,
+    });
+    const { x, z } = at(0.72, 0.9);
+    const path = this.world.caravan?.path.length ? [at(0.72, 3)] : [];
+    return [{
+      id: DRIVER, kind: 'villager', x, z, prevX: x, prevZ: z, path, repaths: 0, nextRepathTick: 0, closest: 0, stalled: 0, hp: 30, cooldown: 0,
+      post: { x, z }, task: { type: path.length ? 'move' : 'idle' }, dropId: null, carry: null, work: 0, tries: 0, spot: -1, working: false, focus: null,
+    }];
   }
 
   /** The tile a building of this kind would start on if centred under the pointer. */
@@ -559,7 +637,7 @@ export class Game {
       const count = spots.filter((s) => s.ok).length;
       const [[resource, each]] = Object.entries(BUILDINGS[placing].cost) as [Resource, number][];
       const price = count * each;
-      note = `${count} ${count === 1 ? 'block' : 'blocks'}: ${price} ${resource}${price > world.stock[resource] ? ', more than you have' : ''}`;
+      note = `${count} ${count === 1 ? 'block' : 'blocks'}: ${price} ${resource}${shortOf(world.stock, { [resource]: price }).length ? ', more than you have' : ''}`;
     }
     if (!note && !BUILDINGS[this.placing].floodproof && this.world.inFloodZone({ ...tile, w, d })) {
       note = isField(this.placing) ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
@@ -603,7 +681,7 @@ export class Game {
         what = { resource: NODES[n.kind].resource, amount: n.amount };
       } else if (type === 'animal') {
         const a = world.wildlife.animals.get(id)!;
-        what = { resource: 'food', amount: a.amount, warning: !a.dead && ANIMALS[a.kind].damage ? 'Fights back: send 3 or more' : undefined };
+        what = { resource: catchOf(a.kind), amount: a.amount, warning: !a.dead && ANIMALS[a.kind].damage ? 'Fights back: send 3 or more' : undefined };
       } else {
         const crop = world.buildings.get(id)?.crop;
         if (crop?.stage === 'ripe') what = { resource: 'food', amount: crop.food };
@@ -649,21 +727,6 @@ export class Game {
     return b ? this.buildings.bounds(b, box) : null;
   }
 
-  /** Keep shadows sharp by covering only the area around the view. */
-  private updateSun() {
-    const { target } = this.rig;
-    const reach = this.rig.reach * Math.max(1, this.rig.camera.aspect * 0.75) + 6;
-    const shadow = this.sun.shadow.camera;
-    if (Math.abs(shadow.right - reach) > 0.5) {
-      shadow.left = shadow.bottom = -reach;
-      shadow.right = shadow.top = reach;
-      shadow.far = 180;
-      shadow.updateProjectionMatrix();
-    }
-    this.sun.target.position.set(Math.round(target.x), 0, Math.round(target.z));
-    this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(-46, 66, 12));
-  }
-
   private pushHud() {
     const { world } = this;
     for (const id of this.selected) if (!world.getUnit(id)) this.selected.delete(id);
@@ -691,6 +754,10 @@ export class Game {
         seconds: raids.next === null ? 0 : Math.max(0, Math.ceil((raids.next - world.tick) / TICKS_PER_SECOND)),
         raiders: raids.raiders.length,
       },
+      glut: { ...world.glut },
+      hour: Math.floor(hourOf(world.seconds) * 48) / 48,
+      season: seasonAt(world.seconds),
+      wet: Math.round(this.sky.wet * 4) / 4,
       hungry: world.hungry,
       copperTools: world.copperTools,
       seconds: Math.floor(world.seconds),
@@ -719,6 +786,7 @@ export class Game {
       if (met) this.reached.add(text);
       return { text, done: this.reached.has(text) };
     };
+    if (world.site) return SITES[world.site].objectives.map((o) => goal(o.text, o.met(world)));
     return [
       goal('Plant a farm by the river', world.has('farm')),
       goal('Stack 30 bricks', world.stock.bricks >= 30),
@@ -824,16 +892,24 @@ export class Game {
         e.preventDefault();
         if (!e.repeat) this.setSpeed(this.speed ? 0 : 1);
       } else if (/^Digit\d$/.test(e.code)) {
-        const menu: readonly BuildingKind[] = BUILD_MENUS[e.shiftKey ? 'defence' : 'village'];
-        const kind = menu[(Number(e.code[5]) + 9) % 10];
-        if (kind) this.startPlacing(kind);
+        // With a group open, a number picks a building from it. Otherwise it opens a group.
+        const { category } = useHud.getState();
+        const i = (Number(e.code[5]) + 9) % 10;
+        if (category) {
+          const kind = (BUILD_MENUS[category] as readonly BuildingKind[])[i];
+          if (kind) this.startPlacing(kind);
+        } else {
+          const name = (Object.keys(BUILD_MENUS) as BuildMenuName[])[i];
+          if (name) this.openCategory(name);
+        }
       } else if (e.code === 'Escape') {
         if (this.placing) {
           this.stopPlacing();
           return;
         }
         if (!this.selected.size && !this.inspected) {
-          this.openMenu('story');
+          if (useHud.getState().category) this.openCategory(null);
+          else this.openMenu('story');
           return;
         }
         this.selected.clear();
@@ -1068,10 +1144,11 @@ function describe(units: Unit[], world: World): string {
       const stage = field?.crop?.stage;
       text = there && !u.working
         ? stage === 'grow' ? 'Waiting for the crop to grow' : 'Waiting for the flood to pass'
-        : stage === 'sow' ? 'Sowing' : stage === 'ripe' ? 'Harvesting' : 'Farming';
+        : u.ploughing ? 'Ploughing with oxen' : stage === 'sow' ? 'Sowing' : stage === 'ripe' ? 'Harvesting' : 'Farming';
     } else if (task.type === 'craft') {
       const shop = world.buildings.get(task.id);
-      text = !u.working && !u.path.length ? 'Waiting for materials' : ((shop && RECIPES[shop.kind]?.doing) ?? 'Working');
+      if (shop?.kind === 'market') text = !u.working && !u.path.length ? 'Waiting for goods to sell' : 'Selling at the market';
+      else text = !u.working && !u.path.length ? 'Waiting for materials' : ((shop && RECIPES[shop.kind]?.doing) ?? 'Working');
     }
     else if (task.type === 'build') text = 'Building';
     counts.set(text, (counts.get(text) ?? 0) + 1);

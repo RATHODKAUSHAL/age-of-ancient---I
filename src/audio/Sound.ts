@@ -2,7 +2,7 @@ import type { AnimalKind } from '../sim/defs';
 import { type Setting, readSetting, writeSetting } from '../storage';
 import { Music, TRACKS, TRACK_SETTING, type TrackName } from './Music';
 
-export type Effect = 'chop' | 'pick' | 'dig' | 'rustle' | 'hammer' | 'throw' | 'clash' | 'fall' | 'click' | 'place' | 'good' | 'bad' | 'info' | 'horn' | 'traders';
+export type Effect = 'chop' | 'pick' | 'dig' | 'rustle' | 'hammer' | 'throw' | 'clash' | 'fall' | 'click' | 'place' | 'good' | 'bad' | 'info' | 'horn' | 'traders' | 'coins' | 'thunder';
 
 /** Where a sound comes from: -1 left to 1 right, and 0 far to 1 near. */
 export interface Place {
@@ -16,7 +16,7 @@ const GAP: Partial<Record<Effect, number>> = { chop: 0.09, pick: 0.09, dig: 0.12
 
 export type Channel = 'effects' | 'music';
 const DEFAULT_VOLUME: Record<Channel, number> = { effects: 0.8, music: 0.5 };
-const savedVolume = (channel: Channel) => {
+export const savedVolume = (channel: Channel) => {
   const text = readSetting(channel);
   const value = Number(text);
   return text !== null && value >= 0 && value <= 1 ? value : DEFAULT_VOLUME[channel];
@@ -31,6 +31,7 @@ export class Sound {
   private channels!: Record<Channel, GainNode>;
   private music: Music | null = null;
   private river!: GainNode;
+  private rain!: GainNode;
   private noise!: AudioBuffer;
   private played = new Map<Effect, number>();
   private nextBird = 4;
@@ -74,6 +75,18 @@ export class Sound {
     this.river.gain.value = 0;
     water.connect(low).connect(this.river).connect(this.channels.effects);
     water.start();
+    // Rain: the same noise, but bright and even.
+    const drops = c.createBufferSource();
+    drops.buffer = this.noise;
+    drops.loop = true;
+    const high = c.createBiquadFilter();
+    high.type = 'bandpass';
+    high.frequency.value = 2600;
+    high.Q.value = 0.4;
+    this.rain = c.createGain();
+    this.rain.gain.value = 0;
+    drops.connect(high).connect(this.rain).connect(this.channels.effects);
+    drops.start();
     swell.start();
     this.music = new Music(c, this.channels.music, this.noise);
     this.music.play(this.track);
@@ -103,13 +116,26 @@ export class Sound {
     this.context = null;
   }
 
-  /** `water` is how much river is in view, from 0 to 1. */
-  ambience(dt: number, water: number) {
+  /** How much river is in view, how hard it rains and how dark it is, all from 0 to 1. */
+  ambience(dt: number, water: number, rain = 0, night = 0) {
     if (!this.ready) return;
     if (this.volumes.music > 0) this.music!.update();
     this.river.gain.setTargetAtTime(water * 0.2, this.context!.currentTime, 0.6);
+    this.rain.gain.setTargetAtTime(rain * 0.16, this.context!.currentTime, 0.8);
     this.nextBird -= dt;
     if (this.nextBird > 0) return;
+    if (rain > 0.3) {
+      this.nextBird = 3;
+      return;
+    }
+    if (night > 0.6) {
+      // Crickets.
+      this.nextBird = 1.2 + Math.random() * 2.5;
+      const place = { pan: Math.random() * 1.6 - 0.8, near: 0.15 + Math.random() * 0.2 };
+      const pitch = 4100 + Math.random() * 500;
+      for (let i = 0; i < 5; i++) this.tone('sine', pitch, pitch, 0.045, 0.05, place, i * 0.07);
+      return;
+    }
     this.nextBird = 3 + Math.random() * 9;
     const place = { pan: Math.random() * 1.6 - 0.8, near: 0.25 + Math.random() * 0.3 };
     const pitch = 2100 + Math.random() * 1500;
@@ -178,6 +204,13 @@ export class Sound {
           this.tone('sawtooth', f * 0.97, f, length, 0.2, place, at);
           this.tone('square', f * 0.98, f * 1.005, length, 0.09, place, at);
         }
+        break;
+      case 'coins':
+        [2600, 3150, 2900].forEach((f, i) => this.tone('sine', f, f * 0.99, 0.16, 0.1, place, i * 0.06));
+        break;
+      case 'thunder':
+        this.burst('lowpass', 420, 0.5, 0.9, place, 0.5);
+        this.burst('lowpass', 190, 2.6, 1.6, place, 0.7, 60);
         break;
       case 'traders':
         for (let i = 0; i < 7; i++) this.tone('sine', 1500 + (i % 3) * 420, 1480 + (i % 3) * 420, 0.3, 0.11, place, i * 0.12);

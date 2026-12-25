@@ -1,13 +1,25 @@
 /** All balance numbers live here. Times are in seconds, rates in units per second. */
-export const RESOURCES = ['food', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper'] as const;
+export const RESOURCES = ['food', 'fish', 'meat', 'milk', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper', 'gold'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Stock = Record<Resource, number>;
 export type Cost = Partial<Stock>;
+/** What people eat. A price in food can be paid with any of these. Grain keeps, so meals start with the others. */
+export const FOODS = ['food', 'fish', 'meat', 'milk'] as const satisfies readonly Resource[];
+export const isFood = (r: Resource) => (FOODS as readonly Resource[]).includes(r);
+export const RESOURCE_NAMES: Record<Resource, string> = {
+  food: 'grain and fruit', fish: 'fish', meat: 'meat', milk: 'milk', wood: 'wood', stone: 'stone', clay: 'clay', bricks: 'bricks', pottery: 'pottery', copper: 'copper', gold: 'gold',
+};
+export const larder = (stock: Stock) => FOODS.reduce((sum, r) => sum + stock[r], 0);
+/** The parts of a price that cannot be paid. */
+export function shortOf(stock: Stock, cost: Cost): Resource[] {
+  const others = FOODS.reduce((sum, r) => sum + (r === 'food' ? 0 : cost[r] ?? 0), 0);
+  return RESOURCES.filter((r) => (r === 'food' ? !!cost.food && larder(stock) - others < cost.food : stock[r] < (cost[r] ?? 0)));
+}
 
 /** Everything in nature comes in three sizes, and the size decides how much it holds. */
 export type Size = 0 | 1 | 2;
 export const SIZE_NAMES = ['Small', 'Medium', 'Big'] as const;
-export type NodeKind = 'tree' | 'bush' | 'stone' | 'clay' | 'copper';
+export type NodeKind = 'tree' | 'bush' | 'stone' | 'clay' | 'copper' | 'gold';
 export const NODES: Record<NodeKind, {
   name: string;
   resource: Resource;
@@ -21,6 +33,7 @@ export const NODES: Record<NodeKind, {
   stone: { name: 'rock', resource: 'stone', amounts: [30, 60, 100], rate: 0.55 },
   clay: { name: 'clay bank', resource: 'clay', amounts: [100, 160, 240], rate: 0.7 },
   copper: { name: 'copper rock', resource: 'copper', amounts: [30, 60, 100], rate: 0.5 },
+  gold: { name: 'gold rock', resource: 'gold', amounts: [15, 30, 50], rate: 0.3 },
 };
 
 export type AnimalKind = 'goat' | 'pig' | 'tiger' | 'lion' | 'elephant' | 'crocodile' | 'fish' | 'bigFish';
@@ -54,7 +67,7 @@ export const NEW_ANIMAL_EVERY = 75;
 export const NEW_FISH_EVERY = 20;
 
 export type BuildingKind = 'center' | 'bridge' | 'woodWall' | 'woodTower' | 'storehouse' | 'house' | 'farm' | 'garden' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
-  | 'guardhouse' | 'tower' | 'wall' | 'gate';
+  | 'guardhouse' | 'tower' | 'wall' | 'gate' | 'market' | 'cattleShed' | 'temple' | 'windmill';
 export interface BuildingDef {
   name: string;
   w: number;
@@ -73,7 +86,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   center: { name: 'Main building', w: 5, d: 4, cost: { wood: 120, stone: 60 }, work: 70, strength: 900, stores: RESOURCES, floodproof: true, about: 'The heart of the village. New villagers come from here, and goods are stored here.' },
   bridge: { name: 'Bridge', w: 8, d: 2, cost: { wood: 40 }, work: 24, floodproof: true, about: 'Crosses the river, so everyone can reach the other side.' },
   house: { name: 'Small house', w: 3, d: 2, cost: { wood: 30, stone: 10 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
-  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 food, then farmers sow it again. Only on the river plain. Flood soil makes it grow faster.' },
+  farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 grain. One farmer ploughs with oxen, two sow. Only on the plain by the water. Flood soil makes it grow faster.' },
   garden: { name: 'Garden', w: 2, d: 2, cost: { wood: 10 }, work: 7, about: 'Flowers and fruit: 30 food, then it is planted again. Grows anywhere.' },
   storehouse: { name: 'Storehouse', w: 3, d: 3, cost: { wood: 60, stone: 10 }, work: 25, strength: 260, stores: RESOURCES, about: 'A second place to drop goods. Put it close to trees or rocks.' },
   brickyard: { name: 'Brickyard', w: 3, d: 3, cost: { wood: 40 }, work: 18, about: 'Up to 4 workers turn clay into bricks.' },
@@ -82,6 +95,10 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   well: { name: 'Well', w: 1, d: 1, cost: { stone: 15 }, work: 10, floodproof: true, about: 'Gives water to homes that are far from the river.' },
   granary: { name: 'Granary', w: 6, d: 5, cost: { bricks: 50, wood: 40 }, work: 50, stores: ['food'], floodproof: true, about: 'Baked brick, safe from floods. Takes in food. Your people eat a quarter less.' },
   greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, stone: 40, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
+  market: { name: 'Market house', w: 4, d: 3, cost: { bricks: 20, wood: 40 }, work: 26, about: 'Sell your goods for gold, food or anything else, at any time. Villagers sent here keep selling for you.' },
+  cattleShed: { name: 'Cattle shed', w: 4, d: 4, cost: { wood: 45, stone: 10 }, work: 22, about: 'Humped cattle live here. Up to 4 herders milk them, and the herd grows. One animal can be taken for meat.' },
+  temple: { name: 'Temple', w: 5, d: 5, cost: { bricks: 80, wood: 60, gold: 20 }, work: 80, floodproof: true, strength: 500, about: 'A place to gather and give thanks. It lifts every heart: all villagers work a tenth faster.' },
+  windmill: { name: 'Windmill', w: 2, d: 2, cost: { wood: 60, stone: 40, gold: 8 }, work: 35, floodproof: true, about: 'The wind lifts water. Fields within 12 steps grow a third faster.' },
   guardhouse: { name: 'Army house', w: 4, d: 3, cost: { food: 20, wood: 10 }, work: 20, floodproof: true, strength: 400, about: 'Trains soldiers, and is home to 10 of them.' },
   tower: { name: 'Stone tower', w: 1, d: 1, cost: { stone: 25, wood: 10 }, work: 18, floodproof: true, strength: 320, about: 'Shoots arrows at raiders. Can replace a piece of wall.' },
   woodTower: { name: 'Wooden tower', w: 1, d: 1, cost: { wood: 30 }, work: 12, floodproof: true, strength: 160, about: 'Shoots arrows at raiders. Can replace a piece of wall.' },
@@ -90,21 +107,28 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   gate: { name: 'Gate', w: 1, d: 1, cost: { wood: 15 }, work: 8, floodproof: true, strength: 200, about: 'Your people and traders walk through. Raiders cannot.' },
 };
 export const BUILD_MENUS = {
-  village: ['house', 'farm', 'garden', 'storehouse', 'brickyard', 'kiln', 'tradingYard', 'well', 'granary', 'greatBath', 'bridge', 'center'],
+  homes: ['house', 'well', 'center'],
+  food: ['farm', 'garden', 'cattleShed', 'granary', 'windmill'],
+  crafts: ['brickyard', 'kiln', 'storehouse'],
+  trade: ['market', 'tradingYard', 'bridge'],
+  city: ['temple', 'greatBath'],
   defence: ['guardhouse', 'woodWall', 'wall', 'woodTower', 'tower', 'gate'],
 } satisfies Record<string, BuildingKind[]>;
 export type BuildMenuName = keyof typeof BUILD_MENUS;
 
-export type HouseLevel = 1 | 2 | 3;
+export const MENU_NAMES: Record<BuildMenuName, string> = { homes: 'Homes', food: 'Food', crafts: 'Crafts', trade: 'Trade', city: 'City', defence: 'Defence' };
+
+export type HouseLevel = 1 | 2 | 3 | 4;
 /** What it takes to reach each house level, and how many people live there. */
 export const HOUSES: Record<HouseLevel, { name: string; homes: number; cost: Cost; time: number }> = {
   1: { name: 'Small house', homes: 3, cost: {}, time: 0 },
   2: { name: 'Mud-brick house', homes: 6, cost: { bricks: 30 }, time: 10 },
   3: { name: 'Courtyard house', homes: 9, cost: { bricks: 40, pottery: 12 }, time: 15 },
+  4: { name: 'Great house', homes: 14, cost: { bricks: 60, gold: 12 }, time: 20 },
 };
 export const COPPER_TOOLS = { cost: { copper: 40, wood: 40 } as Cost, bonus: 1.3 };
 export const VILLAGER = { cost: { food: 10 } as Cost, time: 0.8, queue: 20 };
-export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0 };
+export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0, gold: 0, fish: 0, meat: 0, milk: 0 };
 
 /** People who can live in buildings other than houses. */
 export const HOMES: Partial<Record<BuildingKind, number>> = { center: 8, guardhouse: 10 };
@@ -112,7 +136,7 @@ export const isWall = (kind: BuildingKind) => kind === 'wall' || kind === 'woodW
 export const CARRY = 10;
 /** Fields are sown, grow by themselves, are harvested, and must then be sown again. */
 export const CROPS: Partial<Record<BuildingKind, { food: number; slots: number; sow: number; grow: number }>> = {
-  farm: { food: 50, slots: 3, sow: 5, grow: 18 },
+  farm: { food: 50, slots: 3, sow: 18, grow: 12 },
   garden: { food: 30, slots: 1, sow: 4, grow: 24 },
 };
 export const HARVEST_RATE = 1;
@@ -122,7 +146,28 @@ export const WORKPLACE_SLOTS = 4;
 export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; time: number; doing: string }>> = {
   brickyard: { uses: { clay: 2 }, makes: { bricks: 2 }, time: 3, doing: 'Making bricks' },
   kiln: { uses: { clay: 2, wood: 1 }, makes: { pottery: 1 }, time: 4, doing: 'Making pottery' },
+  // The time is for a herd of HERD.usual animals.
+  cattleShed: { uses: {}, makes: { milk: 2 }, time: 5, doing: 'Milking' },
 };
+/** Cattle in a shed. They have calves while someone looks after them. */
+export const HERD = { first: 2, usual: 4, most: 6, calf: 40, meat: 30 };
+export const MARKET = {
+  /** What one of each is worth in gold. */
+  worth: { food: 0.1, fish: 0.15, meat: 0.2, milk: 0.15, wood: 0.1, stone: 0.12, clay: 0.06, bricks: 0.2, pottery: 1, copper: 0.5, gold: 1 } as Stock,
+  /** The buyers keep this share. */
+  fee: 0.15,
+  /** Selling goods worth this much gold at once brings the price down by a tenth. It recovers with time. */
+  depth: 12,
+  lowest: 0.5,
+  recovers: 0.1 / 25,
+  /** One seller sells this many, this often. */
+  batch: 5,
+  every: 4,
+};
+export const TEMPLE_BONUS = 1.1;
+export const WINDMILL = { reach: 12, bonus: 1.33 };
+/** Oxen are strong, not fast. */
+export const PLOUGH_PACE = 0.4;
 
 export interface Offer {
   give: Cost;

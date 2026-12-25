@@ -58,12 +58,42 @@ const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => T
         tint(lump(0.085, x as number, y as number, z as number), color as string)),
     ]),
   },
+  fish: {
+    map: weave,
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.25, 0.18, 0.1, 12).translate(0, -0.02, 0), '#ffe2b0'),
+      ...[-0.11, 0, 0.11].flatMap((x, i) => [
+        tint(new THREE.SphereGeometry(0.055, 8, 6).scale(1, 0.7, 3.4).rotateY(0.25 * (i - 1)).translate(x, 0.07 + (i % 2) * 0.03, 0), i % 2 ? '#b9c6c4' : '#8fa6a8'),
+        tint(new THREE.ConeGeometry(0.06, 0.09, 4).scale(0.35, 1, 1).rotateX(Math.PI / 2).translate(x - 0.05 * (i - 1), 0.07 + (i % 2) * 0.03, -0.21), '#7a8f92'),
+      ]),
+    ]),
+  },
+  meat: {
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.25, 0.2, 0.05, 12).translate(0, -0.04, 0), '#b98d52'),
+      tint(lump(0.15, -0.05, 0.05, 0, 0.75), '#a8443a'), tint(lump(0.1, 0.11, 0.05, 0.04, 0.8), '#c0564a'), tint(lump(0.05, -0.07, 0.13, 0.05, 0.6), '#efd2bf'),
+      tint(new THREE.CylinderGeometry(0.02, 0.02, 0.24, 6).rotateZ(Math.PI / 2.4).translate(0.16, 0.1, 0), '#f0e6d4'),
+    ]),
+  },
+  milk: {
+    shape: () => mergeGeometries([
+      tint(new THREE.LatheGeometry([[0.001, -0.06], [0.12, -0.04], [0.18, 0.08], [0.15, 0.2], [0.11, 0.25]].map(([x, y]) => new THREE.Vector2(x, y)), 14), '#c8653c'),
+      tint(new THREE.CircleGeometry(0.115, 12).rotateX(-Math.PI / 2).translate(0, 0.24, 0), '#fffaf0'),
+    ]),
+  },
+  gold: {
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.22, 0.16, 0.1, 12).translate(0, -0.02, 0), '#b98d52'),
+      ...[[0, 0.07, 0, 0.1], [0.1, 0.05, 0.05, 0.07], [-0.09, 0.05, 0.06, 0.075], [0.02, 0.05, -0.1, 0.07], [0, 0.15, 0.02, 0.055]].map(([x, y, z, q]) => tint(lump(q, x, y, z, 0.8), '#f6bd34')),
+    ]),
+  },
 };
 
 /** What the view needs to know about a person: villagers, soldiers and raiders alike. */
 type Figure = Walker & Pick<Unit, 'id' | 'hp' | 'working' | 'focus' | 'carry'> & {
   kind: FighterKind;
   task?: Task;
+  ploughing?: boolean;
   dropId?: number | null;
 };
 
@@ -96,7 +126,7 @@ const pick = (colors: THREE.Color[], id: number, salt: number) => colors[Math.fl
 const uniform = (u: Figure) => (u.kind === 'villager' ? WHITE : UNIFORM[u.kind]);
 const SIZE: Partial<Record<FighterKind, number>> = { brute: 1.28, spearman: 1.05, swordsman: 1.05 };
 
-type ToolKind = 'axe' | 'pick' | 'shovel' | 'hoe' | 'hammer' | 'basket' | 'spear' | 'bow' | 'sling' | 'knife' | 'club' | 'sword';
+type ToolKind = 'sickle' | 'axe' | 'pick' | 'shovel' | 'hoe' | 'hammer' | 'basket' | 'spear' | 'bow' | 'sling' | 'knife' | 'club' | 'sword';
 const WOOD = '#7b5532';
 const COPPER = '#d08a4c';
 const FLINT = '#6f6a66';
@@ -129,6 +159,7 @@ const TOOLS: Record<ToolKind, () => THREE.BufferGeometry> = {
   ]),
   sling: () => join([box('#cdb48a', 0.012, 0.3, 0.012, 0, -0.16, 0.02), tint(new THREE.SphereGeometry(0.035, 8, 6).translate(0, -0.33, 0.02), '#a89f98')]),
   knife: () => join([pole(0.1, 0, 0.014), tint(new THREE.ConeGeometry(0.024, 0.24, 4).scale(0.35, 1, 1).rotateX(Math.PI / 2).translate(0, 0, 0.17), '#cfc9bd')]),
+  sickle: () => join([pole(0.14, 0, 0.016), tint(new THREE.TorusGeometry(0.13, 0.012, 4, 12, Math.PI * 1.1).scale(1, 1, 0.5).rotateX(Math.PI / 2).rotateY(1.2).translate(-0.06, 0, 0.18), COPPER)]),
   club: () => join([pole(0.5, 0.15, 0.024), tint(new THREE.CylinderGeometry(0.075, 0.045, 0.28, 9).rotateX(Math.PI / 2).translate(0, 0, 0.5), '#4a3322'), ...[0, 1, 2, 3].map((i) => tint(new THREE.ConeGeometry(0.014, 0.05, 4).translate(0, 0.09, 0).rotateZ(i * 1.57).translate(0, 0, 0.54), '#cfc9bd'))]),
 };
 const ARMS: Partial<Record<FighterKind, ToolKind>> = {
@@ -136,15 +167,16 @@ const ARMS: Partial<Record<FighterKind, ToolKind>> = {
 };
 
 /** The tool that goes with the job. Loads are carried home with empty hands. */
-export function toolOf(u: Figure): ToolKind | null {
+export function toolOf(u: Figure, stage?: string): ToolKind | null {
   const own = ARMS[u.kind];
   if (own) return own;
   if (!u.task || u.dropId != null) return null;
   switch (u.task.type) {
     case 'gather':
-      return ({ tree: 'axe', stone: 'pick', copper: 'pick', clay: 'shovel', bush: 'basket' } as const)[u.task.kind];
+      return ({ tree: 'axe', stone: 'pick', copper: 'pick', gold: 'pick', clay: 'shovel', bush: 'basket' } as const)[u.task.kind];
     case 'farm':
-      return 'hoe';
+      if (u.ploughing) return null;
+      return stage === 'ripe' ? 'sickle' : stage === 'sow' ? 'basket' : 'hoe';
     case 'build':
     case 'craft':
       return 'hammer';
@@ -193,6 +225,8 @@ export class UnitView {
   readonly group = new THREE.Group();
   /** Called at each stroke of a tool, for sound. */
   onStroke: ((u: Figure, tool: ToolKind | null) => void) | null = null;
+  /** What is happening on the field someone works on: it decides the tool. */
+  stageOf: ((field: number) => string | undefined) | null = null;
   private rig: Rig;
   private parts: Part[] = [];
   private horses: { rig: Rig; beast: Beast; meshes: THREE.InstancedMesh[] } | null = null;
@@ -308,7 +342,7 @@ export class UnitView {
       look.x = x;
       look.z = z;
       look.y = this.ground.footingAt(x, z);
-      const tool = toolOf(u);
+      const tool = toolOf(u, u.task?.type === 'farm' ? this.stageOf?.(u.task.id) : undefined);
       this.live(u, look, moved, dt, tool);
       if (Math.hypot(x - window.x, z - window.z) > window.r) continue;
       this.draw(u, look, tool, selected.has(u.id), camera);
@@ -443,7 +477,15 @@ export class UnitView {
       a[o + 1] = a[o + 1] * still + y * l;
       a[o + 2] = a[o + 2] * still + z * l;
     };
-    if (l > 0.01) {
+    if (u.ploughing) {
+      // Both hands on the plough, leaning into it.
+      for (const upper of [3, 5]) {
+        a[upper * 3] = -0.62 + 0.05 * s * e;
+        a[upper * 3 + 2] = upper === 3 ? 0.08 : -0.08;
+        a[(upper + 1) * 3] = -0.55;
+      }
+      bend = 0.24;
+    } else if (l > 0.01) {
       if (tool === 'bow') {
         // Draw, hold, loose.
         const pull = Math.max(0, s);
@@ -470,6 +512,19 @@ export class UnitView {
         set(1, 0, s * 0.3 * l);
         bend += (0.1 + s * 0.12) * l;
         if (!mounted) { set(9, -0.32 * l); set(7, 0.26 * l); set(10, 0.32 * l); }
+      } else if (tool === 'sickle') {
+        // Bent low: one hand holds the stalks, the other cuts them.
+        arm(3, 0, -0.95 + s * 0.3, 0.35 * s, -0.1);
+        arm(3, 1, -0.45 + s * 0.2);
+        arm(5, 0, -1.05, 0.25);
+        arm(5, 1, -0.35);
+        aim = 0;
+        bend += (0.72 + s * 0.07) * l;
+        set(7, -0.35 * l);
+        set(9, -0.2 * l);
+        set(8, 0.5 * l);
+        set(10, 0.4 * l);
+        root.y -= 0.045 * l;
       } else if (tool === 'basket') {
         const reachOut = Math.sin(look.stride * 0.5);
         arm(3, 0, -0.55, 0, -0.1);

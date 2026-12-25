@@ -4,7 +4,7 @@ import { type BuildingKind } from '../sim/defs';
 import { noise } from '../sim/rng';
 import type { Building } from '../sim/world';
 import { photo, type TextureName } from './photoTextures';
-import { bricks, soil, strokes, tint } from './textures';
+import { bricks, clods, soil, strokes, tint } from './textures';
 
 /** Photographed surfaces, with a drawn one in case a picture is missing. */
 export function makeMaterials() {
@@ -26,6 +26,9 @@ export function makeMaterials() {
     paint: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     soil: new THREE.MeshLambertMaterial({ map: soil(30, 42) }),
     fertile: new THREE.MeshLambertMaterial({ map: soil(26, 27) }),
+    /** Ploughed both ways, like the field found at Kalibangan. */
+    tilled: new THREE.MeshLambertMaterial({ map: clods(), color: '#cfc4b0' }),
+    tilledRich: new THREE.MeshLambertMaterial({ map: clods(), color: '#9a7f63' }),
     crop: new THREE.MeshLambertMaterial({ vertexColors: true }),
     water: new THREE.MeshPhongMaterial({ color: '#3f97a3', shininess: 80 }),
     plot: new THREE.MeshLambertMaterial({ color: '#a99a7c' }),
@@ -81,8 +84,8 @@ export const lookOf = (b: { x: number; z: number }) => Math.floor(noise(b.x * 1.
 
 export function heightOf(b: { kind: BuildingKind; level: number }): number {
   return {
-    center: 4.4, bridge: 0.7, woodWall: 1.3, woodTower: 3.1, storehouse: 2.1, house: [1.8, 2, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
-    tradingYard: 1.6, guardhouse: 3.3, tower: 3.4, wall: 1.3, gate: 1.95, well: 1.3, granary: 2.2, greatBath: 1.8,
+    center: 4.4, bridge: 0.7, woodWall: 1.3, woodTower: 3.1, storehouse: 2.1, house: [1.7, 1.9, 2.6, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
+    tradingYard: 1.6, guardhouse: 3.3, tower: 3.4, wall: 1.3, gate: 1.95, well: 1.3, granary: 2.3, greatBath: 1.8, market: 1.7, cattleShed: 1.5, temple: 3.2, windmill: 4,
   }[b.kind];
 }
 
@@ -164,7 +167,7 @@ class Builder {
   }
   /** A flat roof with a low wall around it and the ends of its beams showing. */
   flatRoof(m: Material, w: number, d: number, x: number, y: number, z: number, wall = 0.16) {
-    this.box('thatch', w - 0.1, 0.05, d - 0.1, x, y, z);
+    this.box('mud', w - 0.1, 0.05, d - 0.1, x, y, z);
     for (const s of [-1, 1]) {
       this.box(m, w, wall, 0.12, x, y, z + s * (d / 2 - 0.06));
       this.box(m, 0.12, wall, d - 0.24, x + s * (w / 2 - 0.06), y, z);
@@ -173,6 +176,50 @@ class Builder {
     for (let i = 0; i < beams; i++) {
       this.put('planks', new THREE.CylinderGeometry(0.04, 0.04, 0.2, 6).rotateX(Math.PI / 2).translate(x + (i - (beams - 1) / 2) * (w / beams), y - 0.12, z + d / 2 + 0.05));
     }
+  }
+  /** A mat of reeds on poles, sloping down towards the front by `tilt`. */
+  reeds(w: number, d: number, x: number, y: number, z: number, tilt = 0.16, turned = false) {
+    const place = (g: THREE.BufferGeometry) => g.rotateX(tilt).rotateY(turned ? -Math.PI / 2 : 0).translate(x, y, z);
+    const [across, deep] = turned ? [d, w] : [w, d];
+    this.put('thatch', place(slab(across, 0.05, deep)));
+    const poles = Math.max(4, Math.round(across / 0.17));
+    for (let i = 0; i < poles; i++) {
+      const at = (i - (poles - 1) / 2) * (across / poles) + (noise(i, 2, 61) - 0.5) * 0.04;
+      const long = deep + 0.08 + noise(i, 5, 62) * 0.1;
+      this.color(['#c9a868', '#b8935a', '#d8bb7c', '#a98450'][i % 4], place(new THREE.CylinderGeometry(0.021, 0.021, long, 5).rotateX(Math.PI / 2).translate(at, 0.045, 0)));
+    }
+    for (const t of [-0.32, 0.32]) this.color('#8a6540', place(new THREE.CylinderGeometry(0.018, 0.018, across + 0.04, 5).rotateZ(Math.PI / 2).translate(0, 0.075, deep * t)));
+  }
+  /** Steps against a wall, climbing along x from `x0` to `x1`. */
+  stairs(m: Material, x0: number, x1: number, z: number, height: number, width: number, y = 0) {
+    const n = Math.max(4, Math.round(height / 0.17));
+    for (let i = 0; i < n; i++) {
+      const step = (x1 - x0) / n;
+      this.box(m, Math.abs(step) + 0.01, (height * (i + 1)) / n, width, x0 + step * (i + 0.5), y, z);
+    }
+  }
+  /** Cloth stretched over poles. */
+  awning(color: string, w: number, d: number, x: number, y: number, z: number, tilt = 0.2) {
+    const g = new THREE.PlaneGeometry(w, d, 8, 4).rotateX(-Math.PI / 2);
+    const { position } = g.attributes;
+    for (let i = 0; i < position.count; i++) position.setY(i, -0.07 * Math.cos((position.getX(i) / w) * Math.PI * 2.02) - 0.03);
+    g.computeVertexNormals();
+    this.color(color, g.rotateX(tilt).translate(x, y, z));
+  }
+  /** A small tree in a clay tub. */
+  tub(x: number, z: number, s = 1, y = 0) {
+    this.color('#a8532f', new THREE.CylinderGeometry(0.13 * s, 0.09 * s, 0.16 * s, 12).translate(x, y + 0.08 * s, z));
+    this.color('#5a4030', new THREE.CylinderGeometry(0.018 * s, 0.025 * s, 0.3 * s, 5).translate(x, y + 0.3 * s, z));
+    for (let i = 0; i < 6; i++) {
+      const a = i * 1.9 + x * 3;
+      const out = i ? 0.11 * s : 0;
+      this.color(['#5f7238', '#7a8a48', '#4f6330'][i % 3], new THREE.IcosahedronGeometry(0.105 * s, 1).scale(1, 0.6, 1).translate(x + Math.cos(a) * out, y + (0.46 + (i % 3) * 0.045) * s, z + Math.sin(a) * out));
+    }
+  }
+  /** A sleeping mat with stripes. */
+  mat(x: number, y: number, z: number, w = 0.34, d = 0.5) {
+    this.colorBox('#e9e2d0', w, 0.015, d, x, y, z);
+    for (const t of [-0.3, 0, 0.3]) this.colorBox('#a9b6b8', w * 0.92, 0.018, 0.03, x, y, z + t * d);
   }
   fence(x0: number, z0: number, x1: number, z1: number) {
     const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.22));
@@ -221,7 +268,7 @@ class Builder {
 }
 
 function hut(b: Builder, w: number, d: number, look: number) {
-  if (look === 0) {
+  if (look === 3) {
     // A round hut under a cone of thatch, with a fenced vegetable garden.
     const x = -w * 0.2;
     b.put('mud', scaleUv(new THREE.CylinderGeometry(0.76, 0.82, 1.1, 20, 1, true), 5, 1.1).translate(x, 0.25, 0));
@@ -257,60 +304,132 @@ function hut(b: Builder, w: number, d: number, look: number) {
     b.pot(-w * 0.3, d * 0.44, 0.9);
     b.pot(w * 0.25, -d * 0.2, 0.75, 1.24);
   } else {
-    // A gabled cottage beside a flower bed.
-    b.box('plaster', w * 0.58, 1.3, d * 0.86, w * 0.16, -0.3, -d * 0.02);
-    b.gable('thatch', 'plaster', w * 0.58, d * 0.86, w * 0.16, 1, -d * 0.02, 0.6, true, 0.17, 0.12);
-    b.opening('z', w * 0.16, 0, d * 0.42, 0.42, 0.74, true);
-    b.color('#a5452f', new THREE.BoxGeometry(w * 0.585, 0.09, d * 0.87).translate(w * 0.16, 0.08, -d * 0.02));
-    b.box('fertile', w * 0.28, 0.1, d * 0.7, -w * 0.32, -0.04, 0);
-    b.fence(-w * 0.48, d * 0.4, -w * 0.16, d * 0.4);
-    b.fence(-w * 0.48, d * 0.4, -w * 0.48, -d * 0.4);
-    for (let i = 0; i < 6; i++) b.plant(-w * (0.24 + (i % 2) * 0.15), -d * 0.28 + Math.floor(i / 2) * d * 0.27, 0.85, ['#f4c23a', '#e8483c', '#f2ecff'][i % 3]);
-    b.pot(w * 0.46, d * 0.46, 0.7);
+    // Mud walls under a sloping mat of reeds, with a small yard fenced with sticks.
+    b.box('mud', w * 0.7, 1.15, d * 0.8, -w * 0.12, -0.3, -d * 0.06);
+    b.box('mud', w * 0.7, 0.3, 0.12, -w * 0.12, 0.85, -d * 0.4);
+    b.reeds(w * 0.8, d * 1.02, -w * 0.12, 1.06, -d * 0.04, 0.2);
+    b.opening('z', -w * 0.04, 0, d * 0.345, 0.36, 0.7, true);
+    b.opening('x', -w * 0.475, 0.42, -d * 0.1, 0.28, 0.24);
+    b.fence(w * 0.27, d * 0.46, w * 0.5, d * 0.46);
+    b.fence(w * 0.5, d * 0.46, w * 0.5, -d * 0.42);
+    // A clay oven.
+    b.color('#c9a27c', new THREE.SphereGeometry(0.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(w * 0.37, 0, -d * 0.12));
+    b.color('#2a1a12', new THREE.CircleGeometry(0.09, 10).translate(w * 0.37, 0.08, -d * 0.12 + 0.19));
+    b.pot(-w * 0.36, d * 0.46, 0.8);
+    b.pot(-w * 0.27, d * 0.5, 0.6);
+    b.pot(w * 0.4, d * 0.3, 0.7);
   }
 }
 
+/** Mud brick with a flat roof behind a low wall: people sleep, cook and dry their pots up there. */
 function brickHouse(b: Builder, w: number, d: number, look: number) {
-  const wall: Material = look % 2 ? 'plaster' : 'mudbrick';
-  b.box('mudbrick', w + 0.05, 0.42, d + 0.05, 0, -0.3, 0);
-  b.box(wall, w * 0.62, 1.75, d * 0.92, -w * 0.18, -0.3, 0);
-  b.box(wall, w * 0.4, 1.4, d * 0.78, w * 0.3, -0.3, -d * 0.07);
-  b.flatRoof(wall, w * 0.4, d * 0.78, w * 0.3, 1.1, -d * 0.07);
-  if (look < 2) b.gable('roof', wall, w * 0.62, d * 0.92, -w * 0.18, 1.45, 0, 0.5, look === 1, 0.14, 0.08);
-  else b.flatRoof(wall, w * 0.62, d * 0.92, -w * 0.18, 1.45, 0, 0.2);
-  b.opening('z', -w * 0.22, 0.1, d * 0.46, 0.46, 0.82, true);
-  b.opening('z', w * 0.3, 0.5, d * 0.32, 0.36, 0.34);
-  b.opening('x', -w * 0.49, 0.65, 0, 0.4, 0.36);
-  if (look % 2) for (let i = 0; i < 3; i++) b.plant(w * (0.18 + i * 0.13), d * 0.46, 0.8, ['#e8483c', '#f4c23a', '#d65a9a'][i]);
-  else {
-    b.pot(w * 0.2, d * 0.45, 1.05);
-    b.pot(w * 0.33, d * 0.47, 0.8);
+  const top = 1.3;
+  const stairs = look === 1 || look === 3;
+  const wide = stairs ? w * 0.74 : w * 0.96;
+  const x = stairs ? w * 0.13 : 0;
+  b.box('mudbrick', wide + 0.08, 0.38, d + 0.04, x, -0.3, 0);
+  b.box('mudbrick', wide, top + 0.3, d * 0.94, x, -0.3, 0);
+  b.flatRoof('mudbrick', wide, d * 0.94, x, top, 0, 0.17);
+  b.box('plaster', wide + 0.05, 0.05, 0.16, x, top + 0.16, d * 0.44);
+  b.box('plaster', 0.16, 0.05, d * 0.94, x - wide / 2 + 0.05, top + 0.16, 0);
+  b.opening('z', x + wide * (look % 2 ? 0.05 : 0.22), 0.04, d * 0.475, 0.42, 0.82, true);
+  b.opening('z', x - wide * 0.28, 0.55, d * 0.475, 0.32, 0.26);
+  b.opening('x', x - wide / 2 - 0.01, 0.55, -d * 0.12, 0.3, 0.26);
+  const roof = top + 0.05;
+  if (stairs) {
+    // Outside stairs up the left side, and a reed roof over a corner of the terrace.
+    b.stairs('mudbrick', -w * 0.5 - 0.08, x - wide / 2 + 0.06, -d * 0.28, top + 0.05, 0.36);
+    for (const [px, pz] of [[0.02, -0.36], [0.4, -0.36], [0.02, 0.1], [0.4, 0.1]]) b.post(x + wide * px, roof, d * pz, 0.52, 0.026);
+    b.reeds(wide * 0.5, d * 0.62, x + wide * 0.21, roof + 0.55, -d * 0.12, 0.1);
+    b.mat(x + wide * 0.2, roof, -d * 0.12);
+    b.pot(x - wide * 0.18, d * 0.18, 1.0, roof);
+    b.pot(x - wide * 0.32, d * 0.05, 0.75, roof);
+  } else {
+    b.mat(x + wide * 0.26, roof, -d * 0.12);
+    b.pot(x - wide * 0.32, d * 0.22, 0.8, roof);
+    b.pot(x - wide * 0.2, d * 0.27, 0.65, roof);
+    if (look === 2) {
+      b.box('mudbrick', wide * 0.36, 0.62, d * 0.46, x - wide * 0.27, roof, -d * 0.2);
+      b.box('mud', wide * 0.4, 0.06, d * 0.5, x - wide * 0.27, roof + 0.62, -d * 0.2);
+      b.opening('z', x - wide * 0.27, roof, d * 0.035, 0.26, 0.46, true);
+    } else {
+      b.colorBox('#c9a868', 0.5, 0.03, 0.4, x + wide * 0.02, roof, d * 0.1);
+      for (let i = 0; i < 6; i++) b.color('#c8402c', new THREE.IcosahedronGeometry(0.035, 0).translate(x + wide * 0.02 + ((i % 3) - 1) * 0.14, roof + 0.05, d * 0.1 + (i < 3 ? -0.09 : 0.09)));
+    }
   }
-  b.pot(w * 0.36, -d * 0.2, 0.75, 1.14);
+  b.pot(x + wide * 0.44, d * 0.54, 0.95);
 }
 
+/** Two floors around a tiled court, with a gallery of wood. */
 function courtyardHouse(b: Builder, w: number, d: number, look: number) {
-  b.box('brick', w, 0.4, d, 0, -0.3, 0);
-  b.box('paving', w * 0.5, 0.03, d * 0.45, w * 0.22, 0.1, d * 0.24);
-  b.box('brick', w, 1.3, d * 0.52, 0, 0.1, -d * 0.24);
-  b.box('plaster', w * 0.42, 1.3, d * 0.5, -w * 0.29, 0.1, d * 0.25);
-  b.flatRoof('plaster', w * 0.42, d * 0.5, -w * 0.29, 1.4, d * 0.25);
-  // An upper floor with a wooden balcony.
-  const ux = look % 2 ? 0 : w * 0.12;
-  b.box('plaster', w * 0.72, 0.85, d * 0.44, ux, 1.4, -d * 0.26);
-  b.gable('roof', 'plaster', w * 0.72, d * 0.44, ux, 2.25, -d * 0.26, 0.42, false, 0.14, 0.08);
-  b.box('planks', w * 0.6, 0.06, 0.3, w * 0.2, 1.4, d * 0.08);
-  for (let i = 0; i < 6; i++) b.post(w * 0.2 + (i - 2.5) * w * 0.115, 1.45, d * 0.13 + 0.05, 0.3, 0.02);
-  b.box('planks', w * 0.6, 0.04, 0.05, w * 0.2, 1.74, d * 0.13 + 0.05);
-  b.opening('z', w * 0.2, 1.48, -d * 0.03, 0.34, 0.6, true);
-  b.opening('z', w * 0.28, 0.12, d * 0.03, 0.4, 0.75, true);
-  b.opening('z', -w * 0.29, 0.1, d * 0.5, 0.42, 0.82, true);
-  b.opening('x', -w * 0.505, 0.6, d * 0.2, 0.36, 0.34);
-  b.opening('x', -w * 0.505, 0.6, -d * 0.25, 0.36, 0.34);
-  b.box('brick', w * 0.5, 0.4, 0.1, w * 0.23, 0.1, d / 2 - 0.05);
-  b.plant(w * 0.4, d * 0.36, 1, '#f4c23a', 0.12);
-  b.plant(w * 0.12, d * 0.38, 0.8, '#d65a9a', 0.12);
-  b.pot(w * 0.26, d * 0.32, 0.95, 0.12);
+  const wall: Material = look % 2 ? 'plaster' : 'mudbrick';
+  b.box('brick', w, 0.38, d, 0, -0.3, 0);
+  b.box('paving', w * 0.52, 0.03, d * 0.52, 0, 0.08, d * 0.22);
+  // The back wing has an upper floor; the side wings are lower towards the player.
+  b.box(wall, w, 1.05, d * 0.46, 0, 0.08, -d * 0.27);
+  b.box(wall, w * 0.96, 0.95, d * 0.42, 0, 1.13, -d * 0.27);
+  b.flatRoof(wall, w * 0.96, d * 0.42, 0, 2.08, -d * 0.27, 0.16);
+  for (const s of [-1, 1]) {
+    b.box(wall, w * 0.25, 1.05, d * 0.56, s * w * 0.375, 0.08, d * 0.22);
+    b.flatRoof(wall, w * 0.25, d * 0.56, s * w * 0.375, 1.13, d * 0.22, 0.14);
+  }
+  b.colorBox('#8c3d2c', w * 0.965, 0.07, d * 0.43, 0, 1.12, -d * 0.27);
+  // The gallery.
+  b.box('planks', w * 0.5, 0.05, 0.24, 0, 1.12, d * 0.02);
+  for (let i = 0; i < 4; i++) {
+    const x = (i - 1.5) * w * 0.155;
+    b.post(x, 0.08, d * 0.08, 1.04, 0.028);
+    b.post(x, 1.17, d * 0.08, 0.28, 0.018);
+  }
+  b.box('planks', w * 0.5, 0.035, 0.04, 0, 1.44, d * 0.08);
+  b.opening('z', 0, 0.1, -d * 0.035, 0.42, 0.74, true);
+  for (const s of [-1, 1]) {
+    b.opening('z', s * w * 0.16, 1.17, -d * 0.055, 0.26, 0.56, true);
+    b.opening('z', s * w * 0.375, 0.45, d * 0.5, 0.28, 0.32);
+    b.opening('z', s * w * 0.38, 1.45, -d * 0.055, 0.24, 0.3);
+  }
+  b.opening('x', -w * 0.5 - 0.01, 0.45, d * 0.2, 0.3, 0.3);
+  b.opening('x', -w * 0.48 - 0.01, 1.42, -d * 0.27, 0.28, 0.32);
+  // A gate of two posts and a beam, as on the way into a court.
+  for (const s of [-1, 1]) b.box('plaster', 0.1, 0.72, 0.1, s * w * 0.13, 0.08, d * 0.47);
+  b.box('plaster', w * 0.32, 0.1, 0.13, 0, 0.8, d * 0.47);
+  b.tub(-w * 0.18, d * 0.3, 0.85, 0.1);
+  b.tub(w * 0.18, d * 0.3, 0.85, 0.1);
+  b.pot(w * 0.36, d * 0.2, 0.7, 1.18);
+  b.pot(-w * 0.36, d * 0.3, 0.6, 1.18);
+  b.mat(w * 0.1, 2.13, -d * 0.27);
+}
+
+/** The house of a rich trader: a terrace with blue cloth, outside stairs, a room on the roof and a bath. */
+function greatHouse(b: Builder, w: number, d: number, look: number) {
+  const flip = look % 2 ? -1 : 1;
+  const wall: Material = look < 2 ? 'plaster' : 'mudbrick';
+  b.box('brick', w + 0.1, 0.4, d + 0.1, 0, -0.3, 0);
+  b.box('paving', w, 0.03, d, 0, 0.1, 0);
+  b.box(wall, w * 0.98, 1.2, d * 0.56, 0, 0.12, -d * 0.21);
+  b.flatRoof(wall, w * 0.98, d * 0.56, 0, 1.32, -d * 0.21, 0.18);
+  b.colorBox('#8c3d2c', w * 0.985, 0.08, d * 0.565, 0, 0.5, -d * 0.21);
+  const x = flip * w * 0.24;
+  b.color('#9a4a3a', new THREE.BoxGeometry(w * 0.42, 1.0, d * 0.44).translate(x, 1.87, -d * 0.24));
+  b.flatRoof('plaster', w * 0.46, d * 0.48, x, 2.37, -d * 0.24, 0.13);
+  for (const s of [-1, 1]) b.opening('z', x + s * w * 0.1, 1.55, -d * 0.015, 0.24, 0.46, true);
+  b.opening('x', x - w * 0.21 - 0.01, 1.6, -d * 0.24, 0.26, 0.42);
+  // Blue cloth over the terrace.
+  const t = -flip * w * 0.24;
+  for (const px of [-1, 1]) for (const pz of [-0.42, 0.03]) b.post(t + px * w * 0.18, 1.37, d * pz, 0.62, 0.024);
+  b.awning('#2f5f9c', w * 0.42, d * 0.52, t, 2.02, -d * 0.2, 0.12);
+  b.pot(t - 0.2, -d * 0.1, 0.8, 1.37);
+  b.pot(t + 0.12, 0, 0.65, 1.37);
+  b.stairs('plaster', -flip * w * 0.02, -flip * w * 0.47, d * 0.17, 1.34, 0.26, 0.1);
+  b.opening('z', flip * w * 0.2, 0.12, d * 0.075, 0.44, 0.8, true);
+  b.opening('z', flip * w * 0.4, 0.6, d * 0.075, 0.24, 0.3);
+  b.opening('x', -w * 0.49 - 0.01, 0.62, -d * 0.2, 0.3, 0.32);
+  // A brick bath and trees in tubs.
+  b.box('brick', 0.62, 0.2, 0.34, flip * w * 0.1, 0.12, d * 0.36);
+  b.box('water', 0.5, 0.02, 0.22, flip * w * 0.1, 0.305, d * 0.36);
+  b.tub(w * 0.43, d * 0.36, 1, 0.12);
+  b.tub(-w * 0.43, d * 0.42, 0.95, 0.12);
+  b.banner(-flip * w * 0.45, 1.4, -d * 0.44, 0.8, '#c9842a');
 }
 
 /** The seat of the village council: terraces, a pillared porch, and a pavilion on the roof. */
@@ -488,7 +607,7 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
   const look = lookOf(b);
   switch (b.kind) {
     case 'house':
-      (b.level === 1 ? hut : b.level === 2 ? brickHouse : courtyardHouse)(m, w, d, look);
+      [hut, brickHouse, courtyardHouse, greatHouse][b.level - 1](m, w, d, look);
       break;
     case 'center': mainBuilding(m, w, d); break;
     case 'guardhouse': armyHouse(m, w, d); break;
@@ -526,19 +645,159 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
       m.color('#8a4f34', new THREE.SphereGeometry(0.32, 10, 6).scale(1, 0.5, 1).translate(w * 0.28, 0.1, -0.5));
       m.pot(w / 2 - 0.2, d / 2 - 0.2, 0.9, 0.05);
       break;
-    case 'kiln':
-      box('soil', w, 0.36, d, 0, -0.3, 0);
-      m.put('mudbrick', scaleUv(new THREE.CylinderGeometry(0.62, 0.8, 0.75, 18), 4, 0.75).translate(-0.5, 0.42, -0.45));
-      m.put('mudbrick', scaleUv(new THREE.SphereGeometry(0.62, 18, 7, 0, Math.PI * 2, 0, Math.PI / 2), 4, 1).scale(1, 0.75, 1).translate(-0.5, 0.79, -0.45));
-      m.put('dark', new THREE.CylinderGeometry(0.15, 0.17, 0.12, 10).translate(-0.5, 1.27, -0.45));
-      box('dark', 0.36, 0.34, 0.1, -0.5, 0.06, 0.33);
-      m.color('#ff8a2e', new THREE.SphereGeometry(0.12, 8, 6).scale(1, 0.7, 0.4).translate(-0.5, 0.16, 0.38));
-      for (let i = 0; i < 6; i++) m.color('#7b5532', new THREE.CylinderGeometry(0.055, 0.055, 0.7, 7).rotateZ(Math.PI / 2).translate(0.8, 0.11 + Math.floor(i / 3) * 0.11, -1.05 + (i % 3) * 0.13));
-      for (let i = 0; i < 9; i++) m.pot(-0.95 + (i % 5) * 0.42 + Math.floor(i / 5) * 0.2, 0.75 + Math.floor(i / 5) * 0.38, 0.85 + (i % 3) * 0.12, 0.05);
-      // The potter's wheel.
-      m.color('#8a6540', new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16).translate(0.85, 0.2, -0.1));
-      m.pot(0.85, -0.1, 0.7, 0.23);
+    case 'kiln': {
+      // A walled yard with a domed kiln, shelves of pots under reeds, and the potter's wheel.
+      box('mud', w, 0.36, d, 0, -0.3, 0);
+      box('mudbrick', w, 0.62, 0.13, 0, 0.05, -d / 2 + 0.07);
+      box('mudbrick', 0.13, 0.62, d * 0.62, w / 2 - 0.07, 0.05, -d * 0.19);
+      const [kx, kz] = [-w * 0.24, -d * 0.2];
+      m.put('plaster', scaleUv(new THREE.CylinderGeometry(0.5, 0.64, 0.42, 20), 4, 0.5).translate(kx, 0.26, kz));
+      m.color('#5a3a30', new THREE.SphereGeometry(0.47, 20, 9, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.05, 1).translate(kx, 0.45, kz));
+      m.color('#2b1c18', new THREE.SphereGeometry(0.475, 20, 5, 0, Math.PI * 2, 0, 0.75).scale(1, 1.06, 1).translate(kx, 0.45, kz));
+      m.color('#1a100c', new THREE.CylinderGeometry(0.09, 0.1, 0.09, 10).translate(kx, 0.95, kz));
+      box('brick', 0.42, 0.36, 0.3, kx, 0.05, kz + 0.62);
+      box('dark', 0.24, 0.24, 0.05, kx, 0.05, kz + 0.76);
+      m.color('#ff8a2e', new THREE.SphereGeometry(0.09, 8, 6).scale(1, 0.7, 0.4).translate(kx, 0.13, kz + 0.79));
+      for (let i = 0; i < 6; i++) m.color('#7b5532', new THREE.CylinderGeometry(0.045, 0.045, 0.6, 7).rotateX(Math.PI / 2).translate(-w * 0.44 + (i % 3) * 0.1, 0.1 + Math.floor(i / 3) * 0.09, d * 0.3));
+      // Three shelves, each lower and further to the front.
+      for (let i = 0; i < 3; i++) {
+        const [y, z] = [0.62 - i * 0.27, -d * 0.34 + i * 0.27];
+        box('planks', w * 0.42, 0.045, 0.25, w * 0.23, y, z);
+        for (let k = 0; k < 4; k++) m.pot(w * 0.23 + (k - 1.5) * 0.27, z, 0.62 + ((k + i) % 2) * 0.1, y + 0.04);
+      }
+      for (const x of [0.02, 0.44]) for (const z of [-0.44, -0.02]) m.post(w * x, 0.05, d * z, z < -0.2 ? 1.2 : 1.05, 0.032);
+      m.reeds(w * 0.5, d * 0.5, w * 0.23, 1.17, -d * 0.24, 0.13);
+      const [px, pz] = [w * 0.22, d * 0.28];
+      m.color('#6f7f92', new THREE.CylinderGeometry(0.4, 0.42, 0.05, 24).translate(px, 0.08, pz));
+      m.color('#b4583a', new THREE.CylinderGeometry(0.3, 0.33, 0.06, 24).translate(px, 0.13, pz));
+      m.color('#c76a48', new THREE.ConeGeometry(0.28, 0.14, 24).translate(px, 0.22, pz));
+      m.pot(px, pz, 0.6, 0.24);
+      for (let i = 0; i < 5; i++) m.pot(-w * 0.12 + (i % 3) * 0.2, d * (0.32 + Math.floor(i / 3) * 0.1), 0.62, 0.05);
       break;
+    }
+    case 'market': {
+      // A brick hall behind a row of open stalls.
+      box('paving', w, 0.38, d, 0, -0.3, 0);
+      box('mudbrick', w, 1.15, d * 0.42, 0, 0.08, -d * 0.29);
+      m.flatRoof('mudbrick', w, d * 0.42, 0, 1.23, -d * 0.29, 0.17);
+      m.opening('x', -w / 2 - 0.01, 0.5, -d * 0.29, 0.34, 0.3);
+      const stalls = 3;
+      for (let i = 0; i <= stalls; i++) for (const z of [-0.07, 0.36]) m.post(-w / 2 + 0.08 + (i * (w - 0.16)) / stalls, 0.08, d * z, z < 0 ? 1.02 : 0.88, 0.035);
+      for (let i = 0; i < stalls; i++) {
+        const x = (i - (stalls - 1) / 2) * ((w - 0.16) / stalls);
+        const wide = (w - 0.16) / stalls;
+        if (i === 1) m.awning('#2f5f9c', wide - 0.02, d * 0.56, x, 1.06, d * 0.15, 0.13);
+        else m.reeds(wide - 0.05, d * 0.52, x, 1.05, d * 0.15, 0.13);
+        box('planks', wide - 0.18, 0.05, 0.34, x, 0.42, d * 0.24);
+        box('mudbrick', wide - 0.24, 0.34, 0.24, x, 0.08, d * 0.24);
+        m.opening('z', x, 0.1, -d * 0.075, 0.42, 0.72, true);
+        for (let k = 0; k < 3; k++) {
+          const gx = x + (k - 1) * 0.29;
+          const gz = d * 0.24;
+          if (i === 0) m.pot(gx, gz, 0.68, 0.47);
+          else if (i === 1) m.color(['#c0392f', '#e3b04a', '#2f7f88'][k], new THREE.CylinderGeometry(0.075, 0.075, 0.3, 10).rotateX(Math.PI / 2).translate(gx, 0.55, gz));
+          else {
+            m.color('#c89a58', new THREE.CylinderGeometry(0.13, 0.1, 0.09, 12).translate(gx, 0.51, gz));
+            for (let n = 0; n < 5; n++) m.color(['#e2b548', '#c8402c', '#8aa04a'][k], new THREE.IcosahedronGeometry(0.05, 0).translate(gx + Math.cos(n * 1.26) * 0.06, 0.57, gz + Math.sin(n * 1.26) * 0.06));
+          }
+        }
+      }
+      // Scales, sacks and jars in front and on the roof.
+      m.post(w * 0.42, 0.08, d * 0.44, 0.62, 0.02);
+      box('planks', 0.46, 0.03, 0.035, w * 0.42, 0.68, d * 0.44);
+      for (const s of [-1, 1]) m.color('#d08a4c', new THREE.CylinderGeometry(0.09, 0.05, 0.035, 12).translate(w * 0.42 + s * 0.2, 0.46, d * 0.44));
+      for (let i = 0; i < 3; i++) m.color(i % 2 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.16, 10, 8).scale(1, 0.85, 0.85).translate(-w * 0.42 + i * 0.26, 0.2, d * 0.46));
+      m.pot(-w * 0.3, -d * 0.3, 0.9, 1.28);
+      m.pot(-w * 0.2, -d * 0.25, 0.7, 1.28);
+      m.mat(w * 0.2, 1.28, -d * 0.3, 0.5, 0.36);
+      m.banner(w * 0.46, 1.25, -d * 0.4, 0.75, '#e0a02e');
+      break;
+    }
+    case 'cattleShed': {
+      box('mud', w, 0.33, d, 0, -0.3, 0);
+      box('mudbrick', w, 0.95, 0.14, 0, 0.03, -d / 2 + 0.07);
+      box('mudbrick', 0.14, 0.95, d * 0.36, -w / 2 + 0.07, 0.03, -d * 0.32);
+      box('mudbrick', 0.14, 0.95, d * 0.36, w / 2 - 0.07, 0.03, -d * 0.32);
+      for (let i = 0; i < 4; i++) m.post(-w / 2 + 0.12 + (i * (w - 0.24)) / 3, 0, -d * 0.12, 1.05, 0.045);
+      m.reeds(w + 0.12, d * 0.46, 0, 1.12, -d * 0.31, 0.13);
+      // A trough, hay, and a fence with a gap to come and go.
+      box('mudbrick', w * 0.5, 0.24, 0.3, -w * 0.1, 0.03, -d * 0.36);
+      box('water', w * 0.46, 0.02, 0.2, -w * 0.1, 0.24, -d * 0.36);
+      m.put('thatch', scaleUv(new THREE.ConeGeometry(0.42, 0.62, 12), 3, 1).translate(w * 0.36, 0.33, -d * 0.28));
+      const rail = (x0: number, z0: number, x1: number, z1: number) => {
+        const long = Math.hypot(x1 - x0, z1 - z0);
+        const n = Math.max(1, Math.round(long / 0.6));
+        for (let i = 0; i <= n; i++) m.post(x0 + ((x1 - x0) * i) / n, -0.1, z0 + ((z1 - z0) * i) / n, 0.66, 0.035);
+        for (const y of [0.2, 0.42]) m.put('planks', slab(long, 0.05, 0.04).rotateY(-Math.atan2(z1 - z0, x1 - x0)).translate((x0 + x1) / 2, y, (z0 + z1) / 2));
+      };
+      rail(-w / 2 + 0.05, -d * 0.12, -w / 2 + 0.05, d / 2 - 0.05);
+      rail(-w / 2 + 0.05, d / 2 - 0.05, w * 0.18, d / 2 - 0.05);
+      rail(w * 0.42, d / 2 - 0.05, w / 2 - 0.05, d / 2 - 0.05);
+      rail(w / 2 - 0.05, d / 2 - 0.05, w / 2 - 0.05, -d * 0.12);
+      m.pot(w * 0.44, d * 0.1, 0.95);
+      m.pot(w * 0.4, d * 0.2, 0.75);
+      break;
+    }
+    case 'temple': {
+      // Terraces with broad steps, a pillared hall, and a sacred tree like the one on many seals.
+      box('brick', w, 0.66, d, 0, -0.3, 0);
+      box('mudbrick', w * 0.84, 0.36, d * 0.8, 0, 0.36, -d * 0.07);
+      for (let i = 0; i < 5; i++) box('paving', w * 0.32, 0.145 * (5 - i), 0.17, 0, 0, d / 2 - 0.62 + i * 0.17);
+      const y = 0.72;
+      const hall = -d * 0.15;
+      box('plaster', w * 0.56, 1.2, d * 0.42, 0, y, hall);
+      m.colorBox('#8c3d2c', w * 0.565, 0.1, d * 0.425, 0, y + 0.1, hall);
+      m.colorBox('#8c3d2c', w * 0.565, 0.07, d * 0.425, 0, y + 1.02, hall);
+      m.flatRoof('plaster', w * 0.62, d * 0.47, 0, y + 1.2, hall, 0.17);
+      box('mudbrick', w * 0.34, 0.5, d * 0.27, 0, y + 1.25, hall);
+      m.flatRoof('plaster', w * 0.38, d * 0.31, 0, y + 1.75, hall, 0.13);
+      m.color('#e8b84c', new THREE.SphereGeometry(0.13, 14, 10).translate(0, y + 2.05, hall));
+      m.color('#e8b84c', new THREE.ConeGeometry(0.05, 0.3, 10).translate(0, y + 2.26, hall));
+      const porch = hall + d * 0.21 + 0.42;
+      for (let i = 0; i < 4; i++) {
+        const x = (i - 1.5) * w * 0.17;
+        m.color('#a5402a', new THREE.CylinderGeometry(0.065, 0.085, 0.92, 12).translate(x, y + 0.46, porch));
+        m.color('#e3b04a', new THREE.CylinderGeometry(0.11, 0.07, 0.1, 12).translate(x, y + 0.96, porch));
+      }
+      box('planks', w * 0.62, 0.1, 0.56, 0, y + 1.01, porch - 0.2);
+      m.opening('z', 0, y, hall + d * 0.21 + 0.01, 0.52, 0.86, true);
+      for (const s of [-1, 1]) {
+        m.opening('x', -w * 0.28 - 0.01, y + 0.42, hall + s * d * 0.1, 0.24, 0.34);
+        // Oil lamps on stone pillars beside the steps.
+        box('stone', 0.2, 0.62, 0.2, s * w * 0.22, 0.36, d * 0.36);
+        m.color('#b4583a', new THREE.CylinderGeometry(0.15, 0.08, 0.08, 12).translate(s * w * 0.22, 1.02, d * 0.36));
+        m.color('#ffb04a', new THREE.ConeGeometry(0.05, 0.16, 8).translate(s * w * 0.22, 1.13, d * 0.36));
+        m.pot(s * w * 0.12, d * 0.29, 0.85, y);
+        m.banner(s * w * 0.4, 0.72, -d * 0.4, 1.7, s < 0 ? '#c9842a' : '#b8322a');
+      }
+      // The pipal tree stands in a ring of bricks.
+      const [tx, tz] = [-w * 0.37, d * 0.3];
+      m.put('brick', scaleUv(new THREE.CylinderGeometry(0.34, 0.36, 0.2, 16), 3, 0.3).translate(tx, 0.45, tz));
+      m.color('#6b4f3a', new THREE.CylinderGeometry(0.04, 0.075, 0.75, 7).translate(tx, 0.85, tz));
+      for (let i = 0; i < 11; i++) {
+        const a = i * 2.4;
+        const out = i ? 0.14 + (i % 3) * 0.1 : 0;
+        m.color(['#5f7a38', '#7b9448', '#4c6630'][i % 3], new THREE.IcosahedronGeometry(0.2, 1).scale(1, 0.72, 1).translate(tx + Math.cos(a) * out, 1.3 + (i % 4) * 0.12, tz + Math.sin(a) * out));
+      }
+      m.tub(w * 0.38, d * 0.33, 1.1, 0.36);
+      break;
+    }
+    case 'windmill': {
+      // A tower of stone and plaster. The sails turn on their own; see BuildingView.
+      box('stone', w, 0.4, d, 0, -0.3, 0);
+      m.put('stone', scaleUv(new THREE.CylinderGeometry(0.62, 0.74, 0.7, 20, 1), 5, 0.7).translate(0, 0.42, 0));
+      m.put('plaster', scaleUv(new THREE.CylinderGeometry(0.44, 0.62, 1.6, 20, 1), 4, 1.6).translate(0, 1.55, 0));
+      m.color('#8c3d2c', new THREE.CylinderGeometry(0.455, 0.465, 0.09, 20, 1, true).translate(0, 2.26, 0));
+      m.put('thatch', scaleUv(new THREE.ConeGeometry(0.62, 0.62, 20, 1), 4, 1).translate(0, 2.64, 0));
+      m.put('planks', new THREE.CylinderGeometry(0.05, 0.05, 0.9, 8).rotateX(Math.PI / 2).rotateY(-Math.PI / 4).translate(-0.28, 2.1, 0.28));
+      m.opening('z', 0.05, 0.1, 0.72, 0.36, 0.62, true);
+      m.opening('x', -0.55, 1.35, 0, 0.2, 0.24);
+      // Water lifted by the wind runs into a basin.
+      box('brick', 0.6, 0.22, 0.34, w * 0.27, 0.1, d * 0.4);
+      box('water', 0.48, 0.02, 0.22, w * 0.27, 0.3, d * 0.4);
+      m.pot(-w * 0.4, d * 0.38, 0.8, 0.1);
+      break;
+    }
     case 'tradingYard':
       box('paving', w, 0.42, d, 0, -0.3, 0);
       box('mudbrick', w, 0.5, 0.18, 0, 0.12, -d / 2 + 0.09);
@@ -558,9 +817,13 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
       }
       break;
     case 'farm': {
-      const earth = b.fertile ? 'fertile' : 'soil';
-      box(earth, b.w - 0.1, 0.4, b.d - 0.1, 0, -0.33, 0);
-      for (let i = 0; i < 8; i++) box(earth, b.w - 0.3, 0.07, 0.2, 0, 0.07, (i - 3.5) * 0.45);
+      // Ploughed ground inside a low bank of earth, with a ditch that brings water.
+      box(b.fertile ? 'tilledRich' : 'tilled', b.w - 0.34, 0.4, b.d - 0.34, 0, -0.33, 0);
+      for (const s of [-1, 1]) {
+        box('soil', b.w - 0.02, 0.3, 0.17, 0, -0.18, s * (b.d / 2 - 0.1));
+        box('soil', 0.17, 0.3, b.d - 0.1, s * (b.w / 2 - 0.1), -0.18, 0);
+      }
+      box('water', 0.07, 0.02, b.d - 0.5, b.w / 2 - 0.23, 0.075, 0);
       break;
     }
     case 'garden':
@@ -579,18 +842,28 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
       m.color('#d9b06a', new THREE.CylinderGeometry(0.01, 0.01, 0.4, 4).translate(0.05, 0.9, 0));
       m.pot(0.05, 0, 0.6, 0.55);
       break;
-    case 'granary':
-      box('brick', w, 0.85, d, 0, -0.3, 0);
-      for (let col = 0; col < 3; col++) {
-        for (const s of [-1, 1]) {
-          const x = (col - 1) * (w / 3);
-          box('brick', w / 3 - 0.35, 0.95, d / 2 - 0.45, x, 0.55, s * (d / 4));
-          m.gable('roof', 'planks', w / 3 - 0.35, d / 2 - 0.45, x, 1.5, s * (d / 4), 0.45, false, 0.12, 0.08);
-          m.opening('z', x, 0.75, s * (d / 4) + d / 4 - 0.22, 0.3, 0.34);
-        }
-      }
-      for (const s of [-1, 1]) m.color('#d9c08c', new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.85, 0.9).translate(s * 0.6, 0.72, d / 2 - 0.14));
+    case 'granary': {
+      // One great round store under a roof like a wheel, on a floor of tiles.
+      box('brick', w, 0.5, d, 0, -0.3, 0);
+      box('paving', w - 0.3, 0.03, d - 0.3, 0, 0.19, 0);
+      const r = d * 0.46;
+      m.put('plaster', scaleUv(new THREE.CylinderGeometry(r, r + 0.06, 1.35, 36, 1), 14, 1.35).translate(0, 0.86, 0));
+      m.color('#8c3d2c', new THREE.CylinderGeometry(r + 0.045, r + 0.06, 0.16, 36, 1, true).translate(0, 0.36, 0));
+      m.put('mudbrick', scaleUv(new THREE.CylinderGeometry(r + 0.1, r + 0.1, 0.2, 36, 1), 14, 0.2).translate(0, 1.6, 0));
+      m.put('thatch', scaleUv(new THREE.ConeGeometry(r + 0.02, 0.34, 36, 1), 12, 2).translate(0, 1.86, 0));
+      const slope = Math.atan2(0.34, r);
+      for (let i = 0; i < 8; i++) m.put('planks', slab(r + 0.08, 0.07, 0.1).rotateZ(-slope).translate(r / 2, 1.9, 0).rotateY((i * Math.PI) / 4));
+      m.put('planks', new THREE.CylinderGeometry(0.17, 0.17, 0.12, 14).translate(0, 2.06, 0));
+      m.opening('z', 0, 0.22, r + 0.03, 0.62, 0.84, true);
+      m.opening('x', -r - 0.04, 0.8, 0, 0.5, 0.32);
+      // A ladder up to the hatch, and sacks waiting to go in.
+      for (const s of [-1, 1]) m.color('#8a6540', new THREE.CylinderGeometry(0.026, 0.026, 1.85, 6).rotateX(-0.2).translate(r * 0.62 + s * 0.15, 1.05, r * 0.86));
+      for (let i = 0; i < 7; i++) m.colorBox('#a57c50', 0.32, 0.035, 0.035, r * 0.62, 0.32 + i * 0.23, r * 0.86 + 0.15 - i * 0.047);
+      for (let i = 0; i < 5; i++) m.color(i % 2 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.85, 0.85).translate(-r * 0.66 + (i % 3) * 0.32, 0.36 + (i > 2 ? 0.26 : 0), d * 0.44));
+      for (const s of [-1, 1]) m.tub(s * w * 0.42, d * 0.38, 1.1, 0.2);
+      m.pot(w * 0.42, d * 0.12, 1.1, 0.2);
       break;
+    }
     default: {
       // A sunken pool with steps at both ends, inside a pillared court.
       box('paving', w, 0.7, d, 0, -0.3, 0);
@@ -611,3 +884,17 @@ export function buildModel(b: Building, materials: Materials): THREE.Group {
   }
   return m.group(materials);
 }
+
+/** Four sails of reed matting on crossed poles, around the point they turn on. */
+export function sails(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [tint(new THREE.CylinderGeometry(0.09, 0.09, 0.16, 12).rotateX(Math.PI / 2), '#5f4029')];
+  for (let i = 0; i < 4; i++) {
+    const turn = (g: THREE.BufferGeometry) => g.rotateZ((i * Math.PI) / 2);
+    parts.push(tint(turn(new THREE.BoxGeometry(0.05, 1.45, 0.05).translate(0, 0.72, 0)), '#6b4a30'));
+    parts.push(tint(turn(new THREE.BoxGeometry(0.34, 1.05, 0.015).rotateY(0.25).translate(0.2, 0.86, 0)), i % 2 ? '#e9dcc0' : '#d8c08c'));
+    for (const y of [0.4, 0.75, 1.1, 1.34]) parts.push(tint(turn(new THREE.BoxGeometry(0.36, 0.025, 0.03).rotateY(0.25).translate(0.2, y, 0.012)), '#8a6540'));
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+}
+/** Where the sails sit on a windmill, from the middle of its base. */
+export const SAILS_AT = [-0.62, 2.1, 0.62] as const;

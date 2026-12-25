@@ -1,6 +1,6 @@
 /** Helpers shared by the tests. Not part of the game. */
 import { expect } from 'vitest';
-import { type BuildingKind, BUILDINGS, type NodeKind } from './defs';
+import { type BuildingKind, BUILDINGS, larder, type NodeKind } from './defs';
 import { isWalkable } from './map';
 import { type Building, type Unit, World } from './world';
 
@@ -57,7 +57,7 @@ export function build(world: World, units: Unit[], kind: BuildingKind, flooded?:
   return [...world.buildings.values()].find((b) => b.x === place.x && b.z === place.z)!;
 }
 
-export const rich = (world: World) => Object.assign(world.stock, { food: 5000, wood: 5000, stone: 5000, clay: 5000, bricks: 5000, pottery: 500, copper: 5000 });
+export const rich = (world: World) => Object.assign(world.stock, { food: 5000, wood: 5000, stone: 5000, clay: 5000, bricks: 5000, pottery: 500, copper: 5000, gold: 500 });
 
 /** One decision of a simple player, using only the commands a real player has. Call once a second. */
 export function playerTurn(world: World) {
@@ -81,7 +81,7 @@ export function playerTurn(world: World) {
     if (place) world.issue({ type: 'build', unitIds: world.units.slice(-3).map((u) => u.id), kind: next, ...place });
   }
   const store = sites().find((b) => b.kind === 'center')!;
-  if (!store.queue && world.units.length < Math.min(18, world.housing) && world.stock.food > 90) world.issue({ type: 'train', id: store.id });
+  if (!store.queue && world.units.length < Math.min(18, world.housing) && larder(world.stock) > 90) world.issue({ type: 'train', id: store.id });
 
   for (const u of world.units.filter((u) => u.task.type === 'idle')) {
     const at = (kind: BuildingKind) => sites().find((b) => b.kind === kind && b.progress >= 1 && world.workersAt(b.id) < 3);

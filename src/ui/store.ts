@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { type BuildingKind, START, type Stock } from '../sim/defs';
-import type { TrackName } from '../audio/Music';
-import type { Channel } from '../audio/Sound';
+import type { Season } from '../sim/climate';
+import { type BuildingKind, type BuildMenuName, START, type Stock } from '../sim/defs';
+import { type Place, readSetting, type Setting, writeSetting } from '../storage';
+import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
+import { type Channel, savedVolume } from '../audio/Sound';
 import type { Building, Caravan, Notice } from '../sim/world';
 
 export type MenuPage = 'story' | 'settings' | 'controls' | 'music' | 'indus' | 'developer';
@@ -21,6 +23,17 @@ export interface Goal {
 
 /** What the HUD shows. The game pushes a snapshot a few times a second; React never reads the world. */
 interface HudState {
+  place: Place;
+  /** Which group of buildings is open. */
+  category: BuildMenuName | null;
+  /** How far prices at the market have dropped. */
+  glut: Stock;
+  /** Time of day, from 0 (midnight) to 1. */
+  hour: number;
+  season: Season;
+  wet: number;
+  dayAndNight: boolean;
+  weather: boolean;
   stock: Stock;
   people: number;
   housing: number;
@@ -58,7 +71,25 @@ interface HudState {
   saving: 'on' | 'failed' | 'off';
 }
 
+/** What the player chose earlier in this browser. */
+export const preferences = () => ({
+  muted: readSetting('sound') === 'off',
+  volumes: { effects: savedVolume('effects'), music: savedVolume('music') },
+  track: (Object.keys(TRACKS) as TrackName[]).find((t) => t === readSetting(TRACK_SETTING)) ?? 'morning',
+  storyOn: readSetting('story') !== 'off',
+  showFps: readSetting('fps') === 'on',
+  dayAndNight: readSetting('day') !== 'off',
+  weather: readSetting('weather') !== 'off',
+});
+
 export const useHud = create<HudState>(() => ({
+  ...preferences(),
+  place: 'valley',
+  category: null,
+  glut: { ...START },
+  hour: 0.3,
+  season: 'autumn',
+  wet: 0,
   stock: { ...START },
   people: 0,
   housing: 0,
@@ -69,14 +100,9 @@ export const useHud = create<HudState>(() => ({
   fps: 0,
   speed: 1,
   guards: 0,
-  muted: false,
-  volumes: { effects: 0.8, music: 0.5 },
-  track: 'morning',
-  showFps: false,
   menu: null,
   chapter: null,
   told: [],
-  storyOn: true,
   lesson: null,
   raid: { on: true, phase: 'quiet', side: '', seconds: 0, raiders: 0 },
   selected: 0,
@@ -109,3 +135,49 @@ export function pushHudState(next: Partial<HudState>) {
   }
   if (Object.keys(changed).length) useHud.setState(changed);
 }
+
+/** Everything the settings page can change. A running game does more with it than remember it. */
+export interface Choices {
+  toggleSound(): void;
+  setVolume(channel: Channel, value: number): void;
+  setTrack(track: TrackName): void;
+  setStory(on: boolean): void;
+  setShowFps(on: boolean): void;
+  setDayAndNight(on: boolean): void;
+  setWeather(on: boolean): void;
+}
+
+const remember = (name: Setting, on: boolean) => writeSetting(name, on ? 'on' : 'off');
+
+/** Used while no game is running: the choices count from the next game on. */
+export const LATER: Choices = {
+  toggleSound() {
+    const muted = !useHud.getState().muted;
+    remember('sound', !muted);
+    useHud.setState({ muted });
+  },
+  setVolume(channel, value) {
+    writeSetting(channel, String(value));
+    useHud.setState((s) => ({ volumes: { ...s.volumes, [channel]: value } }));
+  },
+  setTrack(track) {
+    writeSetting(TRACK_SETTING, track);
+    useHud.setState({ track });
+  },
+  setStory(storyOn) {
+    remember('story', storyOn);
+    useHud.setState({ storyOn });
+  },
+  setShowFps(showFps) {
+    remember('fps', showFps);
+    useHud.setState({ showFps });
+  },
+  setDayAndNight(dayAndNight) {
+    remember('day', dayAndNight);
+    useHud.setState({ dayAndNight });
+  },
+  setWeather(weather) {
+    remember('weather', weather);
+    useHud.setState({ weather });
+  },
+};

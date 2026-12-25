@@ -1,46 +1,75 @@
 import { useEffect, useRef, useState } from 'react';
-import { Game } from '../Game';
+import { Game, type GameOptions } from '../Game';
 import { loadTextures } from '../render/photoTextures';
-import { readSave, setAsideSave } from '../storage';
+import { LANDS, SITE_IDS, VALLEY } from '../sim/sites';
+import { type Place, readSave, setAsideSave, writeSetting } from '../storage';
 import { Hud } from './Hud';
+import { StartScreen } from './StartScreen';
+import { useHud } from './store';
 
-/** ?seed= picks a map and ?villagers= a crowd size (up to 500). Such test games are never saved. */
-function testOptions() {
+/** ?seed= picks a map, ?site= a place and ?villagers= a crowd size (up to 500). Such test games start at once and are never saved. */
+function testOptions(): GameOptions | null {
   const query = new URLSearchParams(location.search);
-  if (!query.has('seed') && !query.has('villagers')) return null;
+  if (!query.has('seed') && !query.has('villagers') && !query.has('site')) return null;
   const integer = (name: string, fallback: number, max: number) => {
     const n = Number.parseInt(query.get(name) ?? '', 10);
     return n > 0 ? Math.min(n, max) : fallback;
   };
-  return { seed: integer('seed', 2600, 2 ** 31 - 1), villagers: integer('villagers', 6, 500), saved: null, autosave: false };
+  const site = SITE_IDS.find((id) => id === query.get('site'));
+  return { seed: integer('seed', site ? LANDS[site].seed : VALLEY.seed, 2 ** 31 - 1), villagers: integer('villagers', 6, 500), saved: null, autosave: false, site };
 }
 
-const FIRST_SEED = 2600;
+interface Visit {
+  place: Place;
+  fresh: boolean;
+  /** Goes up with every start, so that starting again builds everything anew. */
+  round: number;
+  test?: GameOptions;
+}
 
-function startGame(host: HTMLElement, fresh: boolean): Game {
-  const test = testOptions();
+function startGame(host: HTMLElement, { place, fresh, test }: Visit): Game {
   if (test) return new Game(host, test);
-  const saved = fresh ? null : readSave();
+  const saved = fresh ? null : readSave(place);
   if (saved) {
     try {
       return new Game(host, { seed: saved.world.seed, villagers: 0, saved, autosave: true });
     } catch (e) {
       console.error('The saved village could not be loaded', e);
-      setAsideSave();
+      setAsideSave(place);
       host.replaceChildren();
     }
   }
-  // Every new village after the first gets a different piece of the valley.
-  const seed = fresh ? 1 + Math.floor(Math.random() * 1e6) : FIRST_SEED;
+  if (place !== 'valley') return new Game(host, { seed: LANDS[place].seed, villagers: 6, saved: null, autosave: true, site: place });
+  // Every new village in the valley after the first gets a different piece of it.
+  const seed = everPlayed && fresh ? 1 + Math.floor(Math.random() * 1e6) : VALLEY.seed;
   return new Game(host, { seed, villagers: 6, saved: null, autosave: true });
 }
+/** Whether this browser had a village in the valley when the last game was started. */
+let everPlayed = false;
 
 export function App() {
+  const [visit, setVisit] = useState<Visit | null>(() => {
+    const test = testOptions();
+    return test && { place: 'valley', fresh: true, round: 0, test };
+  });
+  if (!visit) {
+    return <StartScreen onPlay={(place, fresh) => {
+      everPlayed = place === 'valley' && readSave(place) !== null;
+      writeSetting('place', place);
+      setVisit({ place, fresh, round: 0 });
+    }} />;
+  }
+  const restart = () => {
+    everPlayed = true;
+    setVisit({ ...visit, fresh: true, round: visit.round + 1 });
+  };
+  return <Village key={visit.round} visit={visit} onRestart={restart} onLeave={() => setVisit(null)} />;
+}
+
+function Village({ visit, onRestart, onLeave }: { visit: Visit; onRestart: () => void; onLeave: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [game, setGame] = useState<Game | null>(null);
   const [error, setError] = useState(false);
-  /** Goes up each time the player asks for a new village. */
-  const [round, setRound] = useState(0);
 
   useEffect(() => {
     let instance: Game | null = null;
@@ -48,7 +77,7 @@ export function App() {
     void loadTextures().then(() => {
       if (left) return;
       try {
-        instance = startGame(host.current!, round > 0);
+        instance = startGame(host.current!, visit);
       } catch (e) {
         console.error(e);
         setError(true);
@@ -62,8 +91,14 @@ export function App() {
       setGame(null);
       instance?.dispose();
     };
-  }, [round]);
+    // `visit` never changes during the life of this component: a new round gets a new key.
+  }, []);
 
+  const leave = () => {
+    game?.save();
+    useHud.setState({ menu: null, chapter: null });
+    onLeave();
+  };
   return (
     <>
       <div ref={host} className="game-host" />
@@ -71,9 +106,10 @@ export function App() {
         <div className="error" role="alert">
           <h1>The game could not start</h1>
           <p>It needs WebGL 2. Turn on hardware acceleration in your browser, or try another browser.</p>
+          <button onClick={leave}>Main menu</button>
         </div>
       ) : (
-        game ? <Hud key={round} game={game} onNewVillage={() => setRound(round + 1)} /> : <p className="loading" role="status">Loading the valley…</p>
+        game ? <Hud game={game} onRestart={onRestart} onLeave={leave} /> : <p className="loading" role="status">Loading the land…</p>
       )}
     </>
   );

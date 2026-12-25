@@ -311,7 +311,7 @@ export const TEXTURE_CREDITS: Credit[] = [
     licence: 'CC BY-SA 2.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/2.0',
     page: 'https://commons.wikimedia.org/wiki/File:Lion_Rug_(30424456810).jpg',
   },
-  { alt: '', title: 'Brick, plaster, stone, wood, thatch and rock', author: 'Poly Haven', licence: 'CC0', licenceUrl: 'https://polyhaven.com/license', page: 'https://polyhaven.com/textures' },
+  { alt: '', title: 'Brick, plaster, stone, wood, thatch, rock and soil', author: 'Poly Haven', licence: 'CC0', licenceUrl: 'https://polyhaven.com/license', page: 'https://polyhaven.com/textures' },
 ];
 
 export const photoUrl = (name: PhotoName) => `${import.meta.env.BASE_URL}photos/${name}.webp`;

@@ -4,7 +4,7 @@ import { BUILDINGS, type BuildingKind, CROPS, isWall } from '../sim/defs';
 import { noise } from '../sim/rng';
 import { type Building, isField, type World } from '../sim/world';
 import type { Ground } from './scenery';
-import { buildModel, heightOf, makeMaterials, stoneWallShape, woodWallShape } from './buildingModels';
+import { buildModel, heightOf, makeMaterials, SAILS_AT, sails, stoneWallShape, woodWallShape } from './buildingModels';
 import { paint, tint } from './textures';
 
 /** A few stalks with heavy golden ears. */
@@ -27,13 +27,23 @@ function flowers(): THREE.BufferGeometry {
 }
 
 const MAX_WALLS = 1500;
+const MAX_FIRES = 80;
+/** Where a fire burns at night: a share of the width, and steps in front of the building. */
+const FIRES: Partial<Record<BuildingKind, readonly [number, number]>> = {
+  center: [0.2, 0.55], house: [0.85, 0.5], guardhouse: [0.5, 0.45], market: [0.5, 0.5], temple: [0.75, 0.4], kiln: [0.3, 0.35], granary: [0.75, 0.4], storehouse: [0.2, 0.4], tradingYard: [0.2, 0.4], gate: [1.3, 0.3], tower: [0.5, 0.4], cattleShed: [0.75, 0.4],
+};
 
 /** Draws each building as one merged mesh per material, and keeps them in step with the world. */
 export class BuildingView {
   readonly group = new THREE.Group();
-  private views = new Map<number, { key: string; root: THREE.Group; model: THREE.Group; plot: THREE.Mesh; badge: THREE.Sprite; crops?: THREE.InstancedMesh }>();
+  private views = new Map<number, { key: string; root: THREE.Group; model: THREE.Group; plot: THREE.Mesh; badge: THREE.Sprite; crops?: THREE.InstancedMesh; sails?: THREE.Mesh }>();
+  private spin = 0;
+  private place = new THREE.Matrix4();
+  private glow: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private flames: THREE.InstancedMesh;
   private materials = makeMaterials();
   private plants = { farm: wheat(), garden: flowers() };
+  private mill = sails();
   private hammer = new THREE.SpriteMaterial({
     depthTest: false,
     map: paint(64, 64, (c) => {
@@ -62,6 +72,27 @@ export class BuildingView {
     private world: World,
     private ground: Ground,
   ) {
+    const light = paint(128, 128, (c) => {
+      const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, 'rgb(255 190 110)');
+      g.addColorStop(0.35, 'rgb(190 96 34)');
+      g.addColorStop(1, 'rgb(0 0 0)');
+      c.fillStyle = g;
+      c.fillRect(0, 0, 128, 128);
+    });
+    this.glow = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(4.6, 4.6).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: light, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), MAX_FIRES,
+    );
+    this.flames = new THREE.InstancedMesh(mergeGeometries([
+      ...[0, 1, 2].map((i) => tint(new THREE.CylinderGeometry(0.022, 0.026, 0.3, 5).rotateZ(1.25).translate(0, 0.04, 0).rotateY(i * 2.1), '#4a2f1e')),
+      tint(new THREE.ConeGeometry(0.09, 0.28, 7).translate(0, 0.17, 0), '#ff8a2a'), tint(new THREE.ConeGeometry(0.05, 0.19, 6).translate(0.03, 0.15, 0.04), '#ffd86a'),
+    ]), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }), MAX_FIRES);
+    for (const mesh of [this.glow, this.flames]) {
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      this.group.add(mesh);
+    }
     for (const { mesh } of Object.values(this.walls)) {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
@@ -89,8 +120,12 @@ export class BuildingView {
     }
   }
 
-  update() {
+  /** `night` is 0 by day and 1 when it is dark: then lamps shine in the houses and fires burn in front of them. */
+  update(dt = 0, night = 0, wind = 0.5) {
     const { buildings } = this.world;
+    this.spin += dt * (0.5 + wind);
+    this.materials.dark.emissive.set('#ff9436').multiplyScalar(night * 0.85);
+    this.updateFires(night);
     for (const [id, view] of this.views) {
       const b = buildings.get(id);
       if (b && !this.isPlainWall(b)) continue;
@@ -114,7 +149,30 @@ export class BuildingView {
       view.badge.visible = b.progress < 1 || b.hp < 100;
       view.badge.position.y = BuildingView.height(b) + 0.7;
       if (view.crops) this.grow(view.crops, b);
+      if (view.sails) view.sails.rotation.z = this.spin;
     }
+  }
+
+  /** A warm glow on the ground at each doorstep, and a flame in it. */
+  private updateFires(night: number) {
+    const lit = night > 0.03;
+    this.glow.visible = this.flames.visible = lit;
+    if (!lit) return;
+    let n = 0;
+    const flicker = this.spin * 9;
+    for (const b of this.world.buildings.values()) {
+      const at = FIRES[b.kind];
+      if (!at || b.progress < 1 || n >= MAX_FIRES) continue;
+      const x = b.x + b.w * at[0];
+      const z = b.z + b.d + at[1];
+      const y = this.ground.heightAt(x, z);
+      const live = 0.9 + Math.sin(flicker + b.id * 2.1) * 0.06 + Math.sin(flicker * 2.7 + b.id) * 0.05;
+      this.glow.setMatrixAt(n, this.place.makeScale(live, 1, live).setPosition(x, y + 0.05, z));
+      this.flames.setMatrixAt(n++, this.place.makeScale(1, live * 1.1, 1).setPosition(x, y, z));
+    }
+    this.glow.count = this.flames.count = n;
+    this.glow.instanceMatrix.needsUpdate = this.flames.instanceMatrix.needsUpdate = true;
+    this.glow.material.opacity = night * 0.6;
   }
 
   /** Free textures and materials that the scene walk cannot see. */
@@ -124,6 +182,7 @@ export class BuildingView {
       m.dispose();
     }
     for (const p of Object.values(this.plants)) p.dispose();
+    this.mill.dispose();
   }
 
   private drop(root: THREE.Group) {
@@ -133,7 +192,7 @@ export class BuildingView {
         o.dispose();
         (o.material as THREE.Material).dispose(); // Crops own their material; the rest is shared.
       }
-      else if (o instanceof THREE.Mesh) o.geometry.dispose();
+      else if (o instanceof THREE.Mesh && o.geometry !== this.mill) o.geometry.dispose();
     });
   }
 
@@ -253,8 +312,19 @@ export class BuildingView {
       crops.castShadow = true;
       root.add(crops);
     }
+    let sails: THREE.Mesh | undefined;
+    if (b.kind === 'windmill') {
+      sails = new THREE.Mesh(this.mill, this.materials.paint);
+      sails.castShadow = true;
+      // They face the player.
+      const axle = new THREE.Group();
+      axle.position.set(...SAILS_AT);
+      axle.rotation.y = -Math.PI / 4;
+      axle.add(sails);
+      model.add(axle);
+    }
     this.group.add(root);
-    return { key, root, model, plot, badge, crops };
+    return { key, root, model, plot, badge, crops, sails };
   }
 }
 

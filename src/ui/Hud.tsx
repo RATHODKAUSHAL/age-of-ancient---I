@@ -1,26 +1,29 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { type Game, SPEEDS } from '../Game';
-import { iconUrl, peopleIconUrl } from './icons';
+import { SEASON_NAMES } from '../sim/climate';
 import {
-  type FighterKind, HOMES,
-  BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, FLOOD, GUARD_KINDS, GUARDS, type HouseLevel, HOUSES, RECIPES, RESOURCES, type Resource, type Stock,
-  isWall, VILLAGER, WORKPLACE_SLOTS, YEAR,
+  BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, type FighterKind, FLOOD, GUARD_KINDS, GUARDS, HERD, HOMES, type HouseLevel, HOUSES,
+  isWall, MENU_NAMES, RECIPES, RESOURCE_NAMES, RESOURCES, type Resource, shortOf, type Stock, VILLAGER, WORKPLACE_SLOTS, YEAR,
 } from '../sim/defs';
-import { MainMenu } from './MainMenu';
-import { Minimap } from './Minimap';
-import { StoryPage } from './StoryPage';
+import { SITES } from '../story/sites';
 import { LESSONS } from '../tutorial';
+import { iconUrl, menuIconUrl, peopleIconUrl, skyIconUrl } from './icons';
+import { MainMenu } from './MainMenu';
+import { Market } from './Market';
+import { Minimap } from './Minimap';
+import { Rings } from './Rings';
+import { StoryPage } from './StoryPage';
 import { type BuildingInfo, useHud, useHudFields } from './store';
 
-const affordable = (stock: Stock, cost: Cost) => RESOURCES.every((r) => stock[r] >= (cost[r] ?? 0));
+const affordable = (stock: Stock, cost: Cost) => !shortOf(stock, cost).length;
 
 /** The symbol that stands for a material. It is named for screen readers and on hover. */
 function Icon({ resource }: { resource: Resource }) {
-  return <img className="icon" src={iconUrl(resource)} alt={resource} title={resource} />;
+  return <img className="icon" src={iconUrl(resource)} alt={RESOURCE_NAMES[resource]} title={RESOURCE_NAMES[resource]} />;
 }
 
 /** The parts of a price the village cannot pay, such as "wood,stone". */
-const missing = (stock: Stock, cost: Cost) => RESOURCES.filter((r) => stock[r] < (cost[r] ?? 0)).join();
+const missing = (stock: Stock, cost: Cost) => shortOf(stock, cost).join();
 
 function Price({ cost, short }: { cost: Cost; short: string }) {
   return (
@@ -47,62 +50,105 @@ function Action(props: { onClick: () => void; cost?: Cost; hotkey?: string; disa
   );
 }
 
-export function Hud({ game, onNewVillage }: { game: Game; onNewVillage: () => void }) {
+export function Hud({ game, onRestart, onLeave }: { game: Game; onRestart: () => void; onLeave: () => void }) {
   return (
     // Keep keyboard focus on the game when buttons are clicked with the mouse. Pages with text and sliders behave as usual.
-    <div onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
-      <TopBar game={game} />
+    <div className="hud" onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
       <div className="left">
+        <Badge game={game} />
         <Guide game={game} />
         <RaidButton game={game} />
         <TradersButton game={game} />
         <Notices />
       </div>
+      <Goods />
       <div className="right">
+        <Clock />
         <Catalogue game={game} />
       </div>
-      <div className="bottom">
+      <div className="corner">
+        <Speeds game={game} />
         <Minimap game={game} />
-        <Panel game={game} />
       </div>
+      <div className="bottom">
+        <Panel game={game} />
+        <Toolbar game={game} />
+      </div>
+      <MarketWindow game={game} />
       <TrainBar game={game} />
       <StoryPage game={game} />
-      <MainMenu game={game} onNewVillage={onNewVillage} />
+      <MainMenu game={game} onRestart={onRestart} onLeave={onLeave} />
     </div>
   );
 }
 
-function TopBar({ game }: { game: Game }) {
-  const { stock, people, guards, housing, idle, hungry, seconds, speed } = useHudFields('stock', 'people', 'guards', 'housing', 'idle', 'hungry', 'seconds', 'speed');
-  const t = seconds % YEAR;
-  const flooding = t >= FLOOD.rise && t < FLOOD.end;
-  const wait = Math.ceil(FLOOD.rise - t + (t >= FLOOD.end ? YEAR : 0));
+function Badge({ game }: { game: Game }) {
+  const { place, people, guards, housing, idle } = useHudFields('place', 'people', 'guards', 'housing', 'idle');
   return (
-    <header className="topbar">
-      <button className="small" onClick={() => game.openMenu('story')}>☰ Menu</button>
+    <header className="badge">
+      <img className="portrait" src={game.thumbnails.center} alt="" />
+      <div>
+        <h1>{place === 'valley' ? 'Valley village' : SITES[place].name}</h1>
+        <p className={people >= housing ? 'short' : ''} title="People and homes"><img className="icon" src={peopleIconUrl('villager')} alt="" />{people} of {housing} homes filled</p>
+        <div className="row">
+          <button className="small" onClick={() => game.openMenu(useHud.getState().saving === 'off' ? 'settings' : 'story')}>☰ Menu</button>
+          <button className="small" onClick={() => game.nextIdle()} disabled={!idle}>{idle} idle <kbd>.</kbd></button>
+          {guards > 0 && <button className="small" onClick={() => game.selectGuards()}>{guards} {guards === 1 ? 'soldier' : 'soldiers'} <kbd>G</kbd></button>}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function Goods() {
+  const { stock, hungry } = useHudFields('stock', 'hungry');
+  return (
+    <div className="goods-strip" role="group" aria-label="Goods in store">
       {RESOURCES.map((r) => (
-        <span key={r} className={r === 'food' && hungry ? 'stat short' : 'stat'} title={r}>
+        <span key={r} className={r === 'food' && hungry ? 'stat short' : 'stat'} title={RESOURCE_NAMES[r]}>
           <Icon resource={r} />
           <b>{stock[r]}</b>
         </span>
       ))}
-      <span className={people >= housing ? 'stat short' : 'stat'} title="Villagers and homes"><b>{people}/{housing}</b> people</span>
-      {guards > 0 && <button className="small" onClick={() => game.selectGuards()}>{guards} {guards === 1 ? 'soldier' : 'soldiers'} <kbd>G</kbd></button>}
-      <button className="small" onClick={() => game.nextIdle()} disabled={!idle}>{idle} idle <kbd>.</kbd></button>
-      <span className="year">
-        Year {Math.floor(seconds / YEAR) + 1}
+    </div>
+  );
+}
+
+/** Season, time of day and the next flood. */
+function Clock() {
+  const { seconds, season, hour, wet, weather, dayAndNight } = useHudFields('seconds', 'season', 'hour', 'wet', 'weather', 'dayAndNight');
+  const t = seconds % YEAR;
+  const flooding = t >= FLOOD.rise && t < FLOOD.end;
+  const wait = Math.ceil(FLOOD.rise - t + (t >= FLOOD.end ? YEAR : 0));
+  const night = dayAndNight && (hour < 0.24 || hour > 0.76);
+  const raining = weather && wet > 0.1;
+  const sign = raining ? 'rain' : night ? 'moon' : season === 'winter' || season === 'summer' || season === 'autumn' ? season : 'sun';
+  return (
+    <div className="clock">
+      <img src={skyIconUrl(sign)} alt="" />
+      <div>
+        <b>{SEASON_NAMES[season]}{raining && season !== 'rains' ? ', rain' : ''}</b>
+        <small>Year {Math.floor(seconds / YEAR) + 1}, {night ? 'night' : 'day'} {Math.floor(seconds / 120 + 0.3) + 1}</small>
+      </div>
+      <div className="flood">
+        <small>{flooding ? 'River in flood' : `Flood in ${wait} s`}</small>
         <span className="river"><i style={{ width: `${(t / YEAR) * 100}%` }} /><u style={{ left: `${(FLOOD.rise / YEAR) * 100}%`, width: `${((FLOOD.end - FLOOD.rise) / YEAR) * 100}%` }} /></span>
-        <span className="flood-text">{flooding ? 'River in flood' : `Flood in ${wait}s`}</span>
-      </span>
+      </div>
       <Fps />
-      <span className="speeds" role="group" aria-label="Game speed">
-        {SPEEDS.map((s) => (
-          <button key={s} className="small" aria-pressed={speed === s} aria-label={s ? `${s} times speed` : 'Pause'} onClick={() => game.setSpeed(s)}>
-            {s ? `${s}×` : 'Pause'}
-          </button>
-        ))}
-      </span>
-    </header>
+    </div>
+  );
+}
+
+function Speeds({ game }: { game: Game }) {
+  const speed = useHud((s) => s.speed);
+  return (
+    <span className="speeds" role="group" aria-label="Game speed">
+      {SPEEDS.map((s) => (
+        <button key={s} className="small" aria-pressed={speed === s} aria-label={s ? `${s} times speed` : 'Pause'} onClick={() => game.setSpeed(s)}>
+          {s ? `${s}×` : '❚❚'}
+        </button>
+      ))}
+    </span>
   );
 }
 
@@ -143,11 +189,11 @@ function Guide({ game }: { game: Game }) {
 }
 
 function Goals() {
-  const goals = useHud((s) => s.goals);
+  const { goals, place } = useHudFields('goals', 'place');
   const won = goals.length > 0 && goals.every((g) => g.done);
   return (
     <aside className="goals">
-      <h2>{won ? 'Your village is now a city' : `Goals: ${goals.filter((g) => g.done).length} of ${goals.length}`}</h2>
+      <h2>{won ? 'Your village is now a city' : `${place === 'valley' ? 'Goals' : 'Objectives'}: ${goals.filter((g) => g.done).length} of ${goals.length}`}</h2>
       <ul>
         {(won ? goals : goals.filter((g) => !g.done).slice(0, 4)).map((g) => (
           <li key={g.text} className={g.done ? 'done' : ''}><span aria-hidden>{g.done ? '✓' : '○'}</span> {g.text}</li>
@@ -187,6 +233,8 @@ function Panel({ game }: { game: Game }) {
       </section>
     );
   }
+  // The market has a window of its own.
+  if (building?.building.kind === 'market' && building.building.progress >= 1) return null;
   if (building) return <section className="panel" aria-label="Selection"><BuildingPanel game={game} info={building} /></section>;
   if (!selected) return null;
   return (
@@ -200,24 +248,39 @@ function Panel({ game }: { game: Game }) {
   );
 }
 
-/** Everything that can be built, with a picture and the price. */
-function Catalogue({ game }: { game: Game }) {
-  const lesson = useHud((s) => s.lesson);
+/** The groups of buildings. One is open at a time. */
+function Toolbar({ game }: { game: Game }) {
+  const { category, lesson } = useHudFields('category', 'lesson');
   const hint = lesson === null ? undefined : LESSONS[lesson].build;
   return (
-    <details className="catalogue" open>
-      <summary>Build</summary>
+    <nav className="toolbar" aria-label="Build">
       {(Object.keys(BUILD_MENUS) as BuildMenuName[]).map((name) => (
-        <section key={name} aria-label={name === 'village' ? 'Village' : 'Defence'}>
-          <h3>{name === 'village' ? 'Village' : 'Defence'}</h3>
-          <div className="cards">
-            {BUILD_MENUS[name].map((kind, i) => (
-              <Card key={kind} game={game} kind={kind} hotkey={i < 10 ? `${name === 'defence' ? '⇧' : ''}${(i + 1) % 10}` : ''} hint={kind === hint} />
-            ))}
-          </div>
-        </section>
+        <button key={name} aria-pressed={category === name} className={hint && !category && (BUILD_MENUS[name] as BuildingKind[]).includes(hint) ? 'hint' : ''}
+          onClick={() => game.openCategory(category === name ? null : name)}>
+          <img src={menuIconUrl(name)} alt="" />
+          {MENU_NAMES[name]}
+        </button>
       ))}
-    </details>
+    </nav>
+  );
+}
+
+/** The buildings of the open group, with a picture and the price. */
+function Catalogue({ game }: { game: Game }) {
+  const { category, lesson } = useHudFields('category', 'lesson');
+  if (!category) return null;
+  const hint = lesson === null ? undefined : LESSONS[lesson].build;
+  return (
+    <section className="catalogue" aria-label={MENU_NAMES[category]}>
+      <header>
+        <h2>{MENU_NAMES[category]}</h2>
+        <button className="close" aria-label="Close" onClick={() => game.openCategory(null)}>×</button>
+      </header>
+      <Rings />
+      <div className="cards">
+        {BUILD_MENUS[category].map((kind, i) => <Card key={kind} game={game} kind={kind} hotkey={String(i + 1)} hint={kind === hint} />)}
+      </div>
+    </section>
   );
 }
 
@@ -226,11 +289,12 @@ function Card({ game, kind, hotkey, hint }: { game: Game; kind: BuildingKind; ho
   const short = useHud((s) => missing(s.stock, def.cost));
   const active = useHud((s) => s.placing === kind);
   return (
-    <button title={def.about} className={hint ? 'card hint' : 'card'} aria-pressed={active} disabled={!!short} onClick={() => game.startPlacing(kind)}>
+    <button className={hint ? 'card hint' : 'card'} aria-pressed={active} disabled={!!short} onClick={() => game.startPlacing(kind)}>
       <img src={game.thumbnails[kind]} alt="" />
       <span className="name">{def.name}</span>
-      {hotkey && <kbd>{hotkey}</kbd>}
+      <kbd>{hotkey}</kbd>
       <Price cost={def.cost} short={short} />
+      <small>{def.about}</small>
     </button>
   );
 }
@@ -280,7 +344,7 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
   const def = BUILDINGS[b.kind];
   const ready = b.progress >= 1;
   const name = b.kind === 'house' ? HOUSES[b.level].name : def.name;
-  const next = b.kind === 'house' && b.level < 3 ? HOUSES[(b.level + 1) as HouseLevel] : null;
+  const next = b.kind === 'house' && b.level < 4 ? HOUSES[(b.level + 1) as HouseLevel] : null;
   const crop = CROPS[b.kind];
   const lines: string[] = [];
   if (!ready) lines.push(`Under construction: ${Math.floor(b.progress * 100)}%`);
@@ -291,10 +355,11 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
     lines.push({
       sow: `Being sown: ${Math.floor(b.crop.progress * 100)}%.`,
       grow: `Growing: ${Math.floor(b.crop.progress * 100)}%.`,
-      ripe: `Ripe: ${b.crop.food} of ${crop.food} food left.`,
+      ripe: `Ripe: ${b.crop.food} of ${crop.food} grain left.`,
     }[b.crop.stage]);
     if (b.fertile) lines.push('Flood soil: grows faster.');
   }
+  if (ready && b.herd !== undefined) lines.push(`${b.herd} of ${HERD.most} animals.${b.herd === 0 ? ' Herders will bring a new one.' : ''}`);
   if (ready && (crop || RECIPES[b.kind])) lines.push(`${workers} of ${crop?.slots ?? WORKPLACE_SLOTS} workers.`);
   if (floodZone && !crop && !def.floodproof) lines.push('Stands on flood land.');
   if (b.queue) {
@@ -313,6 +378,7 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
       <div className="row">
         {ready && b.kind === 'center' && !copperTools && <Action onClick={() => game.makeTools()} cost={COPPER_TOOLS.cost}>Copper tools</Action>}
         {ready && b.kind === 'tradingYard' && caravan?.phase === 'trading' && <Offers game={game} />}
+        {ready && !!b.herd && <Action onClick={() => game.slaughter()}>Take one for <Icon resource="meat" />{HERD.meat}</Action>}
         {ready && next && b.upgrading === null && (
           <Action onClick={() => game.upgrade()} cost={next.cost} hotkey="U" disabled={!hasWater}>
             {hasWater ? `Rebuild as ${next.name.toLowerCase()}` : 'Needs a well nearby'}
@@ -337,4 +403,10 @@ function Offers({ game }: { game: Game }) {
       <span className="price">{o.left ? `${o.left} more` : 'All traded'}</span>
     </button>
   ));
+}
+
+function MarketWindow({ game }: { game: Game }) {
+  const { building, placing } = useHudFields('building', 'placing');
+  if (placing || !building || building.building.kind !== 'market' || building.building.progress < 1) return null;
+  return <Market key={building.building.id} game={game} info={building} />;
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** Photographs of real materials and real animal skins. See TEXTURE_CREDITS in story/photos.ts. */
-const NAMES = ['thatch', 'mud', 'mudbrick', 'brick', 'paving', 'plaster', 'stonewall', 'planks', 'roofplanks', 'rock', 'tiger', 'lion'] as const;
+const NAMES = ['thatch', 'mud', 'mudbrick', 'brick', 'paving', 'plaster', 'stonewall', 'planks', 'roofplanks', 'rock', 'ground', 'tiger', 'lion'] as const;
 export type TextureName = (typeof NAMES)[number];
 const images = new Map<TextureName, HTMLImageElement>();
 

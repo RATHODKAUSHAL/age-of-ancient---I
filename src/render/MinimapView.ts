@@ -11,7 +11,7 @@ const LAND: Record<Terrain, [number, number, number]> = {
   [Terrain.Ford]: [150, 176, 160],
 };
 const THINGS: Record<NodeKind, [number, number, number]> = {
-  tree: [74, 98, 44], bush: [176, 92, 58], stone: [128, 124, 120], clay: [150, 82, 56], copper: [64, 138, 118],
+  tree: [74, 98, 44], bush: [176, 92, 58], stone: [128, 124, 120], clay: [150, 82, 56], copper: [64, 138, 118], gold: [242, 181, 29],
 };
 /** Seconds between redraws of the land; trees disappear slowly. */
 const REPAINT = 40;

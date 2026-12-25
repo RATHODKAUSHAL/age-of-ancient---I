@@ -135,6 +135,24 @@ export const soil = (hue: number, light: number) => paint(128, 128, (c) => {
   });
 });
 
+/** Ploughed soil: rows of clods, crossed by furrows both ways. */
+export const clods = () => paint(256, 256, (c) => {
+  fill(c, '#8d8272');
+  for (let row = 0; row < 14; row++) {
+    for (let col = 0; col < 14; col++) {
+      const a = noise(col, row, 151);
+      const b = noise(col, row, 152);
+      const size = 256 / 14;
+      c.fillStyle = `hsl(${34 + a * 10} ${8 + b * 8}% ${62 + a * 20}%)`;
+      c.beginPath();
+      c.roundRect(col * size + 1.2 + b * 2, row * size + 1.2 + a * 2, size - 4 - a * 2, size - 4 - b * 2, 4);
+      c.fill();
+      c.fillStyle = 'rgb(255 250 238 / 0.35)';
+      dot(c, col * size + size * 0.42, row * size + size * 0.4, 3.4, 2);
+    }
+  }
+});
+
 /** A face, painted flat and laid on the front of the head. The left edge stays plain, for the rest of the body. */
 export const face = (who: 'man' | 'woman') => paint(256, 256, (c) => {
   fill(c, '#f6ece4');

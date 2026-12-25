@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANIMALS, type AnimalKind, CROPS, FIGHTERS, NODES, type NodeKind } from './defs';
+import { ANIMALS, type AnimalKind, CROPS, FIGHTERS, larder, NODES, type NodeKind } from './defs';
 import { build, nearestNode, rich, run, send } from './testkit';
 import { World, type WorldSave } from './world';
 
@@ -8,13 +8,15 @@ const ids = (world: World, n = 99) => world.units.slice(0, n).map((u) => u.id);
 const watchFood = (world: World) => {
   world.stock.food = 100000;
   let eaten = 0;
-  let last = world.stock.food;
+  let last = larder(world.stock);
+  const start = last;
   return {
     tick: () => {
-      if (world.stock.food < last) eaten += last - world.stock.food;
-      last = world.stock.food;
+      const now = larder(world.stock);
+      if (now < last) eaten += last - now;
+      last = now;
     },
-    total: () => world.stock.food + eaten - 100000 + world.units.reduce((s, u) => s + (u.carry?.amount ?? 0), 0),
+    total: () => larder(world.stock) + eaten - start + world.units.reduce((s, u) => s + (u.carry?.amount ?? 0), 0),
   };
 };
 const step = (world: World, seconds: number, each: () => void) => {

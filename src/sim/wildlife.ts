@@ -38,6 +38,7 @@ const CAST = 5;
 /** How close a crocodile must come to bite someone on the bank. */
 const LUNGE = 1.9;
 const isFish = (kind: AnimalKind) => kind === 'fish' || kind === 'bigFish';
+export const catchOf = (kind: AnimalKind) => (isFish(kind) ? 'fish' : 'meat');
 /** Wounded hunters run home below this share of their health. */
 const NERVE = 0.4;
 
@@ -290,7 +291,7 @@ export class Wildlife {
     const { world } = this;
     const worker = u.kind === 'villager';
     u.working = false;
-    if (worker && u.carry?.resource === 'food' && u.carry.amount >= CARRY) {
+    if (worker && u.carry?.resource === catchOf(u.task.kind) && u.carry.amount >= CARRY) {
       world.goHome(u);
       return true;
     }
@@ -313,7 +314,7 @@ export class Wildlife {
       u.work += (HUNT_RATE * world.pace()) / TICKS_PER_SECOND;
       if (u.work < 1) return true;
       u.work -= 1;
-      world.load(u, 'food');
+      world.load(u, catchOf(a.kind));
       if (--a.amount <= 0) this.animals.delete(a.id);
       return true;
     }

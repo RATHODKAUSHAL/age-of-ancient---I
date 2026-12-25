@@ -44,13 +44,13 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'Lay out a farm',
-    text: 'Pick Farm in the menu on the right and place it on the green plain by the river. Each harvest gives 50 food, then the farmers sow again.',
+    text: 'Open Food in the bar at the bottom, pick Farm and place it on the green plain by the water. One farmer ploughs with oxen, the others sow. Each harvest gives 50 grain.',
     build: 'farm',
     done: ({ world }) => [...world.buildings.values()].some((b) => b.kind === 'farm'),
   },
   {
     title: 'Build a small house',
-    text: 'More people need more homes. It costs 30 wood and 10 stone. Right-click grey rocks to get stone.',
+    text: 'More people need more homes. Open Homes in the bar at the bottom. A house costs 30 wood and 10 stone. Right-click grey rocks to get stone.',
     build: 'house',
     // The village begins with two.
     done: ({ world }) => [...world.buildings.values()].filter((b) => b.kind === 'house' && b.progress >= 1).length > 2,
@@ -63,7 +63,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'You are ready',
-    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. A bridge takes you across the river. Your goals are listed here from now on.',
+    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. At a market house you sell goods for gold. Rocks with yellow veins hold gold too. Your goals are listed here from now on.',
   },
 ];
 

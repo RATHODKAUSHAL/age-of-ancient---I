@@ -5,14 +5,14 @@ import { build, findPlace, nearestNode, rich, run, send } from './testkit';
 import { World } from './world';
 
 describe('gathering', () => {
-  it.each(['tree', 'bush', 'stone', 'clay', 'copper'] as const)('brings %s back to the main building', (kind) => {
+  it.each(['tree', 'bush', 'stone', 'clay', 'copper', 'gold'] as const)('brings %s back to the main building', (kind) => {
     const world = new World(3);
     const before = { ...world.stock };
     send(world, world.units, kind);
     run(world, 70);
-    const resource = { tree: 'wood', bush: 'food', stone: 'stone', clay: 'clay', copper: 'copper' }[kind] as 'wood';
+    const resource = { tree: 'wood', bush: 'food', stone: 'stone', clay: 'clay', copper: 'copper', gold: 'gold' }[kind] as 'wood';
     // Food is also being eaten, six portions at each of three meals.
-    expect(world.stock[resource] - before[resource]).toBeGreaterThan(resource === ('food' as string) ? 20 : 40);
+    expect(world.stock[resource] - before[resource]).toBeGreaterThan(['food', 'gold'].includes(resource) ? 20 : 40);
   });
 
   it('moves on to the next tree, frees the tile, and never creates wood', () => {

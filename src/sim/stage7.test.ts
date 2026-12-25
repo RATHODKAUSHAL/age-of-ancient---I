@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANIMALS, type AnimalKind, BUILDINGS, FIGHTERS, GUARD_KINDS, PREDATORS } from './defs';
+import { larder, ANIMALS, type AnimalKind, BUILDINGS, FIGHTERS, GUARD_KINDS, PREDATORS } from './defs';
 import { isWalkable, onPeak, Terrain, tileAt } from './map';
 import { findPath } from './pathfinding';
 import { build, rich, run } from './testkit';
@@ -179,8 +179,8 @@ describe('the river', () => {
       if (world.tick > 0 && world.tick % 400 === 0) meals += world.units.length;
     });
     expect(world.wildlife.animals.has(a.id)).toBe(false);
-    expect(world.stock.food).toBeGreaterThanOrEqual(1000 + ANIMALS[kind].food - meals - world.units.length);
-    expect(world.stock.food).toBeLessThanOrEqual(1000 + ANIMALS[kind].food);
+    expect(larder(world.stock)).toBeGreaterThanOrEqual(1000 + ANIMALS[kind].food - meals - world.units.length);
+    expect(larder(world.stock)).toBeLessThanOrEqual(1000 + ANIMALS[kind].food);
   });
 
   it('keeps its animals in the water', () => {

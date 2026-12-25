@@ -118,6 +118,8 @@ export const TOPICS: Topic[] = [
     text: [
       'True in this game: brick proportions, courtyard houses, wells, the Great Bath, crops in river mud, copper and pottery trade, ox carts, bangles, and wild elephants, tigers and other animals, many of which appear on seals. Lions are less certain.',
       'Not certain: horses. The game has horsemen, but bones that are surely of horses are rare and debated at Indus sites, and no seal shows one.',
+      'Farming: at Kalibangan a field from before the great cities was found with furrows crossing at right angles. The fields in this game look like it.',
+      'Made up: the windmill. Nothing like it is known from the Indus cities. The great round granary and the temple are imagined too: no building has been found that was certainly a temple. Gold was used for jewellery, but it did not lie beside every village, and nobody paid with it.',
       'Made up: raiders and battles, all names and characters, how long things take, and what people said. Archaeologists have found no clear signs of a great war.',
     ],
   },
@@ -129,5 +131,7 @@ export const SOURCES: { title: string; url: string }[] = [
   { title: 'Wikipedia: Mohenjo-daro', url: 'https://en.wikipedia.org/wiki/Mohenjo-daro' },
   { title: 'Wikipedia: Great Bath, Mohenjo-daro', url: 'https://en.wikipedia.org/wiki/Great_Bath,_Mohenjo-daro' },
   { title: 'Wikipedia: Lothal', url: 'https://en.wikipedia.org/wiki/Lothal' },
+  { title: 'Harappa.com: the ploughed field at Kalibangan', url: 'https://www.harappa.com/blog/worlds-earliest-known-ploughed-field' },
+  { title: 'Wikipedia: Meluhha', url: 'https://en.wikipedia.org/wiki/Meluhha' },
   { title: 'Harappa.com: questions about daily life', url: 'https://www.harappa.com/category/questions/daily-life' },
 ];
