@@ -1,3 +1,4 @@
+import { ANIMALS } from './defs';
 import { describe, expect, it } from 'vitest';
 import { build, playerTurn, rich, run } from './testkit';
 import { World, type WorldSave } from './world';
@@ -48,6 +49,7 @@ it('moves a village from the first, smaller map to the middle of the big one', (
     return v;
   })) as WorldSave;
   delete old.size;
+  delete old.peaks;
   const inside = (p: { x: number; z: number }) => p.x >= 0 && p.z >= 0 && p.x < 96 && p.z < 96;
   old.nodes = (old.nodes as { x: number; z: number }[]).filter(inside) as typeof old.nodes;
   old.wildlife!.animals = old.wildlife!.animals.filter((a) => inside(a.home));
@@ -55,7 +57,13 @@ it('moves a village from the first, smaller map to the middle of the big one', (
   expect(loaded.units).toEqual(world.units);
   expect([...loaded.buildings.values()]).toEqual([...world.buildings.values()]);
   expect(loaded.nodes.size).toBe(world.nodes.size);
-  expect(loaded.wildlife.animals.size).toBe(world.wildlife.animals.size);
+  // Animals of the old part stay as they were; the land around it gets fresh herds.
+  const middle = (p: { x: number; z: number }) => inside({ x: p.x - 60, z: p.z - 60 });
+  const onLand = (w: World) => [...w.wildlife.animals.values()].filter((a) => !a.swims);
+  const known = (w: World) => onLand(w).filter((a) => middle(a.home)).map((a) => a.id);
+  expect(known(loaded)).toEqual(known(world));
+  expect(onLand(loaded).length - known(loaded).length).toBe(
+    loaded.map.herds.filter((h) => !ANIMALS[h.kind].swims && !middle({ x: h.x + 0.5, z: h.z + 0.5 })).length);
   expect(loaded.map.blocked).toEqual(world.map.blocked);
   run(loaded, 60, () => playerTurn(loaded));
 });

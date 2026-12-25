@@ -192,6 +192,12 @@ export class Sound {
     else if (kind === 'elephant') {
       this.tone('sawtooth', 340, 760, 0.35, 0.16, place);
       this.tone('sawtooth', 760, 420, 0.6, 0.16, place, 0.33);
+    } else if (kind === 'fish' || kind === 'bigFish') {
+      this.burst('bandpass', 900, 0.16, 0.35, place);
+      this.burst('lowpass', 500, 0.3, 0.3, place);
+    } else if (kind === 'crocodile') {
+      this.tone('sawtooth', 62, 40, 1.1, 0.4, place);
+      this.burst('lowpass', 260, 1, 0.8, place);
     } else {
       this.tone('sawtooth', kind === 'lion' ? 125 : 155, 52, 0.95, 0.35, place);
       this.burst('lowpass', 420, 0.9, 0.7, place);

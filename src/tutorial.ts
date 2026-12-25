@@ -39,7 +39,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'Find food',
-    text: 'Send others to a jujube bush or a wild goat or pig: choose them, then right-click it. Tigers, lions and elephants fight back.',
+    text: 'Send others to a jujube bush or a wild goat or pig: choose them, then right-click it. Fish in the river work too. Tigers, lions, elephants and crocodiles fight back.',
     done: ({ world }) => working(world, (t) => t.type === 'hunt' || (t.type === 'gather' && t.kind === 'bush')),
   },
   {
@@ -56,13 +56,14 @@ export const LESSONS: Lesson[] = [
     done: ({ world }) => [...world.buildings.values()].filter((b) => b.kind === 'house' && b.progress >= 1).length > 2,
   },
   {
-    title: 'Welcome a villager',
-    text: 'Press T, or click the storehouse and choose Welcome villager. It costs 40 food.',
-    done: ({ world }) => [...world.buildings.values()].some((b) => b.queue > 0),
+    title: 'Make a villager',
+    text: 'Click the main building, then the villager symbol above it. It costs 10 food. Tap again for more, as long as there are homes.',
+    // The village begins with six, and a new one arrives in under a second.
+    done: ({ world }) => world.units.length > 6 || [...world.buildings.values()].some((b) => b.queue > 0),
   },
   {
     title: 'You are ready',
-    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build a guardhouse in time. Your goals are listed here from now on.',
+    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. A bridge takes you across the river. Your goals are listed here from now on.',
   },
 ];
 

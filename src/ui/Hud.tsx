@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { type Game, SPEEDS } from '../Game';
-import { iconUrl } from '../story/photos';
+import { iconUrl, peopleIconUrl } from './icons';
 import {
+  type FighterKind, HOMES,
   BUILD_MENUS, type BuildMenuName, BUILDINGS, type BuildingKind, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, FLOOD, GUARD_KINDS, GUARDS, type HouseLevel, HOUSES, RECIPES, RESOURCES, type Resource, type Stock,
-  VILLAGER, WORKPLACE_SLOTS, YEAR,
+  isWall, VILLAGER, WORKPLACE_SLOTS, YEAR,
 } from '../sim/defs';
 import { MainMenu } from './MainMenu';
 import { Minimap } from './Minimap';
@@ -13,7 +14,7 @@ import { type BuildingInfo, useHud, useHudFields } from './store';
 
 const affordable = (stock: Stock, cost: Cost) => RESOURCES.every((r) => stock[r] >= (cost[r] ?? 0));
 
-/** The photo that stands for a material. It is named for screen readers and on hover. */
+/** The symbol that stands for a material. It is named for screen readers and on hover. */
 function Icon({ resource }: { resource: Resource }) {
   return <img className="icon" src={iconUrl(resource)} alt={resource} title={resource} />;
 }
@@ -64,6 +65,7 @@ export function Hud({ game, onNewVillage }: { game: Game; onNewVillage: () => vo
         <Minimap game={game} />
         <Panel game={game} />
       </div>
+      <TrainBar game={game} />
       <StoryPage game={game} />
       <MainMenu game={game} onNewVillage={onNewVillage} />
     </div>
@@ -85,7 +87,7 @@ function TopBar({ game }: { game: Game }) {
         </span>
       ))}
       <span className={people >= housing ? 'stat short' : 'stat'} title="Villagers and homes"><b>{people}/{housing}</b> people</span>
-      {guards > 0 && <button className="small" onClick={() => game.selectGuards()}>{guards} guards <kbd>G</kbd></button>}
+      {guards > 0 && <button className="small" onClick={() => game.selectGuards()}>{guards} {guards === 1 ? 'soldier' : 'soldiers'} <kbd>G</kbd></button>}
       <button className="small" onClick={() => game.nextIdle()} disabled={!idle}>{idle} idle <kbd>.</kbd></button>
       <span className="year">
         Year {Math.floor(seconds / YEAR) + 1}
@@ -180,7 +182,7 @@ function Panel({ game }: { game: Game }) {
         <div className="info">
           <h2>Place: {BUILDINGS[placing].name}</h2>
           <p className={placingNote ? 'note' : ''}>{placingNote || BUILDINGS[placing].about}</p>
-          <p>{placing === 'wall' ? 'Hold and drag to draw.' : 'Click to build.'} <kbd>Shift</kbd> keeps going. Right-click cancels.</p>
+          <p>{isWall(placing) ? 'Click to add blocks one by one, or drag to draw a row.' : <>Click to build. <kbd>Shift</kbd> keeps going.</>} Right-click ends.</p>
         </div>
       </section>
     );
@@ -210,7 +212,7 @@ function Catalogue({ game }: { game: Game }) {
           <h3>{name === 'village' ? 'Village' : 'Defence'}</h3>
           <div className="cards">
             {BUILD_MENUS[name].map((kind, i) => (
-              <Card key={kind} game={game} kind={kind} hotkey={`${name === 'defence' ? '⇧' : ''}${(i + 1) % 10}`} hint={kind === hint} />
+              <Card key={kind} game={game} kind={kind} hotkey={i < 10 ? `${name === 'defence' ? '⇧' : ''}${(i + 1) % 10}` : ''} hint={kind === hint} />
             ))}
           </div>
         </section>
@@ -227,8 +229,47 @@ function Card({ game, kind, hotkey, hint }: { game: Game; kind: BuildingKind; ho
     <button title={def.about} className={hint ? 'card hint' : 'card'} aria-pressed={active} disabled={!!short} onClick={() => game.startPlacing(kind)}>
       <img src={game.thumbnails[kind]} alt="" />
       <span className="name">{def.name}</span>
-      <kbd>{hotkey}</kbd>
+      {hotkey && <kbd>{hotkey}</kbd>}
       <Price cost={def.cost} short={short} />
+    </button>
+  );
+}
+
+/** Floats above the main building or the army house. Every tap adds one more person to the queue. */
+function TrainBar({ game }: { game: Game }) {
+  const { building, people, housing } = useHudFields('building', 'people', 'housing');
+  const b = building?.building;
+  if (!b || b.progress < 1 || (b.kind !== 'center' && b.kind !== 'guardhouse')) return null;
+  const now = b.kind === 'center' ? 'villager' : b.drafts[0];
+  const full = b.queue >= (b.kind === 'center' ? VILLAGER.queue : GUARDS.queue);
+  const waiting = b.arriving >= 1 && people >= housing;
+  return (
+    <div className="train-bar" ref={(el) => { game.trainBar = el; }} role="group" aria-label={b.kind === 'center' ? 'Make villagers' : 'Train soldiers'}>
+      <div className="train-buttons">
+        {b.kind === 'center'
+          ? <TrainButton kind="villager" cost={VILLAGER.cost} time={VILLAGER.time} count={b.queue} progress={b.queue ? b.arriving : 0} full={full} onClick={() => game.train()} />
+          : GUARD_KINDS.map((kind) => (
+            <TrainButton key={kind} kind={kind} cost={FIGHTERS[kind].cost!} time={FIGHTERS[kind].time!} count={b.drafts.filter((k) => k === kind).length}
+              progress={now === kind ? b.arriving : 0} full={full} onClick={() => game.draft(kind)} />
+          ))}
+      </div>
+      {waiting && <p>No free home. Build a house{b.kind === 'guardhouse' ? ' or an army house' : ''}.</p>}
+    </div>
+  );
+}
+
+function TrainButton(props: { kind: FighterKind; cost: Cost; time: number; count: number; progress: number; full: boolean; onClick: () => void }) {
+  const { kind, cost, time, count, progress, full, onClick } = props;
+  const short = useHud((s) => missing(s.stock, cost));
+  const { name, strong } = FIGHTERS[kind];
+  return (
+    <button className="train" onClick={onClick} disabled={full || !!short}
+      title={`${name}: ${time < 1 ? 'under 1' : time} s${strong ? `, strong against ${FIGHTERS[strong].plural}` : ', works and can fight'}`}>
+      <img src={peopleIconUrl(kind)} alt="" />
+      <span>{name}</span>
+      <Price cost={cost} short={short} />
+      {count > 0 && <b className="count">{count}</b>}
+      <i style={{ transform: `scaleX(${Math.min(1, progress)})` }} />
     </button>
   );
 }
@@ -245,6 +286,7 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
   if (!ready) lines.push(`Under construction: ${Math.floor(b.progress * 100)}%`);
   else if (b.hp < 100) lines.push(`Damaged: ${Math.floor(b.hp)}% sound. Right-click it with villagers to repair.`);
   if (ready && b.kind === 'house') lines.push(`Home for ${HOUSES[b.level].homes}.`);
+  if (ready && HOMES[b.kind]) lines.push(`Home for ${HOMES[b.kind]}.`);
   if (ready && b.crop && crop) {
     lines.push({
       sow: `Being sown: ${Math.floor(b.crop.progress * 100)}%.`,
@@ -269,17 +311,7 @@ function BuildingPanel({ game, info }: { game: Game; info: BuildingInfo }) {
         <p>{lines.join(' ') || def.about}</p>
       </div>
       <div className="row">
-        {ready && b.kind === 'storehouse' && (
-          <>
-            <Action onClick={() => game.train()} cost={VILLAGER.cost} hotkey="T" disabled={b.queue >= VILLAGER.queue}>Welcome villager</Action>
-            {!copperTools && <Action onClick={() => game.makeTools()} cost={COPPER_TOOLS.cost}>Copper tools</Action>}
-          </>
-        )}
-        {ready && b.kind === 'guardhouse' && GUARD_KINDS.map((kind) => (
-          <Action key={kind} onClick={() => game.draft(kind)} cost={FIGHTERS[kind].cost} disabled={b.queue >= GUARDS.queue}>
-            {FIGHTERS[kind].name} <small>beats {FIGHTERS[FIGHTERS[kind].strong!].plural}</small>
-          </Action>
-        ))}
+        {ready && b.kind === 'center' && !copperTools && <Action onClick={() => game.makeTools()} cost={COPPER_TOOLS.cost}>Copper tools</Action>}
         {ready && b.kind === 'tradingYard' && caravan?.phase === 'trading' && <Offers game={game} />}
         {ready && next && b.upgrading === null && (
           <Action onClick={() => game.upgrade()} cost={next.cost} hotkey="U" disabled={!hasWater}>

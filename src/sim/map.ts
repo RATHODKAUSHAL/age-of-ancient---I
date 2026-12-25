@@ -21,6 +21,18 @@ export interface ResourceNode {
   fell: number;
 }
 
+/** A hill in a small mountain range. Nobody can walk or build on it. */
+export interface Peak {
+  x: number;
+  z: number;
+  r: number;
+  h: number;
+}
+/** The tiles closer to a peak than this share of its radius are too steep. */
+const STEEP = 0.85;
+export const onPeak = (peaks: readonly Peak[], x: number, z: number) =>
+  peaks.some((p) => (x + 0.5 - p.x) ** 2 + (z + 0.5 - p.z) ** 2 < (p.r * STEEP) ** 2);
+
 /** One tile is one world unit. Tile (i, j) covers [i, i+1) by [j, j+1). */
 export interface GameMap {
   size: number;
@@ -31,6 +43,7 @@ export interface GameMap {
   /** Distance in tiles from each tile to the middle of the river. */
   riverDist: Float32Array;
   nodes: ResourceNode[];
+  peaks: Peak[];
   /** Where animals graze at the start, and where new ones settle. */
   herds: { kind: AnimalKind; x: number; z: number }[];
   /** Middle of the starting village. */
@@ -51,7 +64,8 @@ export const FLOOD_REACH = 9.6;
 /** Land this close to the river is moist enough to farm. */
 export const PLAIN_REACH = 15;
 
-export function generateMap(seed: number): GameMap {
+/** `peaks` are those a saved village kept; a new map gets its own. */
+export function generateMap(seed: number, saved?: Peak[]): GameMap {
   const size = MAP_SIZE;
   const core = CORE_SIZE;
   const from = -CORE_OFFSET;
@@ -65,6 +79,15 @@ export function generateMap(seed: number): GameMap {
   const riverX = (z: number) => core * 0.68 + (noise(z / 20, 0.5, seed) - 0.5) * 22;
   const village = { x: Math.floor(riverX(VILLAGE_Z)) - 17, z: VILLAGE_Z };
   const herds: GameMap['herds'] = [];
+  const peaks = saved ?? raisePeaks(seed, size, (z) => riverX(z - CORE_OFFSET) + CORE_OFFSET, { x: village.x + CORE_OFFSET, z: village.z + CORE_OFFSET });
+  const steep = new Uint8Array(size * size);
+  for (const p of peaks) {
+    for (let z = Math.max(0, Math.floor(p.z - p.r)); z <= Math.min(size - 1, p.z + p.r); z++) {
+      for (let x = Math.max(0, Math.floor(p.x - p.r)); x <= Math.min(size - 1, p.x + p.r); x++) {
+        if (onPeak([p], x, z)) steep[z * size + x] = blocked[z * size + x] = 1;
+      }
+    }
+  }
   const add = (kind: NodeKind, x: number, z: number) => {
     blocked[tile(x, z)] = 1;
     const luck = rng();
@@ -97,7 +120,7 @@ export function generateMap(seed: number): GameMap {
       const nearVillage = (x - village.x) ** 2 + (z - village.z) ** 2 < 17 ** 2;
       const nearFord = dist < 9 && FORDS.some((f) => Math.abs(z - f) <= 4);
       const density = noise(x / 7, z / 7, seed + 2);
-      if (!nearVillage && !nearFord && density > 0.62 && rng() < (density - 0.5) * 1.7) add('tree', x, z);
+      if (!steep[i] && !nearVillage && !nearFord && density > 0.62 && rng() < (density - 0.5) * 1.7) add('tree', x, z);
     }
   }
 
@@ -168,9 +191,22 @@ export function generateMap(seed: number): GameMap {
       else if (life < 0.3) herd('elephant', cx, cz + 6, 3, 4);
     }
   }
+  // Life in the river: shoals in the middle, and a crocodile here and there, never right beside the village.
+  for (let z = from + 4; z < to - 4; z += 9) {
+    if (FORDS.some((f) => Math.abs(z - f) <= 5)) continue;
+    const middle = Math.floor(riverX(z));
+    const luck = rng();
+    const far = Math.abs(z - vz) > 16;
+    if (far && luck < 0.3) herds.push({ kind: 'crocodile', x: middle + (luck < 0.15 ? 2 : -2) + CORE_OFFSET, z: z + CORE_OFFSET });
+    else {
+      const kind = luck > 0.7 ? 'bigFish' : 'fish';
+      for (let i = 0; i < (kind === 'fish' ? 3 : 2); i++) herds.push({ kind, x: middle + (i % 2) + CORE_OFFSET, z: z + i + CORE_OFFSET });
+    }
+  }
 
   return {
     size,
+    peaks,
     terrain,
     blocked,
     region: labelRegions(blocked, size),
@@ -179,6 +215,41 @@ export function generateMap(seed: number): GameMap {
     herds,
     spawn: { x: village.x + CORE_OFFSET + 0.5, z: village.z + CORE_OFFSET + 0.5 },
   };
+}
+
+/** Short rows of hills: one across each corner of the map, and a few in the open country. */
+function raisePeaks(seed: number, size: number, riverX: (z: number) => number, village: { x: number; z: number }): Peak[] {
+  const rng = createRng(seed * 13 + 5);
+  const peaks: Peak[] = [];
+  const row = (cx: number, cz: number, angle: number, count: number) => {
+    const list: Peak[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = (i - (count - 1) / 2) * 4.6;
+      const middle = 1 - Math.abs(i - (count - 1) / 2) / count;
+      list.push({
+        x: cx + Math.cos(angle) * t + (rng() - 0.5) * 1.6,
+        z: cz + Math.sin(angle) * t + (rng() - 0.5) * 1.6,
+        r: 3.2 + middle * 1.6 + rng() * 0.6,
+        h: 2.4 + middle * 2.6 + rng() * 1.2,
+      });
+    }
+    const fits = list.every((p) =>
+      p.x > p.r + 2 && p.z > p.r + 2 && p.x < size - p.r - 2 && p.z < size - p.r - 2 &&
+      Math.abs(p.x - riverX(p.z)) > p.r + 9 && Math.hypot(p.x - village.x, p.z - village.z) > 27 &&
+      !peaks.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 17));
+    if (fits) peaks.push(...list);
+    return fits;
+  };
+  const near = 17;
+  const far = size - near;
+  row(near, near, -Math.PI / 4, 5);
+  row(far, far, -Math.PI / 4, 5);
+  row(near, far, Math.PI / 4, 5);
+  row(far, near, Math.PI / 4, 5);
+  for (let tries = 0, rows = 0; tries < 60 && rows < 7; tries++) {
+    if (row(rng() * size, rng() * size, rng() * Math.PI, 3 + Math.floor(rng() * 3))) rows++;
+  }
+  return peaks;
 }
 
 /** True for land that was already there on the first, smaller map. */

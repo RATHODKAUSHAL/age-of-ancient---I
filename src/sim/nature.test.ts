@@ -40,7 +40,7 @@ describe('sizes', () => {
   it('uses the agreed amounts', () => {
     expect(NODES.tree.amounts).toEqual([30, 60, 100]);
     expect(NODES.stone.amounts).toEqual([30, 60, 100]);
-    expect(Object.values(ANIMALS).map((a) => a.food)).toEqual([20, 20, 50, 50, 85]);
+    expect(Object.values(ANIMALS).map((a) => a.food)).toEqual([20, 20, 50, 50, 85, 30, 10, 20]);
     expect([CROPS.farm!.food, CROPS.garden!.food]).toEqual([50, 30]);
   });
 });
@@ -86,11 +86,13 @@ describe('animals', () => {
     let moved = 0;
     for (const a of world.wildlife.animals.values()) {
       const from = before.get(a.id)!;
+      // Hunts can lead a goat, and the lion behind it, far away. Fish have a test of their own.
+      if (a.swims || !from || a.dead || a.prey != null || a.pace !== ANIMALS[a.kind].pace) continue;
       if (Math.hypot(a.x - from.x, a.z - from.z) > 0.5) moved++;
       expect(Math.hypot(a.x - a.home.x, a.z - a.home.z)).toBeLessThan(12);
       expect(world.map.blocked[Math.floor(a.z) * world.map.size + Math.floor(a.x)]).toBe(0);
     }
-    expect(moved).toBeGreaterThan(before.size / 2);
+    expect(moved).toBeGreaterThan([...world.wildlife.animals.values()].filter((a) => !a.swims).length / 2);
   });
 
   it.each(Object.keys(ANIMALS) as AnimalKind[])('six hunters bring home all the food of a %s, and live', (kind) => {
@@ -123,7 +125,7 @@ describe('animals', () => {
     const world = new World(5);
     world.wildlife.animals.clear();
     run(world, 320);
-    expect(world.wildlife.animals.size).toBe(4);
+    expect([...world.wildlife.animals.values()].filter((a) => !a.swims).length).toBe(4);
   });
 
   it('make way for buildings', () => {

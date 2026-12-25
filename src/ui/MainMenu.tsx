@@ -1,11 +1,11 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Game } from '../Game';
 import { TRACKS, type TrackName } from '../audio/Music';
-import { RESOURCES } from '../sim/defs';
 import { CHAPTERS } from '../story/chapters';
 import { DEVELOPER } from '../story/developer';
 import { SOURCES, TOPICS } from '../story/indus';
-import { ICON_CREDITS, PHOTOS } from '../story/photos';
+import { PHOTOS, TEXTURE_CREDITS } from '../story/photos';
+import { ICONS_PAGE } from './icons';
 import { CreditLine, Photo } from './Photo';
 import { ChapterText, ReadAloud } from './StoryPage';
 import { type MenuPage, useHud, useHudFields } from './store';
@@ -122,12 +122,12 @@ const KEYS: [string[], string][] = [
   [['Right click'], 'Walk, gather, hunt, build, repair or attack'],
   [['Shift'], 'Add to those chosen, or keep placing buildings'],
   [['E'], 'All villagers'],
-  [['G'], 'All guards'],
+  [['G'], 'All soldiers'],
   [['.'], 'Next villager with nothing to do'],
   [['X'], 'Stop'],
   [['1', '0'], 'Village buildings, from first to tenth'],
-  [['Shift + 1', 'Shift + 4'], 'Defence buildings'],
-  [['T'], 'Welcome a villager'],
+  [['Shift + 1', 'Shift + 6'], 'Defence buildings'],
+  [['T'], 'Make a villager in the main building. Click the building itself, or an army house, to see everyone it can train.'],
   [['U'], 'Rebuild the chosen house'],
   [['H'], 'Back to the village'],
   [['Space'], 'Pause'],
@@ -195,10 +195,15 @@ function Indus({ onPage }: { onPage: () => void }) {
           <h2>Sources</h2>
           <ul>{SOURCES.map((s) => <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}</ul>
           <h2>Photos</h2>
-          <p>All photos come from Wikimedia Commons. They were made smaller, and those used as symbols were cropped.</p>
+          <p>All photos come from Wikimedia Commons. They were made smaller.</p>
           <ul>
             {Object.entries(PHOTOS).map(([name, p]) => <li key={name}>{p.title}. <CreditLine credit={p} /></li>)}
-            {RESOURCES.map((r) => <li key={r}>Symbol for {r}: {ICON_CREDITS[r].title}. <CreditLine credit={ICON_CREDITS[r]} /></li>)}
+          </ul>
+          <h2>Surfaces and symbols in the game</h2>
+          <p>The pictures below were made smaller and changed so that they repeat.</p>
+          <ul>
+            {TEXTURE_CREDITS.map((c) => <li key={c.page}>{c.title}. <CreditLine credit={c} /></li>)}
+            <li>Symbols: <a href={ICONS_PAGE} target="_blank" rel="noreferrer">Fluent Emoji</a> by Microsoft, MIT licence</li>
           </ul>
         </section>
       )}
@@ -215,7 +220,7 @@ function Developer() {
       {about && <p>{about}</p>}
       {links.length > 0 && <ul>{links.map((l) => <li key={l.url}><a href={l.url} target="_blank" rel="noreferrer">{l.label}</a></li>)}</ul>}
       <h2>About this game</h2>
-      <p>Age of Ancients is a village-building game set in the Indus valley about 4,500 years ago. It runs in the browser and was made with TypeScript, React and Three.js. The models, textures, sounds and music are all created in code. The photographs come from Wikimedia Commons.</p>
+      <p>Age of Ancients is a village-building game set in the Indus valley about 4,500 years ago. It runs in the browser and was made with TypeScript, React and Three.js. The models, sounds and music are created in code. Photographs come from Wikimedia Commons, surfaces from Poly Haven and symbols from Fluent Emoji.</p>
     </>
   );
 }

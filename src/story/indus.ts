@@ -117,6 +117,7 @@ export const TOPICS: Topic[] = [
     id: 'truth', title: 'True or made up?', photos: ['toy'],
     text: [
       'True in this game: brick proportions, courtyard houses, wells, the Great Bath, crops in river mud, copper and pottery trade, ox carts, bangles, and wild elephants, tigers and other animals, many of which appear on seals. Lions are less certain.',
+      'Not certain: horses. The game has horsemen, but bones that are surely of horses are rare and debated at Indus sites, and no seal shows one.',
       'Made up: raiders and battles, all names and characters, how long things take, and what people said. Archaeologists have found no clear signs of a great war.',
     ],
   },

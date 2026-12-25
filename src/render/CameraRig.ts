@@ -19,7 +19,12 @@ const PAN_KEYS: Record<string, [number, number]> = {
 };
 
 /** A circle on the ground that holds everything in view. */
+/** From this camera distance on, people and animals are drawn in less detail. */
+export const DISTANT = 36;
+
 export interface Window {
+  /** How far away the camera is. */
+  zoom: number;
   x: number;
   z: number;
   r: number;
@@ -80,7 +85,7 @@ export class CameraRig {
   /** The ground in view, with room for tall trees and their shadows. */
   get window(): Window {
     const { across, up } = this.view;
-    return { x: this.target.x, z: this.target.z, r: Math.hypot(across, up) * 1.1 + 5 };
+    return { x: this.target.x, z: this.target.z, r: Math.hypot(across, up) * 1.1 + 5, zoom: this.distance };
   }
 
   /** On-screen size of one tile. */
@@ -123,7 +128,7 @@ export class CameraRig {
 
 /** Remembers which part of the map was drawn last, and says when to draw another. */
 export class DrawnWindow {
-  private at: Window = { x: 0, z: 0, r: -1 };
+  private at = { x: 0, z: 0, r: -1 };
 
   /** True when the view has left the part drawn last. The new part is a little larger than the view. */
   moved(w: Window): boolean {

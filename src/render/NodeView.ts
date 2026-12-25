@@ -5,6 +5,7 @@ import type { ResourceNode } from '../sim/map';
 import type { World } from '../sim/world';
 import { DrawnWindow, type Window } from './CameraRig';
 import type { Ground } from './scenery';
+import { photo } from './photoTextures';
 import { bark, leaves, rock, tint } from './textures';
 
 /** Only big shapes get the finer mesh: there are hundreds of trees on a map. */
@@ -36,8 +37,8 @@ const SHAPES: Record<NodeKind, () => Shape[]> = {
     { geometry: mergeGeometries([[0.1, 0.5, 0.25], [-0.22, 0.42, 0.18], [-0.1, 0.55, -0.1], [0.36, 0.4, 0.22], [-0.3, 0.32, -0.05], [0.02, 0.34, 0.36]].map(
       ([x, y, z]) => blob(0.06, x, y, z))), material: new THREE.MeshLambertMaterial({ color: '#c8402c' }) },
   ],
-  stone: () => [{ geometry: mergeGeometries([blob(0.42, 0, 0.17, 0, 0.85), blob(0.28, 0.32, 0.1, 0.2, 0.9), blob(0.2, -0.28, 0.08, 0.26, 0.9)]), material: surface(rock(36, 6)) }],
-  clay: () => [{ geometry: mergeGeometries([blob(0.5, 0, 0, 0, 0.42), blob(0.3, 0.3, 0.02, 0.25, 0.5), blob(0.24, -0.2, 0.13, -0.12, 0.5)]), material: surface(rock(17, 42)) }],
+  stone: () => [{ geometry: mergeGeometries([blob(0.42, 0, 0.17, 0, 0.85), blob(0.28, 0.32, 0.1, 0.2, 0.9), blob(0.2, -0.28, 0.08, 0.26, 0.9)]), material: surface(photo('rock', 1.2) ?? rock(36, 6), '#f0ebe4') }],
+  clay: () => [{ geometry: mergeGeometries([blob(0.5, 0, 0, 0, 0.42), blob(0.3, 0.3, 0.02, 0.25, 0.5), blob(0.24, -0.2, 0.13, -0.12, 0.5)]), material: surface(photo('mud', 1) ?? rock(17, 42), '#d08a68') }],
   copper: () => [{ geometry: mergeGeometries([blob(0.42, 0, 0.16, 0, 0.8), blob(0.26, 0.28, 0.1, 0.22, 0.9), blob(0.17, -0.14, 0.42, 0.14, 0.7)]), material: surface(rock(28, 14, '#3f9c88')) }],
 };
 const TOP: Record<NodeKind, number> = { tree: 1.9, bush: 0.6, stone: 0.6, clay: 0.35, copper: 0.6 };

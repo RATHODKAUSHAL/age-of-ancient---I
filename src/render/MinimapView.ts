@@ -1,5 +1,5 @@
 import type { NodeKind } from '../sim/defs';
-import { Terrain } from '../sim/map';
+import { onPeak, Terrain } from '../sim/map';
 import type { World } from '../sim/world';
 import type { CameraRig } from './CameraRig';
 
@@ -33,6 +33,15 @@ export class MinimapView {
     const image = context.createImageData(size, size);
     const dot = (i: number, [r, g, b]: [number, number, number]) => image.data.set([r, g, b, 255], i * 4);
     for (let i = 0; i < size * size; i++) dot(i, LAND[terrain[i] as Terrain]);
+    for (const p of this.world.map.peaks) {
+      for (let z = Math.floor(p.z - p.r); z <= p.z + p.r; z++) {
+        for (let x = Math.floor(p.x - p.r); x <= p.x + p.r; x++) {
+          if (x < 0 || z < 0 || x >= size || z >= size || !onPeak([p], x, z)) continue;
+          // Lit from the left, like the main view.
+          dot(z * size + x, x + 0.5 < p.x ? [146, 128, 108] : [98, 84, 72]);
+        }
+      }
+    }
     for (const n of this.world.nodes.values()) dot(n.z * size + n.x, THINGS[n.kind]);
     context.putImageData(image, 0, 0);
   }

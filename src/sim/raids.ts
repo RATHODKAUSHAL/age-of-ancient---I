@@ -1,5 +1,5 @@
 import {
-  BONUS, BUILDINGS, FIGHTERS, type GuardKind, GUARDS, RAIDS, type RaiderKind, RESOURCES, type Resource, TOWER,
+  BONUS, BUILDINGS, FIGHTERS, type GuardKind, GUARDS, RAIDS, type RaiderKind, RESOURCES, type Resource, TOWERS,
 } from './defs';
 import { type GameMap, tileAt } from './map';
 import { findPath, type Point } from './pathfinding';
@@ -232,7 +232,7 @@ export class Raids {
   private loot(r: Raider): void {
     const { world, state } = this;
     const caravan = world.caravan?.phase === 'leaving' ? null : world.caravan;
-    const store = this.nearestBuilding(r, (b) => b.kind === 'storehouse' || b.kind === 'granary');
+    const store = this.nearestBuilding(r, (b) => b.kind === 'center' || b.kind === 'storehouse' || b.kind === 'granary');
     if (caravan && (!store || gap(r, caravan) < distanceTo(store, r.x, r.z))) {
       if ((world.tick + r.id) % 10 === 0) world.follow(r, null);
       if (!this.approach(r, { x: caravan.x, z: caravan.z, w: 0, d: 0 })) return;
@@ -261,7 +261,7 @@ export class Raids {
   }
 
   private wreck(r: Raider): void {
-    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && !this.world.isLastStorehouse(o));
+    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && o.kind !== 'bridge' && !this.world.isLastCenter(o));
     if (!b) r.goal = 'flee';
     else if (this.approach(r, b)) this.smash(r, b);
   }
@@ -320,7 +320,7 @@ export class Raids {
   private breakIn(r: Raider): void {
     const { world } = this;
     const barriers = [...world.buildings.values()]
-      .filter((b) => b.solid && !isField(b.kind) && !world.isLastStorehouse(b))
+      .filter((b) => b.solid && !isField(b.kind) && b.kind !== 'bridge' && !world.isLastCenter(b))
       .sort((a, b) => distanceTo(a, r.x, r.z) - distanceTo(b, r.x, r.z) || a.id - b.id);
     for (const b of barriers) {
       if (world.pickSpot(r, b, false, r, world.foeMap) < 0) continue;
@@ -382,17 +382,18 @@ export class Raids {
   private shootFromTowers(): void {
     if (!this.state.raiders.length) return;
     for (const b of this.world.buildings.values()) {
-      if (b.kind !== 'tower' || b.progress < 1) continue;
+      const tower = TOWERS[b.kind];
+      if (!tower || b.progress < 1) continue;
       if (b.cooldown > 0) {
         b.cooldown--;
         continue;
       }
       const at = { x: b.x + b.w / 2, z: b.z + b.d / 2 };
-      const r = this.nearestRaider(at, TOWER.range);
+      const r = this.nearestRaider(at, tower.range);
       if (!r) continue;
-      b.cooldown = Math.round(TOWER.every * TICKS_PER_SECOND);
+      b.cooldown = Math.round(tower.every * TICKS_PER_SECOND);
       this.shots.push({ from: at, to: { x: r.x, z: r.z }, high: true });
-      this.hurt(r, TOWER.damage);
+      this.hurt(r, tower.damage);
     }
   }
 
@@ -465,7 +466,7 @@ export class Raids {
 export const strengthOf = (b: Building) => BUILDINGS[b.kind].strength ?? 130;
 
 /** Gates and farms never stop your own people. */
-export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || b.kind === 'gate';
+export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || b.kind === 'gate' || b.kind === 'bridge';
 
 /** The map as raiders see it: the same, except that gates are shut. */
 export const closedCopy = (map: GameMap): GameMap => ({ ...map, blocked: map.blocked.slice(), region: map.region.slice() });

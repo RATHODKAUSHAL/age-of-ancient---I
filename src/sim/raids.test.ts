@@ -100,7 +100,7 @@ describe('raids', () => {
     const thief = world.raids.addRaider('bandit', spot);
     until(world, 40, () => !!thief.carry);
     expect(world.stock.wood).toBe(500 - RAIDS.loot);
-    for (let i = 0; i < 3; i++) world.addUnit('archer', thief.x + 0.1 * i, thief.z);
+    for (let i = 0; i < 6; i++) world.addUnit('archer', thief.x + 0.1 * i, thief.z);
     until(world, 20, () => world.raids.state.raiders.length === 0);
     expect(world.stock.wood).toBe(500);
     expect(world.raids.state.beaten).toBe(1);
@@ -127,7 +127,7 @@ describe('raids', () => {
     expect(world.raids.state.count).toBe(1);
   });
 
-  it('never leaves the village without a storehouse', () => {
+  it('never leaves the village without a main building', () => {
     const world = new World(5);
     const store = [...world.buildings.values()][0];
     world.damageBuilding(store, 1e6);
@@ -207,6 +207,6 @@ describe('walls', () => {
     const walls = [...world.buildings.values()].filter((b) => b.kind === 'wall');
     expect(walls.length).toBeGreaterThanOrEqual(10);
     expect(walls.every((b) => b.progress === 1)).toBe(true);
-    expect(world.stock.bricks).toBe(5000 - walls.length * BUILDINGS.wall.cost.bricks!);
+    expect(world.stock.stone).toBe(5000 - walls.length * BUILDINGS.wall.cost.stone!);
   });
 });

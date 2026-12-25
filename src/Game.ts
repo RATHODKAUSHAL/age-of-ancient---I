@@ -6,16 +6,17 @@ import { CameraRig } from './render/CameraRig';
 import { BuildingView, Ghost } from './render/BuildingView';
 import { CaravanView } from './render/CaravanView';
 import { MinimapView } from './render/MinimapView';
+import { Mountains } from './render/Mountains';
 import { NodeView } from './render/NodeView';
 import { Ground, Meadow } from './render/scenery';
 import { type ToolKind, UnitView } from './render/UnitView';
 import { ShotView } from './render/WarView';
-import { ANIMALS, BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, type GuardKind, type NodeKind, NODES, RECIPES, type Resource } from './sim/defs';
+import { ANIMALS, BUILD_MENUS, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isWall, type GuardKind, type NodeKind, NODES, RECIPES, type Resource } from './sim/defs';
 import { CORE_OFFSET, Terrain } from './sim/map';
 import { readSetting, type SavedGame, writeSave, writeSetting } from './storage';
 import { distanceTo, isField, TICKS_PER_SECOND, type Unit, type WorkTarget, World } from './sim/world';
 import { CHAPTERS } from './story/chapters';
-import { iconUrl } from './story/photos';
+import { iconUrl } from './ui/icons';
 import { Tutorial } from './tutorial';
 import { type MenuPage, pushHudState, useHud } from './ui/store';
 
@@ -35,7 +36,7 @@ const GATHERING: Record<NodeKind, string> = {
 };
 const STROKES: Record<ToolKind, Effect> = {
   axe: 'chop', pick: 'pick', shovel: 'dig', hoe: 'dig', hammer: 'hammer', basket: 'rustle',
-  spear: 'throw', bow: 'throw', sling: 'throw', knife: 'clash', club: 'clash',
+  spear: 'throw', sword: 'clash', bow: 'throw', sling: 'throw', knife: 'clash', club: 'clash',
 };
 interface Pixel {
   x: number;
@@ -63,6 +64,8 @@ export class Game {
   private chapterWait = 0;
   /** The symbol and amount shown above whatever is chosen. */
   private tag = document.createElement('div');
+  /** The buttons above a chosen main building or army house. The page fills it; the game moves it. */
+  trainBar: HTMLElement | null = null;
   private tutorial: Tutorial;
   /** Camera travel since the lessons began. */
   private looked = 0;
@@ -130,8 +133,8 @@ export class Game {
     this.scene.add(this.sun, this.sun.target);
 
     this.ground = new Ground(this.world.map);
-    this.view = new UnitView(MAX_UNITS, this.ground);
-    this.raiderView = new UnitView(60, this.ground);
+    this.view = new UnitView(MAX_UNITS, this.ground, true);
+    this.raiderView = new UnitView(60, this.ground, false);
     this.shotView = new ShotView(this.ground);
     this.nodes = new NodeView(this.world, this.ground);
     this.buildings = new BuildingView(this.world, this.ground);
@@ -158,6 +161,7 @@ export class Game {
     this.marker.visible = false;
     this.scene.add(
       this.ground.group,
+      new Mountains(this.world.map, this.ground).group,
       this.meadow.group,
       this.nodes.group,
       this.animals.group,
@@ -210,6 +214,9 @@ export class Game {
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
     this.buildings.dispose();
+    this.view.dispose();
+    this.raiderView.dispose();
+    this.animals.dispose();
     this.sound.dispose();
     this.sun.dispose();
     this.renderer.dispose();
@@ -382,7 +389,9 @@ export class Game {
   }
 
   draft(kind: GuardKind) {
-    if (this.inspected?.type === 'building') this.world.issue({ type: 'draft', id: this.inspected.id, kind });
+    if (this.inspected?.type !== 'building') return;
+    this.world.issue({ type: 'draft', id: this.inspected.id, kind });
+    this.sound.play('click');
   }
 
   setRaids(on: boolean) {
@@ -426,8 +435,12 @@ export class Game {
   }
 
   train() {
-    const id = this.inspected?.type === 'building' ? this.inspected.id : this.firstStorehouse();
-    if (id) this.world.issue({ type: 'train', id });
+    const { world, inspected } = this;
+    const chosen = inspected?.type === 'building' ? world.buildings.get(inspected.id) : undefined;
+    const from = [chosen, ...world.buildings.values()].find((b) => b?.kind === 'center' && b.progress >= 1);
+    if (!from) return;
+    world.issue({ type: 'train', id: from.id });
+    this.sound.play('click');
   }
 
   upgrade() {
@@ -460,10 +473,6 @@ export class Game {
     this.pushHud();
   }
 
-  private firstStorehouse(): number | undefined {
-    return [...this.world.buildings.values()].find((b) => b.kind === 'storehouse' && b.progress >= 1)?.id;
-  }
-
   private frame(now: number) {
     // Cap the step so a background tab resumes calmly instead of fast-forwarding.
     const dt = Math.min((now - this.last) / 1000, 0.25);
@@ -481,8 +490,8 @@ export class Game {
     // Nothing moves while the game is paused.
     const moving = speed ? dt : 0;
     const { window } = this.rig;
-    this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera);
-    this.raiderView.update(this.world.raids.state.raiders, NOBODY, alpha, moving, this.rig.camera);
+    this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera, window);
+    this.raiderView.update(this.world.raids.state.raiders, NOBODY, alpha, moving, this.rig.camera, window);
     this.animals.update(this.world.wildlife.animals, alpha, moving, window);
     this.meadow.update(this.world.buildings, window);
     this.ground.flow(moving, this.world.flood);
@@ -497,6 +506,7 @@ export class Game {
     this.updateGhost();
     this.updateOutline();
     this.updateTag();
+    this.updateTrainBar();
     this.updateSun();
     this.markerAge += dt;
     this.marker.visible = this.markerAge < MARKER_SECONDS;
@@ -539,16 +549,17 @@ export class Game {
       return;
     }
     const { placing, world } = this;
-    const tiles = placing === 'wall' && this.lineStart ? wallLine(this.lineStart, tile) : [tile];
+    const tiles = isWall(placing) && this.lineStart ? wallLine(this.lineStart, tile) : [tile];
     const problem = world.placementProblem(placing, tile.x, tile.z);
-    const spots = tiles.map((t) => ({ ...t, ok: !world.placementProblem(placing, t.x, t.z) }));
+    const spots = tiles.map((t) => ({ ...world.footprint(placing, t.x, t.z), ok: !world.placementProblem(placing, t.x, t.z) }));
     this.ghost.show(placing, spots);
     const { w, d } = BUILDINGS[placing];
     let note = problem ?? '';
-    if (placing === 'wall' && this.lineStart) {
+    if (isWall(placing) && this.lineStart) {
       const count = spots.filter((s) => s.ok).length;
-      const price = count * (BUILDINGS.wall.cost.bricks ?? 0);
-      note = `${count} pieces: ${price} bricks${price > world.stock.bricks ? ', more than you have' : ''}`;
+      const [[resource, each]] = Object.entries(BUILDINGS[placing].cost) as [Resource, number][];
+      const price = count * each;
+      note = `${count} ${count === 1 ? 'block' : 'blocks'}: ${price} ${resource}${price > world.stock[resource] ? ', more than you have' : ''}`;
     }
     if (!note && !BUILDINGS[this.placing].floodproof && this.world.inFloodZone({ ...tile, w, d })) {
       note = isField(this.placing) ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
@@ -562,6 +573,20 @@ export class Game {
     if (!box) return;
     this.outline.position.set(box.min.x, this.ground.heightAt((box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2) + 0.06, box.min.z);
     this.outline.scale.set(box.max.x - box.min.x, 1, box.max.z - box.min.z);
+  }
+
+  /** Keeps the training buttons above their building, and inside the window. */
+  private updateTrainBar() {
+    const bar = this.trainBar;
+    const box = bar && this.inspected?.type === 'building' && this.boundsOf(this.inspected);
+    if (!bar || !box) return;
+    const at = new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y + 0.2, (box.min.z + box.max.z) / 2).project(this.rig.camera);
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const half = bar.offsetWidth / 2 + 8;
+    const x = THREE.MathUtils.clamp(((at.x + 1) / 2) * width, half, Math.max(half, width - half));
+    const y = THREE.MathUtils.clamp(((1 - at.y) / 2) * height, bar.offsetHeight + 50, height - 8);
+    bar.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+    bar.style.visibility = 'visible';
   }
 
   /** The symbol and amount above the chosen tree, rock, animal or ripe field, or above a villager with a load. */
@@ -702,7 +727,7 @@ export class Game {
       goal('Fire 10 pots', world.stock.pottery >= 10),
       goal('Make 3 trades', world.trades >= 3),
       goal('Raise a courtyard house', all.some((b) => b.level === 3)),
-      goal('Train 4 guards', world.units.filter((u) => u.kind !== 'villager').length >= 4),
+      goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length >= 4),
       goal('Beat a raid without losing goods', world.raids.state.beaten >= 1),
       goal('Build the Great Bath', world.has('greatBath')),
     ];
@@ -725,9 +750,9 @@ export class Game {
       const p = this.localPoint(e);
       this.pointer = p;
       if (this.placing && (e.button === 0 || e.button === 2)) {
-        if (e.button === 0 && this.placing === 'wall') {
+        if (e.button === 0 && isWall(this.placing)) {
           canvas.setPointerCapture(e.pointerId);
-          this.lineStart = this.ghostTile('wall');
+          this.lineStart = this.ghostTile(this.placing);
         } else if (e.button === 0) this.placeBuilding(e.shiftKey);
         else this.stopPlacing();
       } else if (e.button === 0) {
@@ -945,14 +970,16 @@ export class Game {
   }
 
   private placeWall(keepGoing: boolean) {
-    const end = this.ghostTile('wall');
+    const kind = this.placing;
+    const end = kind && this.ghostTile(kind);
     const start = this.lineStart;
     this.lineStart = null;
-    if (!start || !end) return;
+    if (!kind || !start || !end) return;
     const unitIds = [...this.selected];
-    for (const t of wallLine(start, end)) this.world.issue({ type: 'build', unitIds, kind: 'wall', ...t });
+    for (const t of wallLine(start, end)) this.world.issue({ type: 'build', unitIds, kind, ...t });
     this.sound.play('place');
-    if (!keepGoing) this.stopPlacing();
+    // A single click adds one block and lets the player go on; a line is usually finished.
+    if (!keepGoing && (start.x !== end.x || start.z !== end.z)) this.stopPlacing();
   }
 
   /** The raider drawn closest to a point on screen, within reach of a sloppy click. */
@@ -983,7 +1010,8 @@ export class Game {
     this.sound.play('click');
     const target = this.targetAt(p);
     const hit = this.ground.pick(this.rayAt(p));
-    if (target) {
+    const crossing = target?.type === 'building' ? this.world.buildings.get(target.id) : undefined;
+    if (target && !(crossing?.kind === 'bridge' && crossing.progress >= 1 && crossing.hp >= 100)) {
       this.world.issue({ type: 'work', unitIds, target: target.type, id: target.id });
       const box = this.boundsOf(target)!;
       this.showMarker((box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2);

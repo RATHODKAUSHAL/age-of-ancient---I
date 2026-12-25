@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { noise } from '../sim/rng';
 
-/** Every texture is drawn in code, so the game ships no image files and owes no licences. */
+/** A texture drawn in code. Photographed ones are in photoTextures.ts. */
 export function paint(width: number, height: number, draw: (c: CanvasRenderingContext2D) => void): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -135,30 +135,66 @@ export const soil = (hue: number, light: number) => paint(128, 128, (c) => {
   });
 });
 
-export const skin = () => paint(64, 64, (c) => {
-  fill(c, '#f4ebe4');
-  scatter(c, 130, 91, (x, y, a, b) => {
-    c.fillStyle = a > 0.5 ? `rgb(255 255 255 / ${b * 0.25})` : `rgb(120 70 50 / ${b * 0.14})`;
-    dot(c, x, y, 2 + b * 5);
+/** A face, painted flat and laid on the front of the head. The left edge stays plain, for the rest of the body. */
+export const face = (who: 'man' | 'woman') => paint(256, 256, (c) => {
+  fill(c, '#f6ece4');
+  scatter(c, 240, 91, (x, y, a, b) => {
+    c.fillStyle = a > 0.5 ? `rgb(255 255 255 / ${b * 0.16})` : `rgb(120 60 40 / ${b * 0.09})`;
+    dot(c, x, y, 3 + b * 9);
   });
-});
-
-/** A face, placed so that it looks forward when wrapped around a sphere. */
-export const face = () => paint(128, 64, (c) => {
-  fill(c, '#f4ebe4');
+  const soft = (x: number, y: number, rx: number, ry: number, color: string) => {
+    for (let i = 4; i > 0; i--) {
+      c.fillStyle = color;
+      dot(c, x, y, (rx * i) / 4, (ry * i) / 4);
+    }
+  };
+  const M = 128;
   for (const s of [-1, 1]) {
-    c.fillStyle = '#fffaf0';
-    dot(c, 32 + s * 6.5, 29, 3.6, 2.4);
-    c.fillStyle = '#20130d';
-    dot(c, 32 + s * 6.5, 29, 1.7, 2.1);
-    c.fillRect(32 + s * 6.5 - 4.5, 24, 9, 1.8);
-    c.fillStyle = 'rgb(205 90 70 / 0.22)';
-    dot(c, 32 + s * 10, 37, 4, 3);
+    soft(M + s * 24, 121, 15, 9, 'rgb(90 40 26 / 0.13)');
+    soft(M + s * 32, 152, 15, 11, 'rgb(205 80 60 / 0.07)');
+    c.fillStyle = '#fffdf8';
+    dot(c, M + s * 23.5, 122, 10, 5.6);
+    c.fillStyle = '#3a2013';
+    dot(c, M + s * 23, 122, 4.9, 5.3);
+    c.fillStyle = '#0d0705';
+    dot(c, M + s * 23, 122, 2.6, 3);
+    c.fillStyle = '#ffffff';
+    dot(c, M + s * 23 + 1.8, 120.2, 1.3);
+    // Lids, darker for women, who lined their eyes with kohl.
+    c.strokeStyle = who === 'woman' ? '#140b08' : 'rgb(50 24 16 / 0.8)';
+    c.lineWidth = who === 'woman' ? 3 : 2;
+    c.beginPath();
+    c.ellipse(M + s * 23.5, 123, 11, 7, 0, Math.PI * 1.04, Math.PI * 1.96);
+    c.stroke();
+    if (who === 'woman') {
+      c.beginPath();
+      c.moveTo(M + s * 33, 121);
+      c.lineTo(M + s * 40, 117);
+      c.stroke();
+    }
+    c.strokeStyle = '#1c100b';
+    c.lineWidth = who === 'woman' ? 3 : 5;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(M + s * 11, 107);
+    c.quadraticCurveTo(M + s * 25, who === 'woman' ? 98 : 101, M + s * 38, 109);
+    c.stroke();
+    soft(M + s * 6.5, 153, 3, 2.4, 'rgb(70 25 15 / 0.25)');
   }
-  c.fillStyle = 'rgb(90 45 30 / 0.45)';
-  c.fillRect(31, 30, 2.4, 7);
-  c.fillStyle = '#8f3a30';
-  dot(c, 32, 42, 4.4, 1.5);
+  soft(M, 158, 9, 4, 'rgb(90 40 25 / 0.12)');
+  c.fillStyle = who === 'woman' ? '#b23a30' : '#a8584a';
+  c.beginPath();
+  c.moveTo(M - 14, 181);
+  c.quadraticCurveTo(M - 5, 174, M, 177.5);
+  c.quadraticCurveTo(M + 5, 174, M + 14, 181);
+  c.quadraticCurveTo(M, 192, M - 14, 181);
+  c.fill();
+  c.strokeStyle = 'rgb(70 20 15 / 0.7)';
+  c.lineWidth = 1.6;
+  c.beginPath();
+  c.moveTo(M - 13, 181);
+  c.quadraticCurveTo(M, 184, M + 13, 181);
+  c.stroke();
 });
 
 export const hair = () => paint(64, 64, (c) => {
@@ -170,7 +206,7 @@ export const hair = () => paint(64, 64, (c) => {
 });
 
 /** Woven cotton, tinted per person. The trefoil is the motif on the robe of the "Priest-King" of Mohenjo-daro. */
-export const cloth = (pattern: 'plain' | 'trefoil' | 'stripes') => paint(128, 128, (c) => {
+export const cloth = (pattern: 'plain' | 'trefoil' | 'stripes' | 'hem') => paint(128, 128, (c) => {
   fill(c, '#f6f1e6');
   c.fillStyle = 'rgb(70 50 34 / 0.09)';
   for (let i = 0; i < 128; i += 4) {
@@ -187,6 +223,17 @@ export const cloth = (pattern: 'plain' | 'trefoil' | 'stripes') => paint(128, 12
         for (const [dx, dy] of [[0, -4.5], [-4.5, 3.5], [4.5, 3.5]]) for (const wrap of [0, -128]) dot(c, cx + dx + wrap, y + dy, 2.5);
       }
     }
+  } else if (pattern === 'hem') {
+    // Wrapped once around a skirt, with the hem at the bottom.
+    for (let y = 14; y < 92; y += 13) for (let x = 0; x < 128; x += 8) {
+      c.fillStyle = 'rgb(255 248 226 / 0.9)';
+      dot(c, x + ((y - 14) / 13) % 2 * 4, y, 1.1, 2);
+    }
+    c.fillStyle = 'rgb(247 214 120)';
+    c.fillRect(0, 100, 128, 5);
+    c.fillRect(0, 118, 128, 7);
+    c.fillStyle = 'rgb(70 26 20 / 0.8)';
+    for (let x = 2; x < 128; x += 8) dot(c, x, 111.5, 2.6, 4);
   } else if (pattern === 'stripes') {
     // The lower edge of a garment is at the bottom of the texture.
     c.fillStyle = 'rgb(120 40 28 / 0.85)';
@@ -216,22 +263,6 @@ export const fur = () => paint(128, 128, (c) => {
   });
 });
 
-export const tigerStripes = () => paint(128, 128, (c) => {
-  fill(c, '#f4ead8');
-  c.fillStyle = '#1d120b';
-  for (let i = 0; i < 9; i++) {
-    const y = i * 14.2 + 4;
-    for (const [from, to] of [[2, 58], [66, 122]]) {
-      const w = 3.4 + noise(i, from, 121) * 3;
-      c.beginPath();
-      c.moveTo(from, y);
-      c.quadraticCurveTo((from + to) / 2, y - 5 - w, to, y + noise(i, to, 122) * 6);
-      c.quadraticCurveTo((from + to) / 2, y + w, from, y);
-      c.fill();
-    }
-  }
-});
-
 export const elephantHide = () => paint(128, 128, (c) => {
   fill(c, '#ddd8d2');
   scatter(c, 150, 131, (x, y, a, b) => {
@@ -254,3 +285,20 @@ export function tint(geometry: THREE.BufferGeometry, color: string): THREE.Buffe
   flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return flat;
 }
+
+/** Crocodile hide: rows of horny plates. */
+export const scales = () => paint(128, 128, (c) => {
+  fill(c, '#6f6a5c');
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const light = 62 + noise(col, row, 141) * 30;
+      const x = col * 16 + (row % 2) * 8;
+      for (const dx of [0, -128]) {
+        c.fillStyle = `hsl(48 14% ${light}%)`;
+        dot(c, x + dx + 8, row * 16 + 8, 7, 6.6);
+        c.fillStyle = `hsl(50 20% ${light + 12}%)`;
+        dot(c, x + dx + 6.5, row * 16 + 6.5, 3.4, 2.8);
+      }
+    }
+  }
+});

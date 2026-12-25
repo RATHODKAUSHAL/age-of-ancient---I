@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { FLOOD_REACH, type GameMap, Terrain } from '../sim/map';
 import { noise } from '../sim/rng';
-import type { Building } from '../sim/world';
+import type { Building, Rect } from '../sim/world';
+import { deckHeight } from './buildingModels';
 import { DrawnWindow, type Window } from './CameraRig';
 import { groundGrain, ripples, rock, tint } from './textures';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -30,6 +31,8 @@ export class Ground {
   private heights: Float32Array;
   private water: THREE.Mesh;
   private waves: THREE.Texture;
+  /** Finished bridges. */
+  decks: Rect[] = [];
 
   constructor(private map: GameMap) {
     const { size, terrain, riverDist } = map;
@@ -144,6 +147,15 @@ export class Ground {
       plane.constant = -this.heightAt(hit.x, hit.z);
     }
     return hit;
+  }
+
+  /** Where feet stand: on a bridge if there is one, or else on the ground. */
+  footingAt(x: number, z: number): number {
+    const ground = this.heightAt(x, z);
+    for (const b of this.decks) {
+      if (x > b.x - 1 && x < b.x + b.w + 1 && z > b.z - 0.1 && z < b.z + b.d + 0.1) return Math.max(ground, deckHeight(b, x));
+    }
+    return ground;
   }
 
   heightAt(x: number, z: number): number {

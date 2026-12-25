@@ -59,7 +59,7 @@ export class CaravanView {
     if (!caravan) return;
     const x = caravan.prevX + (caravan.x - caravan.prevX) * alpha;
     const z = caravan.prevZ + (caravan.z - caravan.prevZ) * alpha;
-    this.at.set(x, this.ground.heightAt(x, z), z);
+    this.at.set(x, this.ground.footingAt(x, z), z);
     const [next] = caravan.path;
     if (next) {
       const wanted = Math.atan2(next.x - caravan.x, next.z - caravan.z);

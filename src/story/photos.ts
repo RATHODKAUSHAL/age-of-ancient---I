@@ -1,7 +1,5 @@
-import type { Resource } from '../sim/defs';
-
 /**
- * Photographs from Wikimedia Commons, made smaller and, for the symbols, cropped.
+ * Photographs from Wikimedia Commons, made smaller.
  * Their licences require the author and licence to be shown, so keep both when adding one.
  */
 export interface Credit {
@@ -301,65 +299,19 @@ export const PHOTOS = {
 } satisfies Record<string, Photo>;
 export type PhotoName = keyof typeof PHOTOS;
 
-/** Where the symbol of each material was cropped from. */
-export const ICON_CREDITS: Record<Resource, Credit> = {
-  "food": {
-    "alt": "",
-    "title": "Wheatberries",
-    "author": "zandland",
-    "licence": "CC BY-SA 3.0",
-    "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-    "page": "https://commons.wikimedia.org/wiki/File:Wheatberries.jpg"
+/** Photographs used as surfaces of models: made smaller, straightened and made to repeat. */
+export const TEXTURE_CREDITS: Credit[] = [
+  {
+    alt: '', title: 'Tiger skin: "A depiction of processed skin of Tiger"', author: 'Thamizhpparithi Maari',
+    licence: 'CC BY-SA 3.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/3.0',
+    page: 'https://commons.wikimedia.org/wiki/File:A_depiction_of_processed_skin_of_Tiger.JPG',
   },
-  "wood": {
-    "alt": "",
-    "title": "Mexico logs",
-    "author": "Oregon State University",
-    "licence": "CC BY-SA 2.0",
-    "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.0",
-    "page": "https://commons.wikimedia.org/wiki/File:Mexico_logs.jpg"
+  {
+    alt: '', title: 'Lion fur: "Lion Rug"', author: 'Michael Coghlan',
+    licence: 'CC BY-SA 2.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/2.0',
+    page: 'https://commons.wikimedia.org/wiki/File:Lion_Rug_(30424456810).jpg',
   },
-  "stone": {
-    "alt": "",
-    "title": "Cobbles Nash Point",
-    "author": "Wilson44691",
-    "licence": "CC0",
-    "licenceUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
-    "page": "https://commons.wikimedia.org/wiki/File:Cobbles_Nash_Point.jpg"
-  },
-  "clay": {
-    "alt": "",
-    "title": "Boulder clay cliff south of Withernsea (geograph 6054962)",
-    "author": "Hugh Venables",
-    "licence": "CC BY-SA 2.0",
-    "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.0",
-    "page": "https://commons.wikimedia.org/wiki/File:Boulder_clay_cliff_south_of_Withernsea_(geograph_6054962).jpg"
-  },
-  "bricks": {
-    "alt": "",
-    "title": "A block of fired bricks",
-    "author": "Sabina Bajracharya",
-    "licence": "CC BY-SA 4.0",
-    "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-    "page": "https://commons.wikimedia.org/wiki/File:A_block_of_fired_bricks.jpg"
-  },
-  "pottery": {
-    "alt": "",
-    "title": "Ceremonial Vessel LACMA AC1997.93.1",
-    "author": "Los Angeles County Museum of Art",
-    "licence": "Public domain",
-    "licenceUrl": null,
-    "page": "https://commons.wikimedia.org/wiki/File:Ceremonial_Vessel_LACMA_AC1997.93.1.jpg"
-  },
-  "copper": {
-    "alt": "",
-    "title": "Native Copper from the Keweenaw Peninsula Michigan",
-    "author": "John Mortimore",
-    "licence": "CC BY-SA 3.0",
-    "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-    "page": "https://commons.wikimedia.org/wiki/File:Native_Copper_from_the_Keweenaw_Peninsula_Michigan.jpg"
-  }
-};
+  { alt: '', title: 'Brick, plaster, stone, wood, thatch and rock', author: 'Poly Haven', licence: 'CC0', licenceUrl: 'https://polyhaven.com/license', page: 'https://polyhaven.com/textures' },
+];
 
 export const photoUrl = (name: PhotoName) => `${import.meta.env.BASE_URL}photos/${name}.webp`;
-export const iconUrl = (resource: Resource) => `${import.meta.env.BASE_URL}photos/icon-${resource}.webp`;

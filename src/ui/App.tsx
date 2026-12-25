@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Game } from '../Game';
+import { loadTextures } from '../render/photoTextures';
 import { readSave, setAsideSave } from '../storage';
 import { Hud } from './Hud';
 
@@ -42,17 +43,25 @@ export function App() {
   const [round, setRound] = useState(0);
 
   useEffect(() => {
-    let instance: Game;
-    try {
-      instance = startGame(host.current!, round > 0);
-    } catch (e) {
-      console.error(e);
-      setError(true);
-      return;
-    }
-    setGame(instance);
-    if (import.meta.env.DEV) Object.assign(window, { game: instance });
-    return () => instance.dispose();
+    let instance: Game | null = null;
+    let left = false;
+    void loadTextures().then(() => {
+      if (left) return;
+      try {
+        instance = startGame(host.current!, round > 0);
+      } catch (e) {
+        console.error(e);
+        setError(true);
+        return;
+      }
+      setGame(instance);
+      if (import.meta.env.DEV) Object.assign(window, { game: instance });
+    });
+    return () => {
+      left = true;
+      setGame(null);
+      instance?.dispose();
+    };
   }, [round]);
 
   return (
@@ -64,7 +73,7 @@ export function App() {
           <p>It needs WebGL 2. Turn on hardware acceleration in your browser, or try another browser.</p>
         </div>
       ) : (
-        game && <Hud key={round} game={game} onNewVillage={() => setRound(round + 1)} />
+        game ? <Hud key={round} game={game} onNewVillage={() => setRound(round + 1)} /> : <p className="loading" role="status">Loading the valley…</p>
       )}
     </>
   );

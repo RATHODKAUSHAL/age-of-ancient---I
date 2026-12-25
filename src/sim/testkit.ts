@@ -80,7 +80,7 @@ export function playerTurn(world: World) {
     const place = findPlace(world, next, next === 'farm' ? undefined : false);
     if (place) world.issue({ type: 'build', unitIds: world.units.slice(-3).map((u) => u.id), kind: next, ...place });
   }
-  const store = sites().find((b) => b.kind === 'storehouse')!;
+  const store = sites().find((b) => b.kind === 'center')!;
   if (!store.queue && world.units.length < Math.min(18, world.housing) && world.stock.food > 90) world.issue({ type: 'train', id: store.id });
 
   for (const u of world.units.filter((u) => u.task.type === 'idle')) {

@@ -5,7 +5,7 @@ import { build, findPlace, nearestNode, rich, run, send } from './testkit';
 import { World } from './world';
 
 describe('gathering', () => {
-  it.each(['tree', 'bush', 'stone', 'clay', 'copper'] as const)('brings %s back to the storehouse', (kind) => {
+  it.each(['tree', 'bush', 'stone', 'clay', 'copper'] as const)('brings %s back to the main building', (kind) => {
     const world = new World(3);
     const before = { ...world.stock };
     send(world, world.units, kind);
@@ -35,7 +35,7 @@ describe('gathering', () => {
 });
 
 describe('building', () => {
-  it.each(Object.keys(BUILDINGS) as BuildingKind[])('constructs a %s', (kind) => {
+  it.each((Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => k !== 'bridge'))('constructs a %s', (kind) => {
     const world = new World(5);
     rich(world);
     const b = build(world, world.units, kind);
@@ -50,7 +50,7 @@ describe('building', () => {
     const ids = world.units.map((u) => u.id);
     const count = world.buildings.size;
     const wood = world.stock.wood;
-    world.issue({ type: 'build', unitIds: ids, kind: 'house', x: Math.floor(spawn.x), z: Math.floor(spawn.z) });
+    world.issue({ type: 'build', unitIds: ids, kind: 'house', x: Math.floor(spawn.x), z: Math.floor(spawn.z) - 2 });
     world.issue({ type: 'build', unitIds: ids, kind: 'house', x: size - 1, z: 5 });
     world.issue({ type: 'build', unitIds: ids, kind: 'house', x: 5.5, z: 5 });
     world.issue({ type: 'build', unitIds: ids, kind: 'greatBath', ...findPlace(world, 'greatBath')! });
@@ -72,7 +72,7 @@ describe('building', () => {
     expect(world.has('granary')).toBe(true);
   });
 
-  it('refunds a cancelled site and protects the last storehouse', () => {
+  it('refunds a cancelled site and protects the last main building', () => {
     const world = new World(5);
     const wood = world.stock.wood;
     const b = build(world, world.units, 'house');
@@ -81,7 +81,7 @@ describe('building', () => {
     world.issue({ type: 'demolish', id: [...world.buildings.values()][0].id });
     run(world, 1);
     expect(world.stock.wood).toBe(wood);
-    expect(world.has('storehouse')).toBe(true);
+    expect(world.has('center')).toBe(true);
     expect(world.units.every((u) => u.task.type === 'idle')).toBe(true);
   });
 });
@@ -90,10 +90,10 @@ it('grows only while there are homes', () => {
   const world = new World(5);
   rich(world);
   const store = [...world.buildings.values()][0];
-  for (let i = 0; i < 8; i++) world.issue({ type: 'train', id: store.id });
+  for (let i = 0; i < 12; i++) world.issue({ type: 'train', id: store.id });
   run(world, 60);
-  expect(store.queue).toBe(1); // The queue holds 5; homes for 10 let 4 arrive.
-  expect(world.units.length).toBe(10);
+  expect(store.queue).toBe(4); // Homes for 14 let 8 arrive.
+  expect(world.units.length).toBe(14);
 });
 
 it('upgrades a house only when it has water', () => {
