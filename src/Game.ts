@@ -7,27 +7,45 @@ import { BuildingView, Ghost } from './render/BuildingView';
 import { BoatView, secondsLeft } from './render/BoatView';
 import { CaravanView } from './render/CaravanView';
 import { MinimapView } from './render/MinimapView';
+import { Overlay, type OverlayName } from './render/Overlay';
+import { RivalView } from './render/RivalView';
 import { Mountains } from './render/Mountains';
 import { NodeView } from './render/NodeView';
+import { lens } from './render/plants';
 import { OxenView } from './render/OxenView';
 import { Ground, Meadow } from './render/scenery';
 import { Sky } from './render/Sky';
 import { type ToolKind, UnitView } from './render/UnitView';
+import { Contact } from './render/Contact';
+import { Haze } from './render/Haze';
+import { type Blaze, BlazeView } from './render/Blaze';
+import { pickLamps } from './render/lamps';
 import { ShotView } from './render/WarView';
 import type { Age, Difficulty, TechName } from './sim/ages';
-import { ANIMALS, type BoatKind, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isLow, isStreet, isWall, PARTNERS, type PartnerName, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
-import { hourOf, seasonAt } from './sim/climate';
-import { CORE_OFFSET, Terrain } from './sim/map';
+import { cardOf, everyone } from './persons';
+import { ageOf, LIFE } from './sim/people';
+import { OFFICES, QUARTER, type Office, type Quarter, QUARTERS } from './sim/courtdefs';
+import { courtNote, courtPage, rulePage } from './courtnotes';
+import type { CourtOrder } from './sim/court';
+import type { Gear } from './sim/army';
+import { ANIMALS, type BoatKind, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isLow, isStreet, isWall, PARTNERS, type PartnerName, RESOURCES, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
+import { droughtAt, hourOf, seasonAt } from './sim/climate';
+import { Governor } from './sim/governor';
+import { Ledger, workplaces } from './sim/ledger';
+import { moodOf } from './sim/rivals';
+import { CORE_SIZE, Terrain } from './sim/map';
 import type { SiteId } from './sim/sites';
 import { catchOf } from './sim/wildlife';
-import { type Graphics, type SavedGame, writeSave, writeSetting } from './storage';
+import { type Graphics, downloadSave, type SavedGame, writeSave, writeSetting } from './storage';
 import { loadTextures } from './render/photoTextures';
-import { distanceTo, isField, TICKS_PER_SECOND, type SellRule, type Unit, type WorkTarget, World } from './sim/world';
+import { distanceTo, EVENING, isField, TICKS_PER_SECOND, type SellRule, type Unit, type WorkTarget, World } from './sim/world';
 import { CHAPTERS } from './story/chapters';
 import { SITES } from './story/sites';
 import { iconUrl } from './ui/icons';
+import { KingPlay } from './KingPlay';
+import { KING_ID, type KingState } from './sim/king';
 import { Tutorial } from './tutorial';
-import { type MenuPage, preferences, pushHudState, useHud } from './ui/store';
+import { type BookPage, type CityNote, type MenuPage, preferences, pushHudState, useHud } from './ui/store';
 
 const TICK = 1 / TICKS_PER_SECOND;
 const DRAG_THRESHOLD = 5;
@@ -41,6 +59,9 @@ const NOBODY = new Set<number>();
 const DRIVER = 999_999;
 export const SPEEDS = [0, 1, 2, 4];
 
+const OVERLAY_ORDER: (OverlayName | null)[] = [null, 'water', 'happiness', 'streets', 'flood'];
+const BOOK_KEYS: Record<string, BookPage> = { KeyO: 'court', KeyY: 'rule', KeyJ: 'people', KeyI: 'report', KeyN: 'cities', KeyK: 'lessons', KeyL: 'messages' };
+
 type Target = { type: WorkTarget; id: number };
 const GATHERING: Record<NodeKind, string> = {
   tree: 'Cutting wood', bush: 'Picking jujube', stone: 'Breaking stone', clay: 'Digging clay', copper: 'Mining copper', gold: 'Mining gold',
@@ -48,6 +69,11 @@ const GATHERING: Record<NodeKind, string> = {
 const STROKES: Record<ToolKind, Effect> = {
   axe: 'chop', pick: 'pick', shovel: 'dig', hoe: 'dig', hammer: 'hammer', basket: 'rustle',
   spear: 'throw', sword: 'clash', bow: 'throw', sling: 'throw', knife: 'clash', club: 'clash', sickle: 'rustle',
+  brick: 'dig', stick: 'rustle', saw: 'rustle', drillbow: 'rustle', mallet: 'pick', chisel: 'pick', tongs: 'hammer', peg: 'hammer', stalks: 'rustle', jar: 'splash', lamp: 'rustle', drum: 'drum',
+};
+/** What flies off where a tool lands, and how high above the ground. */
+const STRUCK: Partial<Record<ToolKind, [what: Parameters<Haze['strike']>[2], high: number]>> = {
+  axe: ['tree', 0.42], pick: ['stone', 0.2], shovel: ['clay', 0.05], hoe: ['soil', 0.03], hammer: ['soil', 0.3], brick: ['brick', 0.1], mallet: ['stone', 0.3], chisel: ['stone', 0.3],
 };
 interface Pixel {
   x: number;
@@ -64,6 +90,8 @@ export interface GameOptions {
   site?: SiteId;
   /** For a new village. */
   difficulty?: Difficulty;
+  /** The king comes riding from another land, and the player goes on as him. */
+  arrives?: Pick<KingState, 'weapon' | 'hp' | 'foes' | 'beasts'>;
 }
 
 /** `sharpness` is the most screen dots drawn per dot of the page, `rest` how many frames one picture of the shadows lasts. */
@@ -88,6 +116,7 @@ export class Game {
   private tag = document.createElement('div');
   /** The buttons above a chosen main building or army house. The page fills it; the game moves it. */
   trainBar: HTMLElement | null = null;
+  readonly king: KingPlay;
   private tutorial: Tutorial;
   /** Camera travel since the lessons began. */
   private looked = 0;
@@ -103,15 +132,26 @@ export class Game {
   private ground: Ground;
   private view: UnitView;
   private raiderView: UnitView;
+  private contact: Contact;
+  private haze: Haze;
+  private blazes: BlazeView;
   private shotView: ShotView;
   /** Where a line of wall begins, while the button is held. */
   private lineStart: { x: number; z: number } | null = null;
   private nodes: NodeView;
   private buildings: BuildingView;
+  private rivals: RivalView;
+  private overlay: Overlay;
+  private ledger: Ledger;
+  private cityName = document.createElement('div');
   private ghost: Ghost;
   private outline: THREE.LineLoop<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   /** The building or resource being inspected, when no villagers are selected. */
   private inspected: Target | null = null;
+  /** The child whose card is open. */
+  private child: number | null = null;
+  /** Whom the camera goes with, and where it was led last. */
+  private following: { id: number; x: number; z: number } | null = null;
   private placing: BuildingKind | null = null;
   private pointer: Pixel | null = null;
   private speed = 1;
@@ -125,6 +165,13 @@ export class Game {
   private boats: BoatView;
   private saveTimer = 0;
   private savedTick = -1;
+  private rings = Array.from({ length: QUARTER.most + 1 }, () => {
+    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(72 * 3), 3)), new THREE.LineBasicMaterial({ color: '#ffd070', depthTest: false, transparent: true }));
+    ring.frustumCulled = false;
+    ring.visible = false;
+    return ring;
+  });
+  private dutyRing = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffc93c', transparent: true, opacity: 0.8, depthWrite: false }));
   private marker: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private markerAge = MARKER_SECONDS;
   private box = document.createElement('div');
@@ -136,6 +183,8 @@ export class Game {
   private seenAge: Age;
   private seenWon: number | null;
   private accumulator = 0;
+  /** Runs the village while auto mode is on. */
+  private governor: Governor | null = null;
   private hudTimer = 0;
   private frames = 0;
   private frameTime = 0;
@@ -161,21 +210,48 @@ export class Game {
     this.sky.onThunder = () => this.sound.play('thunder');
     this.scene.fog = this.sky.fog;
 
-    this.ground = new Ground(this.world.map);
+    this.ledger = new Ledger(this.world);
+    this.overlay = new Overlay(this.world);
+    this.minimap.overlay = this.overlay;
+    this.ground = new Ground(this.world.map, this.world.fog);
+    this.ground.veil.marks = this.overlay.uniforms;
     this.view = new UnitView(MAX_UNITS, this.ground, true);
-    this.raiderView = new UnitView(60, this.ground, false);
+    this.contact = new Contact(this.ground);
+    this.haze = new Haze(this.ground);
+    this.blazes = new BlazeView(this.ground);
+    this.raiderView = new UnitView(170, this.ground, false);
     this.shotView = new ShotView(this.ground);
     this.nodes = new NodeView(this.world, this.ground);
     this.buildings = new BuildingView(this.world, this.ground);
-    this.thumbnails = this.buildings.thumbnails(this.renderer);
+    this.rivals = new RivalView(this.world, this.ground, this.buildings);
+    this.buildings.passing = (x, z) => this.world.units.some((u) => Math.abs(u.x - x) < 1.6 && Math.abs(u.z - z) < 1.6);
+    this.raiderView.stageOf = (id) => this.rivals.stageOf(id);
+    this.thumbnails = this.buildings.thumbnails(this.renderer, 160);
     this.animals = new AnimalView(this.ground);
-    this.meadow = new Meadow(this.world.map, this.ground);
-    const stroke: UnitView['onStroke'] = (u, tool) => this.sound.play(tool ? STROKES[tool] : 'dig', this.placeOf(u.x, u.z));
-    this.view.onStroke = stroke;
-    this.raiderView.onStroke = stroke;
+    this.meadow = new Meadow(this.world.map, this.ground, this.world.fog);
+    const stroke = (view: UnitView): UnitView['onStroke'] => (u, tool, deed) => {
+      this.sound.play(deed === 'clap' ? 'clap' : tool ? STROKES[tool] : 'dig', this.placeOf(u.x, u.z));
+      const struck = tool && STRUCK[tool];
+      const at = struck && view.position(u.id);
+      if (at) this.haze.strike(at.x + Math.sin(at.facing) * 0.46, at.z + Math.cos(at.facing) * 0.46, ...struck);
+    };
+    this.view.onStroke = stroke(this.view);
+    this.raiderView.onStroke = stroke(this.raiderView);
+    this.view.atWell = (x, z) => {
+      for (const b of this.world.buildings.values()) if (b.kind === 'well' && b.progress >= 1 && Math.abs(b.x + b.w / 2 - x) < b.w / 2 + 1 && Math.abs(b.z + b.d / 2 - z) < b.d / 2 + 1) return { x: b.x + b.w / 2, z: b.z + b.d / 2 };
+      return undefined;
+    };
+    this.view.atFire = (x, z) => {
+      const f = this.hearth;
+      return f && Math.hypot(x - f.x, z - f.z) < 4.5 ? f : undefined;
+    };
+    this.view.placeOf = (id) => this.world.buildings.get(id)?.kind;
     this.view.stageOf = (id) => this.world.buildings.get(id)?.crop?.stage;
     this.oxen = new OxenView(this.ground);
-    this.nodes.onFall = (n) => this.sound.play('fall', this.placeOf(n.x, n.z));
+    this.nodes.onFall = (n) => {
+      this.sound.play('fall', this.placeOf(n.x, n.z));
+      this.haze.crash(n.x + 0.5, n.z + 0.5);
+    };
     this.tutorial = new Tutorial(options.autosave && !options.saved);
     this.heard.notice = this.world.notices.at(-1)?.id ?? 0;
     this.heard.asked = this.world.city.state.asked;
@@ -202,14 +278,20 @@ export class Game {
       this.nodes.group,
       this.animals.group,
       this.buildings.group,
+      this.rivals.group,
       this.view.group,
       this.caravan.group,
       ...this.carts.map((c) => c.group),
       this.boats.group,
       this.raiderView.group,
+      this.contact.mesh,
+      this.haze.mesh,
+      this.blazes.group,
       this.shotView.mesh,
       this.ghost.mesh,
       this.outline,
+      ...this.rings,
+      this.dutyRing,
       this.marker,
     );
 
@@ -218,13 +300,27 @@ export class Game {
     this.renderer.domElement.className = 'game-canvas';
     this.tag.className = 'object-tag';
     this.tag.hidden = true;
-    host.append(this.renderer.domElement, this.box, this.tag);
+    this.cityName.className = 'city-name';
+    this.cityName.hidden = true;
+    host.append(this.renderer.domElement, this.cityName, this.box, this.tag);
+    this.king = new KingPlay({
+      world: this.world, rig: this.rig, ground: this.ground, sound: this.sound, canvas: this.renderer.domElement,
+      buildings: () => [...this.world.buildings.values(), ...this.rivals.town.buildings.values()].filter((b) => !isLow(b.kind) && b.kind !== 'bridge'),
+      bounds: (b, out) => this.buildings.bounds(b, out),
+      inspect: (id) => this.inspect(id),
+      sendTo: (target, id) => {
+        const at = target === 'node' ? this.world.nodes.get(id) : this.world.buildings.get(id);
+        if (!at) return;
+        this.world.issue({ type: 'work', unitIds: this.crew(at).slice(0, 3).map((u) => u.id), target, id });
+        this.sound.play('click');
+      },
+    });
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(host);
     this.resize();
     if (options.saved) {
-      // The first map was smaller, and now lies in the middle of this one.
-      const moved = options.saved.world.size ? 0 : CORE_OFFSET;
+      // The first maps were smaller, and now lie in the middle of this one.
+      const moved = (this.world.map.size - (options.saved.world.size ?? CORE_SIZE)) / 2;
       this.rig.lookAt(options.saved.camera.x + moved, options.saved.camera.z + moved);
     }
     else this.goHome();
@@ -233,14 +329,19 @@ export class Game {
     this.sky.dayAndNight = choices.dayAndNight;
     this.sky.weather = choices.weather;
     this.applyGraphics(choices.graphics);
-    useHud.setState({ ...choices, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null, partnersOpen: false });
+    useHud.setState({ ...choices, auto: null, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null, partnersOpen: false, book: null, overlay: null, wholeMap: false, patrolling: false, quartering: null, office: null, travelling: false });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.bindInput();
+    if (options.arrives) {
+      this.world.king.arrive(options.arrives);
+      this.playKing(true);
+    }
     this.pushHud();
     this.renderer.setAnimationLoop((now) => this.frame(now));
   }
 
   dispose() {
+    this.king.letGo();
     this.renderer.setAnimationLoop(null);
     this.listeners.abort();
     this.resizer.disconnect();
@@ -252,6 +353,8 @@ export class Game {
       material.dispose();
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
+    this.rivals.dispose();
+    this.overlay.dispose();
     this.buildings.dispose();
     this.ground.dispose();
     this.view.dispose();
@@ -264,6 +367,7 @@ export class Game {
     this.renderer.domElement.remove();
     this.box.remove();
     this.tag.remove();
+    this.cityName.remove();
   }
 
   goHome() {
@@ -271,17 +375,42 @@ export class Game {
     this.rig.lookAt(spawn.x + 2, spawn.z + 1);
   }
 
+  /** Walk in the shoes of the king, or go back above the village. */
+  playKing(on: boolean) {
+    if (on === this.king.on) return;
+    if (on) {
+      this.stopPlacing();
+      this.clearSelection();
+      this.cancelDrag();
+      this.following = null;
+      if (this.speed !== 1) this.setSpeed(1);
+      useHud.setState({ book: null, agesOpen: false, partnersOpen: false, category: null, overlay: null });
+      this.overlay.show(null);
+      this.king.start();
+    } else this.king.stop();
+    this.ground.veil.low = on;
+    this.sound.play('click');
+    this.pushHud();
+  }
+
   /** Store the village in this browser. Does nothing if no time has passed since the last save. */
   save() {
     this.saveTimer = 0;
     if (!this.options.autosave || this.world.tick === this.savedTick) return;
-    const { x, z } = this.rig.target;
-    const ok = writeSave(
-      { world: this.world.save(), goals: [...this.reached], camera: { x, z }, story: [...this.told] },
-      { people: this.world.units.length, tick: this.world.tick, at: Date.now(), done: [...this.reached] },
-    );
+    const ok = writeSave(this.pack());
     if (ok) this.savedTick = this.world.tick;
     useHud.setState({ saving: ok ? 'on' : 'failed' });
+  }
+
+  /** Everything needed to go on later. */
+  private pack(): SavedGame {
+    const { x, z } = this.rig.target;
+    return { world: this.world.save(), goals: [...this.reached], camera: { x, z }, story: [...this.told] };
+  }
+
+  /** Gives the village to the player as a file. */
+  download() {
+    downloadSave(this.pack());
   }
 
   toggleSound() {
@@ -339,15 +468,19 @@ export class Game {
     this.ground.setGraphics(graphics);
     this.meadow.setGraphics(graphics);
     this.buildings.setGraphics(graphics);
+    this.contact.people = graphics !== 'low';
+    this.haze.graphics = graphics;
+    this.king.refresh();
   }
 
   /** The game waits while the menu or a page is open. */
   private get held(): boolean {
-    const { menu, chapter, moment } = useHud.getState();
-    return menu !== null || chapter !== null || moment !== null;
+    const { menu, chapter, moment, travelling } = useHud.getState();
+    return menu !== null || chapter !== null || moment !== null || travelling;
   }
 
   openMenu(page: MenuPage) {
+    this.king.letGo();
     this.rig.releaseAll();
     this.cancelDrag();
     useHud.setState({ menu: page });
@@ -389,6 +522,8 @@ export class Game {
     if (!next) return;
     if (next === 'won') this.seenWon = won;
     this.seenAge = age;
+    // In auto mode nothing but the end stops the game. A message tells of the new age.
+    if (next === 'age' && this.governor) return;
     if (this.placing) this.stopPlacing();
     this.rig.releaseAll();
     this.cancelDrag();
@@ -399,7 +534,7 @@ export class Game {
   /** Opens the next chapter once the village has earned it, but never in the middle of something. */
   private tellStory() {
     const { menu, chapter, moment, storyOn } = useHud.getState();
-    if (!this.options.autosave || !storyOn || menu || chapter || moment || this.chapterWait > 0) return;
+    if (!this.options.autosave || !storyOn || this.governor || menu || chapter || moment || this.chapterWait > 0) return;
     if (this.placing || this.drag || this.world.raids.state.raiders.length) return;
     const next = CHAPTERS.find((c) => !this.told.has(c.id) && c.when(this.world));
     if (!next) return;
@@ -425,8 +560,8 @@ export class Game {
     const dx = x - this.rig.target.x;
     const dz = z - this.rig.target.z;
     const reach = this.rig.reach;
-    // The camera looks along the map's diagonal.
-    const across = (dx + dz) * Math.SQRT1_2;
+    const { right } = this.rig;
+    const across = dx * right.x + dz * right.z;
     return {
       pan: THREE.MathUtils.clamp(across / (reach * 1.6), -0.8, 0.8),
       near: Math.max(0, 1 - Math.hypot(dx, dz) / (reach * 2.2)) * THREE.MathUtils.clamp(34 / reach, 0.35, 1),
@@ -486,12 +621,192 @@ export class Game {
     this.sound.play('click');
   }
 
+  /** Opens a page of the city book, or closes it. */
+  openBook(page: BookPage | null, city = useHud.getState().city) {
+    if (page) {
+      this.king.letGo();
+      this.stopPlacing();
+      this.rig.releaseAll();
+    }
+    useHud.setState({ book: page, city, ...(page && { agesOpen: false, partnersOpen: false }) });
+    this.sound.play('click');
+    this.pushHud();
+  }
+
+  /** Look at a place. */
+  goTo(at: { x: number; z: number }) {
+    this.rig.lookAt(at.x, at.z);
+    this.sound.play('click');
+  }
+
+  /** Opens the card of one person, and looks at them. */
+  showPerson(id: number) {
+    const { world } = this;
+    const c = world.people.state.children.find((o) => o.id === id);
+    const who = world.getUnit(id) ?? c;
+    if (!who) return;
+    this.openBook(null);
+    this.stopPlacing();
+    this.selected.clear();
+    this.inspected = null;
+    this.child = c ? id : null;
+    if (!c) this.selected.add(id);
+    const home = c?.indoors && c.life.home !== null ? world.buildings.get(c.life.home) : undefined;
+    this.goTo(home ? { x: home.x + home.w / 2, z: home.z + home.d / 2 } : who);
+    if (this.following) this.follow(id);
+    this.pushHud();
+  }
+
+  /** The camera goes with somebody until the player looks elsewhere. */
+  follow(id: number | null) {
+    this.following = id === null ? null : { id, x: this.rig.target.x, z: this.rig.target.z };
+    this.pushHud();
+  }
+
+  private goAlong(dt: number) {
+    const f = this.following;
+    if (!f) return;
+    const { target } = this.rig;
+    const at = this.view.position(f.id);
+    const chosen = this.selected.has(f.id) || this.child === f.id;
+    if (!at || !chosen || Math.hypot(target.x - f.x, target.z - f.z) > 0.01) {
+      this.following = null;
+      return;
+    }
+    const k = 1 - Math.exp(-dt * 4);
+    f.x = target.x + (at.x - target.x) * k;
+    f.z = target.z + (at.z - target.z) * k;
+    this.rig.lookAt(f.x, f.z);
+  }
+
+  /** The children who are out, as the view wants them. */
+  private get playing() {
+    const { children } = this.world.people.state;
+    const { tick } = this.world;
+    return children.filter((c) => !c.indoors).map((c) => ({ ...c, kind: 'villager' as const, hp: FIGHTERS.villager.hp, working: false, focus: null, carry: null, task: REST, years: ageOf(c.life, tick) }));
+  }
+
+  /** The people of the village. Whoever holds an office looks the part. */
+  private get people() {
+    const offices = new Map(Object.entries(this.world.court.state.offices).map(([office, id]) => [id, office as Office]));
+    return offices.size ? this.world.units.map((u) => (offices.has(u.id) ? { ...u, office: offices.get(u.id) } : u)) : this.world.units;
+  }
+
+  /** The family of the king, when they walk about. */
+  private get royals() {
+    const { court } = this.world;
+    return court.state.royals.filter((r) => !r.indoors && r.id !== court.state.king).map((r) => {
+      const years = court.years(r);
+      return { ...r, kind: 'villager' as const, hp: FIGHTERS.villager.hp, working: false, focus: null, carry: null, task: REST, royal: true, years: years < LIFE.grown ? years : undefined };
+    });
+  }
+
+  /** The fire people sit around in the evening, while it burns. */
+  private hearth: { x: number; z: number } | undefined;
+
+  private updateHearth() {
+    const { world } = this;
+    const { party } = world.court.state;
+    const feast = world.court.feasting ? party! : undefined;
+    this.view.feast = feast?.kind;
+    const hour = hourOf(world.seconds);
+    this.hearth = !feast && hour > EVENING[0] && hour < EVENING[1] + 0.03 && this.sky.wet < 0.5 && !world.raids.state.raiders.length ? world.hearth : undefined;
+    const open: Blaze[] = this.hearth ? [{ ...this.hearth, y: 0.1, size: 1, wood: 0.75 }] : [];
+    if (feast?.kind === 'lamps') open.push({ ...feast.at, y: 0.1, size: 1, wood: 0.75 });
+    // A great fire is many flames.
+    if (feast?.kind === 'harvest') for (const [dx, dz, y, size, wood] of [[0, 0, 0.35, 1.7, 0.95], [-0.38, 0.2, 0.1, 1.2, 0], [0.4, 0.16, 0.1, 1.15, 0], [0.05, 0.42, 0.05, 0.95, 0], [0, -0.35, 0.3, 1.3, 0]]) open.push({ x: feast.at.x + dx, z: feast.at.z + dz, y, size, wood });
+    this.buildings.open = open;
+    this.haze.open = open;
+  }
+
+  private nextCrackle = 0;
+
+  private crackle(dt: number) {
+    this.nextCrackle -= dt;
+    if (this.nextCrackle > 0 || !dt) return;
+    this.nextCrackle = 0.25 + Math.random() * 0.2;
+    const near = [...this.world.hazards.burning.map((b) => ({ x: b.x + b.w / 2, z: b.z + b.d / 2 })), ...this.buildings.open.slice(0, 1)][0];
+    if (near) this.sound.play('fire', this.placeOf(near.x, near.z));
+  }
+
+  showCity(id: number) {
+    this.goTo(id ? this.world.rivals.middle({ id }) : this.world.map.spawn);
+  }
+
+  /** Choose a building and look at it. */
+  inspect(id: number) {
+    const b = this.world.buildings.get(id);
+    if (!b) return;
+    this.selected.clear();
+    this.inspected = { type: 'building', id };
+    this.goTo({ x: b.x + b.w / 2, z: b.z + b.d / 2 });
+    this.pushHud();
+  }
+
+  deal(city: number, give: Resource, amount: number, get: Resource | null) {
+    this.world.issue({ type: 'deal', city, give, amount, get });
+    this.sound.play('coins');
+  }
+
+  /** The soldiers who are chosen, or else all of them. */
+  get force(): number[] {
+    const soldiers = this.world.units.filter((u) => u.kind !== 'villager');
+    const chosen = soldiers.filter((u) => this.selected.has(u.id));
+    return (chosen.length ? chosen : soldiers).map((u) => u.id);
+  }
+
+  march(city: number) {
+    this.world.issue({ type: 'march', unitIds: this.force, city });
+    this.sound.play('horn');
+  }
+
+  recall(id: number) {
+    this.world.issue({ type: 'recall', id });
+    this.sound.play('click');
+  }
+
+  /** Lays colours over the ground, or takes them away. */
+  setOverlay(name: OverlayName | null) {
+    this.overlay.show(name);
+    useHud.setState({ overlay: name });
+    this.sound.play('click');
+  }
+
+  /** The small map shows the land around the view, or all of it. */
+  setWholeMap(on: boolean) {
+    this.minimap.whole = on;
+    useHud.setState({ wholeMap: on });
+    this.sound.play('click');
+  }
+
+  /** The chosen soldiers stay where they are, whatever happens around them. */
+  holdSelected() {
+    this.world.issue({ type: 'hold', unitIds: [...this.selected] });
+    this.sound.play('click');
+  }
+
+  /** The next click tells the chosen soldiers where to walk to and fro. */
+  startPatrol(on = true) {
+    if (on && !this.force.some((id) => this.selected.has(id))) return;
+    useHud.setState({ patrolling: on });
+    if (on) this.sound.play('click');
+  }
+
+  private patrolTo(p: Pixel) {
+    const hit = this.ground.pick(this.rayAt(p));
+    this.startPatrol(false);
+    if (!hit) return;
+    this.world.issue({ type: 'patrol', unitIds: [...this.selected], x: hit.x, z: hit.z });
+    this.sound.play('click');
+    this.showMarker(hit.x, hit.z);
+  }
+
   /** Opens the map of trade partners, at one of its routes, or closes it. */
   showPartners(open: boolean, partner = useHud.getState().partner) {
     if (open && !useHud.getState().partnersOpen) {
       this.stopPlacing();
       this.rig.releaseAll();
-      useHud.setState({ agesOpen: false });
+      useHud.setState({ agesOpen: false, book: null });
     }
     useHud.setState({ partnersOpen: open, partner });
     this.sound.play('click');
@@ -507,6 +822,96 @@ export class Game {
     this.sound.play('click');
   }
 
+  /** Every decision of the king that is not about the army. */
+  rule(order: CourtOrder) {
+    this.world.issue({ type: 'court', ...order });
+    this.sound.play(order.act === 'tax' || order.act === 'room' ? 'coins' : 'click');
+  }
+
+  lookAtOffice(office: Office) {
+    useHud.setState({ office });
+    this.pushHud();
+  }
+
+  equip(gear: Gear) {
+    this.world.issue({ type: 'equip', gear });
+    this.sound.play('hammer');
+  }
+
+  /** The chosen soldiers, or else all of them, move into the camp. */
+  toCamp() {
+    this.world.issue({ type: 'camp', unitIds: this.force });
+    this.sound.play('horn');
+  }
+
+  showFire() {
+    const [b] = this.world.hazards.burning;
+    if (b) this.inspect(b.id);
+  }
+
+  showFeast() {
+    const { party } = this.world.court.state;
+    if (party) this.goTo(party.at);
+  }
+
+  showDuty() {
+    const { duty } = this.world.court.state;
+    if (duty) this.goTo(duty);
+  }
+
+  /** Walk there as the king. */
+  goToDuty() {
+    this.playKing(true);
+  }
+
+  /** The next click on the ground says where the middle of the quarter is. */
+  startQuarter(kind: Quarter | null) {
+    if (kind) this.stopPlacing();
+    useHud.setState({ quartering: kind });
+    this.sound.play('click');
+  }
+
+  private quarterAt(p: Pixel) {
+    const kind = useHud.getState().quartering;
+    const hit = this.ground.pick(this.rayAt(p));
+    this.startQuarter(null);
+    if (kind && hit) this.rule({ act: 'quarter', kind, x: hit.x, z: hit.z });
+  }
+
+  /** Rings on the ground around the quarters, while one of them matters: when it is planned, or when a building for it is placed. */
+  private updateRings() {
+    const { quartering } = useHud.getState();
+    const { quarters } = this.world.court.state;
+    const { placing } = this;
+    const shown: { x: number; z: number }[] = quarters.filter((q) => quartering || (placing && QUARTERS[q.kind].kinds.includes(placing)));
+    const at = quartering && this.pointer && this.ground.pick(this.rayAt(this.pointer));
+    if (at) shown.push(at);
+    this.rings.forEach((ring, i) => {
+      const q = shown[i];
+      ring.visible = !!q;
+      if (!q) return;
+      const spots = ring.geometry.attributes.position as THREE.BufferAttribute;
+      for (let k = 0; k < spots.count; k++) {
+        const a = (k / spots.count) * Math.PI * 2;
+        const [x, z] = [q.x + Math.cos(a) * QUARTER.reach, q.z + Math.sin(a) * QUARTER.reach];
+        spots.setXYZ(k, x, this.ground.heightAt(x, z) + 0.12, z);
+      }
+      spots.needsUpdate = true;
+    });
+  }
+
+  /** Where the king is wanted, a golden ring lies on the ground. */
+  private updateDuty(now: number) {
+    const { duty } = this.world.court.state;
+    this.dutyRing.visible = !!duty && duty.heir === undefined;
+    if (!duty || !this.dutyRing.visible) return;
+    const beast = duty.kind === 'hunt' ? undefined : duty;
+    this.dutyRing.visible = !!beast;
+    if (!beast) return;
+    this.dutyRing.position.set(beast.x, this.ground.heightAt(beast.x, beast.z) + 0.07, beast.z);
+    this.dutyRing.scale.setScalar(1.7 + Math.sin(now * 0.004) * 0.18);
+  }
+
   /** Send a faraway place what it asked for. */
   answer(id: number) {
     this.world.issue({ type: 'answer', id });
@@ -519,6 +924,7 @@ export class Game {
 
   /** Choose nothing. */
   clearSelection() {
+    this.child = null;
     this.selected.clear();
     this.inspected = null;
     this.pushHud();
@@ -526,6 +932,8 @@ export class Game {
 
   /** Opens one group of buildings, or closes it. */
   openCategory(category: BuildMenuName | null) {
+    if (category) this.king.letGo();
+    if (!category && this.placing) this.stopPlacing();
     useHud.setState({ category });
     this.sound.play('click');
   }
@@ -571,8 +979,13 @@ export class Game {
   /** Look at the raiders, or at the spot they are expected to come from. */
   showRaid() {
     const { raiders, from } = this.world.raids.state;
-    const at = raiders[0] ?? from;
+    const at = raiders[0] ?? from ?? this.enemy;
     if (at) this.rig.lookAt(at.x, at.z);
+  }
+
+  /** The first army of another city on its way to the village. */
+  private get enemy() {
+    return this.world.rivals.marches.find((m) => m.kind === 'army' && !m.to && m.phase === 'out');
   }
 
   stopSelected() {
@@ -583,12 +996,7 @@ export class Game {
     if (!this.world.canAfford(BUILDINGS[kind].cost) || !this.world.progress.canBuild(kind)) return;
     // Building needs hands: without a selection, call the idle villagers, or else the nearest one.
     if (![...this.selected].some((id) => this.world.getUnit(id)?.kind === 'villager')) {
-      const villagers = this.world.units.filter((u) => u.kind === 'villager');
-      const idle = villagers.filter((u) => u.task.type === 'idle');
-      const { target } = this.rig;
-      const away = (u: Unit) => Math.hypot(u.x - target.x, u.z - target.z);
-      const crew = idle.length ? idle : villagers.sort((a, b) => away(a) - away(b)).slice(0, 1);
-      for (const u of crew) this.selected.add(u.id);
+      for (const u of this.crew(this.rig.target)) this.selected.add(u.id);
     }
     this.inspected = null;
     this.sound.play('click');
@@ -620,8 +1028,38 @@ export class Game {
     if (this.inspected?.type === 'building') this.world.issue({ type: 'demolish', id: this.inspected.id });
   }
 
+  /** Sends people to mend the chosen building. */
+  repair() {
+    if (this.inspected?.type !== 'building') return;
+    const { id } = this.inspected;
+    const b = this.world.buildings.get(id);
+    if (!b) return;
+    this.world.issue({ type: 'work', unitIds: this.crew(b).map((u) => u.id), target: 'building', id });
+    this.sound.play('click');
+  }
+
+  /** Villagers with nothing to do, or else the nearest one. */
+  private crew(near: { x: number; z: number }): Unit[] {
+    const villagers = this.world.units.filter((u) => u.kind === 'villager');
+    const idle = villagers.filter((u) => u.task.type === 'idle');
+    const away = (u: Unit) => Math.hypot(u.x - near.x, u.z - near.z);
+    return idle.length ? idle : villagers.sort((a, b) => away(a) - away(b)).slice(0, 1);
+  }
+
   makeTools() {
     this.world.issue({ type: 'tools' });
+  }
+
+  /** Lets the village run itself, or takes it back. The player can still give orders meanwhile. */
+  toggleAuto() {
+    this.governor = this.governor ? null : new Governor(this.world);
+    if (this.governor) {
+      // Whoever happens to be chosen should work too.
+      this.selected.clear();
+      if (this.placing) this.stopPlacing();
+    }
+    this.sound.play(this.governor ? 'good' : 'click');
+    this.pushHud();
   }
 
   setSpeed(speed: number) {
@@ -642,6 +1080,21 @@ export class Game {
     this.pushHud();
   }
 
+  /** Everybody who walks on bare ground just now. */
+  private *dusty(own: readonly { id: number }[], others: readonly { id: number }[]) {
+    for (const [name, list, view] of [['p', own, this.view], ['o', others, this.raiderView]] as const) {
+      for (const { id } of list) {
+        const at = view.position(id);
+        if (at && at.effort > 0.4 && this.ground.bareAt(at.x, at.z) > 0.35) yield { x: at.x, z: at.z, id: name + id, heavy: false };
+      }
+    }
+    let i = 0;
+    for (const at of this.oxen.places()) {
+      i++;
+      if (at.effort > 0.4 && this.ground.bareAt(at.x, at.z) > 0.35) yield { x: at.x, z: at.z, id: `c${i}`, heavy: true };
+    }
+  }
+
   private frame(now: number) {
     // Cap the step so a background tab resumes calmly instead of fast-forwarding.
     const dt = Math.min((now - this.last) / 1000, 0.25);
@@ -651,38 +1104,74 @@ export class Game {
     this.accumulator += dt * speed;
     while (this.accumulator >= TICK) {
       this.world.step();
+      this.ledger.tick();
       this.accumulator -= TICK;
+      if (this.governor && this.world.tick % TICKS_PER_SECOND === 0) {
+        this.governor.busy = this.selected;
+        this.governor.turn();
+      }
     }
 
-    this.rig.update(dt, this.host.clientWidth, this.host.clientHeight);
     const alpha = this.accumulator / TICK;
+    // Whatever wants to be read or clicked needs the mouse.
+    if (this.held && this.king.gripped) this.king.letGo();
+    this.king.update(dt, alpha, speed > 0);
+    this.rig.update(dt, this.host.clientWidth, this.host.clientHeight);
+    if (!this.king.on) this.goAlong(dt);
     // Nothing moves while the game is paused.
     const moving = speed ? dt : 0;
     const { window } = this.rig;
     this.sky.update(this.world.seconds, dt, moving, this.rig);
-    this.view.update(this.world.units, this.selected, alpha, moving, this.rig.camera, window);
+    // Raiders at the walls: the lookouts shoot, and the gates are shut.
+    const foes = this.world.raids.state.raiders.filter((r) => this.world.fog.knows(r.x, r.z));
+    const { state: king } = this.world.king;
+    this.view.steed = king.mounted || !this.world.fog.knows(king.horse.x, king.horse.z) ? null : king.horse;
+    this.updateHearth();
+    const own = [this.king.figure(alpha), ...this.people, ...this.royals, ...this.playing, ...this.buildings.watch(foes, moving)];
+    this.view.update(own, this.child === null ? this.selected : new Set([this.child]), alpha, moving, this.rig.camera, window);
     this.caravan.update(this.world.caravan, alpha, moving);
-    const onLand = this.world.fleet.state.voyages.filter((v) => !v.swims && v.phase !== 'away');
+    const onLand = this.world.fleet.state.voyages.filter((v) => !v.swims && (v.phase !== 'away' || v.far));
     this.carts.forEach((c, i) => c.update(onLand[i] ?? null, alpha, moving));
-    const carts = [this.caravan, ...this.carts].flatMap((c) => c.place ?? []);
-    this.raiderView.update([...this.world.raids.state.raiders, ...carts.map((c, i) => this.driver(c, i))], NOBODY, alpha, moving, this.rig.camera, window);
+    const carts = [this.caravan, ...this.carts, ...this.rivals.carts].flatMap((c) => c.place ?? []);
+    this.rivals.update(window, alpha, moving, this.sky.night, 0.5 + this.sky.wet * 0.5);
+    const others = [...this.rivals.people(window, alpha, moving), ...foes, ...carts.map((c, i) => this.driver(c, i))];
+    this.raiderView.update(others, NOBODY, alpha, moving, this.rig.camera, window);
     this.oxen.update(this.world, this.view, carts, moving, window);
-    this.animals.update(this.world.wildlife.animals, alpha, moving, window);
-    this.meadow.update(this.world.buildings, window);
+    this.animals.update(this.world.wildlife.animals, alpha, moving, window, (x, z) => this.world.fog.knows(x, z));
+    const towns = [this.world.buildings, this.rivals.town.buildings];
+    this.meadow.update(towns, window);
+    const wind = 0.5 + this.sky.wet * 0.5;
+    this.haze.update(towns, this.dusty(own, others), this.world.seconds, moving, this.sky.wet, wind, window);
+    this.contact.update(towns, [...own.map((u) => this.view.position(u.id) ?? u), ...others.map((u) => this.raiderView.position(u.id) ?? u)], this.world.wildlife.animals.values(), window);
     this.boats.update(this.world, alpha, moving, window);
     this.ground.dig(this.world.canalsDug);
+    this.ground.show(window);
+    this.ground.veil.update(dt, this.sky.night);
     this.ground.flow(moving, this.world.flood);
-    this.ground.tread(moving, this.world.units, this.world.buildings);
+    this.ground.tread(moving, this.world.units, towns);
+    this.overlay.update(dt, this.rig.target);
     this.sound.ambience(dt, this.water, speed ? this.sky.wet : 0, this.sky.night);
     this.looked += this.lastView.distanceTo(this.lastView.clone().set(this.rig.target.x, this.rig.zoomed, this.rig.target.z));
     this.lastView.set(this.rig.target.x, this.rig.zoomed, this.rig.target.z);
+    for (const hit of this.world.king.hits) {
+      this.sound.play(hit.fatal ? 'fall' : 'clash', this.placeOf(hit.x, hit.z));
+      this.haze.strike(hit.x, hit.z, 'soil', 0.5);
+    }
+    this.world.king.hits.length = 0;
     this.shotView.update(this.world.raids.shots, dt);
     this.nodes.update(moving, window);
+    lens.value = this.rig.eye ? this.rig.eye.distance + 1.6 : 0;
     this.buildings.update(moving, this.sky.night, 0.5 + this.sky.wet * 0.5);
+    this.blazes.update([...this.buildings.blazes(this.sky.night), ...this.rivals.blazes(this.sky.night)], moving);
+    this.crackle(moving);
+    pickLamps(this.rig.target.x, this.rig.target.z, this.sky.night);
     this.ground.setFlood(this.world.flood);
     this.updateGhost();
     this.updateOutline();
+    this.updateRings();
+    this.updateDuty(now);
     this.updateTag();
+    this.updateCityName();
     this.updateTrainBar();
     this.markerAge += dt;
     this.marker.visible = this.markerAge < MARKER_SECONDS;
@@ -727,7 +1216,8 @@ export class Game {
   /** The tile a building of this kind would start on if centred under the pointer. */
   private ghostTile(kind: BuildingKind): { x: number; z: number } | null {
     const hit = this.pointer && this.ground.pick(this.rayAt(this.pointer));
-    if (!hit) return null;
+    // From the ground the pointer may be on land far away, near the horizon.
+    if (!hit || (this.rig.eye && Math.hypot(hit.x - this.rig.target.x, hit.z - this.rig.target.z) > 36)) return null;
     const { w, d } = BUILDINGS[kind];
     return { x: Math.round(hit.x - w / 2), z: Math.round(hit.z - d / 2) };
   }
@@ -756,7 +1246,9 @@ export class Game {
       note = isField(this.placing) ? 'Flood land: rich soil every year' : 'Flood land: the river will damage it every year';
     }
     if (placing === 'canal' && !problem && !world.joinsWater(tiles)) note = note ? `${note}. Dry until it joins the river` : 'Dry until it joins the river';
-    if (useHud.getState().placingNote !== note) useHud.setState({ placingNote: note });
+    const placingOk = !problem;
+    const shown = useHud.getState();
+    if (shown.placingNote !== note || shown.placingOk !== placingOk) useHud.setState({ placingNote: note, placingOk });
   }
 
   private updateOutline() {
@@ -822,9 +1314,21 @@ export class Game {
       if (what.warning) this.tag.append(Object.assign(document.createElement('small'), { textContent: what.warning }));
     }
     at.project(this.rig.camera);
+    this.tag.hidden = at.z > 1;
     const x = ((at.x + 1) / 2) * this.host.clientWidth;
     const y = ((1 - at.y) / 2) * this.host.clientHeight;
     this.tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+  }
+
+  /** The name of another city, above its middle. */
+  private updateCityName() {
+    const c = this.rivals.city;
+    const middle = c && this.world.rivals.middle(c);
+    const at = middle && this.world.fog.knows(middle.x, middle.z) ? new THREE.Vector3(middle.x - 3, this.ground.heightAt(middle.x, middle.z) + 6.5, middle.z - 4).project(this.rig.camera) : null;
+    this.cityName.hidden = !at || at.z > 1 || Math.abs(at.x) > 1.1 || Math.abs(at.y) > 1.1;
+    if (!at || !c || this.cityName.hidden) return;
+    if (this.cityName.textContent !== c.name) this.cityName.textContent = c.name;
+    this.cityName.style.transform = `translate(${(((at.x + 1) / 2) * this.host.clientWidth).toFixed(1)}px, ${(((1 - at.y) / 2) * this.host.clientHeight).toFixed(1)}px) translate(-50%, -100%)`;
   }
 
   private boundsOf(t: Target): THREE.Box3 | null {
@@ -846,20 +1350,36 @@ export class Game {
     for (const id of this.selected) if (!world.getUnit(id)) this.selected.delete(id);
     const units = [...this.selected].map((id) => world.getUnit(id)!);
     const raids = world.raids.state;
+    if (this.selected.size || this.inspected || this.placing) this.child = null;
+    // Whoever has grown up in the meantime is one of the others now.
+    if (this.child !== null && world.getUnit(this.child)) {
+      units.push(world.getUnit(this.child)!);
+      this.selected.add(this.child);
+      this.child = null;
+    }
+    const child = this.child === null ? undefined : world.people.state.children.find((c) => c.id === this.child);
+    if (!child) this.child = null;
     if (this.inspected && !this.boundsOf(this.inspected)) this.inspected = null;
     const b = this.inspected?.type === 'building' ? world.buildings.get(this.inspected.id) : undefined;
     const workers = units.filter((u) => u.kind === 'villager').length;
     if (this.tutorial.update({ world, selectedVillagers: workers, looked: this.looked, agesOpen: useHud.getState().agesOpen })) this.sound.play('good');
+    if (useHud.getState().patrolling && !units.some((u) => u.kind !== 'villager')) useHud.setState({ patrolling: false });
     this.listen();
     this.tellMoment();
     this.tellStory();
     const { progress } = world;
     pushHudState({
       stock: { ...world.stock },
+      rates: this.ledger.rates(),
       people: world.units.length,
       housing: world.housing,
       idle: world.units.filter((u) => u.kind === 'villager' && u.task.type === 'idle').length,
       guards: world.units.filter((u) => u.kind !== 'villager').length,
+      court: courtNote(world),
+      gear: [...world.army.state.gear],
+      levy: world.court.law('levy'),
+      camps: world.army.beds,
+      dry: droughtAt(world.seconds, world.seed),
       workers,
       lesson: this.tutorial.current,
       title: roster(units),
@@ -892,13 +1412,21 @@ export class Game {
       seconds: Math.floor(world.seconds),
       speed: this.speed,
       selected: units.length,
-      doing: describe(units, world),
+      person: child ? cardOf(world, child) : units.length === 1 ? cardOf(world, units[0]) : null,
+      following: this.following?.id ?? null,
+      ill: world.people.ill,
+      children: world.people.state.children.length,
+      king: this.king.hud(),
+      doing: child ? (child.indoors ? 'At home' : child.path.length ? 'Running about' : 'Playing') : describe(units, world),
       building: b
-        ? { building: { ...b, crop: b.crop && { ...b.crop } }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b), dry: world.isDry(b), boats: { fishing: world.fleet.count(b, 'fishing'), ship: world.fleet.count(b, 'ship') } }
+        ? { building: { ...b, crop: b.crop && { ...b.crop } }, workers: world.workersAt(b.id), hasWater: world.hasWater(b), floodZone: world.inFloodZone(b), dry: world.isDry(b), waterFlow: b.water === undefined ? 0 : Math.sign(world.tankFlow(b)), boats: { fishing: world.fleet.count(b, 'fishing'), ship: world.fleet.count(b, 'ship') }, men: b.kind === 'camp' ? world.army.membersOf(b.id).length : 0 }
         : null,
+      auto: this.governor?.doing ?? null,
       placing: this.placing,
       notices: world.notices.slice(-4),
       goals: this.goals(),
+      enemy: this.enemy ? { name: world.rivals.nameOf(this.enemy.from), men: this.enemy.men } : null,
+      ...this.bookPage(),
       fleet: {
         voyages: world.fleet.state.voyages.map((v) => ({ id: v.id, partner: v.partner, phase: v.phase, get: Object.keys(v.get)[0] as Resource, seconds: secondsLeft(world, v) })),
         trust: byPartner((name) => world.fleet.trust(name)),
@@ -913,35 +1441,72 @@ export class Game {
     });
   }
 
+  /** What stands on the open page of the city book. */
+  private bookPage() {
+    const { world } = this;
+    const { rivals } = world;
+    switch (useHud.getState().book) {
+      case 'court': return { courtPage: courtPage(world, useHud.getState().office ?? 'mantrin') };
+      case 'rule': return { rulePage: rulePage(world) };
+      case 'people': return { places: workplaces(world) };
+      case 'families': return { folk: everyone(world), news: [...world.people.state.news].reverse().slice(0, 12).map((n) => ({ ...n })) };
+      case 'messages': return { log: world.notices.slice() };
+      case 'lessons': return { lessons: [...world.mind.lessons], practice: { ...world.mind.practice } };
+      case 'cities': {
+        const force = this.force;
+        const might = rivals.strength(force);
+        const own: CityNote = {
+          id: 0, name: 'Your city', met: true, mood: '', age: world.age, people: world.units.length, soldiers: world.units.filter((u) => u.kind !== 'villager').length + rivals.away, wealth: rivals.wealth(0),
+          doing: '', won: 0, lost: 0, lessons: [], spare: {}, prices: {}, odds: 0, foes: [],
+        };
+        const others = rivals.cities.map((c): CityNote => ({
+          id: c.id, name: c.met ? c.name : 'Unknown city', met: c.met, mood: moodOf(c.feel[0]), age: c.age, people: c.people, soldiers: c.soldiers, wealth: rivals.wealth(c.id), doing: c.doing, won: c.won, lost: c.lost, lessons: [...c.mind.lessons],
+          spare: Object.fromEntries(RESOURCES.map((r) => [r, rivals.spare(c, r)]).filter(([, n]) => n)), prices: Object.fromEntries(RESOURCES.map((r) => [r, Math.round(rivals.price(c, r) * 20) / 20])),
+          odds: Math.round((might / Math.max(0.5, rivals.defence(c.id))) * 100) / 100, foes: rivals.cities.filter((o) => o !== c && o.met && c.feel[o.id] <= -25).map((o) => o.name),
+        }));
+        return {
+          cities: [own, ...others].sort((a, b) => b.wealth - a.wealth), force: force.length, cartFree: !!world.fleet.base(false),
+          marches: rivals.marches.filter((m) => !m.from || !m.to || (rivals.cities[m.from - 1].met && rivals.cities[m.to - 1].met)).map((m) => ({ id: m.id, kind: m.kind, from: m.from, to: m.to, phase: m.phase, men: m.troops?.length ?? m.men, goods: { ...m.goods } })),
+        };
+      }
+      default: return {};
+    }
+  }
+
   private goals() {
     const { world } = this;
     const all = [...world.buildings.values()];
-    const goal = (text: string, met: boolean) => {
-      if (met) this.reached.add(text);
-      return { text, done: this.reached.has(text) };
+    const goal = (text: string, now: number | boolean, need = 1) => {
+      const have = Math.min(need, Math.floor(Number(now)));
+      if (have >= need) this.reached.add(text);
+      return { text, done: this.reached.has(text), have, need };
     };
-    if (world.site) return SITES[world.site].objectives.map((o) => goal(o.text, o.met(world)));
+    if (world.site) return SITES[world.site].objectives.map((o) => goal(o.text, o.have(world), o.need));
     return [
       goal('Plant a farm by the river', world.has('farm')),
-      goal('Stack 30 bricks', world.stock.bricks >= 30),
-      goal('Grow to 12 villagers', world.units.length >= 12),
-      goal('Dig 10 tiles of canal', all.filter((b) => b.kind === 'canal' && b.progress >= 1).length >= 10),
-      goal('Raise 3 mud-brick houses', all.filter((b) => b.kind === 'house' && b.level >= 2).length >= 3),
-      goal('Fire 10 pots', world.stock.pottery >= 10),
-      goal('Make 3 trades', world.trades >= 3),
+      goal('Stack 30 bricks', world.stock.bricks, 30),
+      goal('Grow to 12 villagers', world.units.length, 12),
+      goal('Dig 10 tiles of canal', all.filter((b) => b.kind === 'canal' && b.progress >= 1).length, 10),
+      goal('Raise 3 mud-brick houses', all.filter((b) => b.kind === 'house' && b.level >= 2).length, 3),
+      goal('Fire 10 pots', world.stock.pottery, 10),
+      goal('Make 3 trades', world.trades, 3),
       goal('Become a town', world.progress.state.age >= 2),
-      goal('Send your first ship or cart to a trade partner', world.fleet.voyages >= 1),
-      goal('Reach 75% happiness with 15 people', world.units.length >= 15 && world.city.state.happiness >= 75),
-      goal('Answer 3 requests from afar', world.city.state.answered >= 3),
-      goal('Learn 3 new things', world.progress.state.known.length >= 3),
-      goal('Lay 20 tiles of street', all.filter((b) => isStreet(b.kind) && b.progress >= 1).length >= 20),
-      goal('Weave 10 cloth', world.stock.cloth >= 10),
-      goal('Trade with 3 partners', Object.keys(world.fleet.state.trust).length >= 3),
+      goal('Send your first ship or cart to a trade partner', world.fleet.voyages, 1),
+      goal('Reach 75% happiness with 15 people', world.units.length >= 15 && world.city.state.happiness, 75),
+      goal('Answer 3 requests from afar', world.city.state.answered, 3),
+      goal('Learn 3 new things', world.progress.state.known.length, 3),
+      goal('Lay 20 tiles of street', all.filter((b) => isStreet(b.kind) && b.progress >= 1).length, 20),
+      goal('Weave 10 cloth', world.stock.cloth, 10),
+      goal('Trade with 3 partners', Object.keys(world.fleet.state.trust).length, 3),
       goal('Raise a courtyard house', all.some((b) => b.level === 3)),
       goal('Become a city', world.progress.state.age >= 3),
-      goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length >= 4),
-      goal('Beat a raid without losing goods', world.raids.state.beaten >= 1),
+      goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length, 4),
+      goal('Beat a raid without losing goods', world.raids.state.beaten, 1),
       goal('Build the Great Bath', world.has('greatBath')),
+      goal('Build a palace', world.has('palace')),
+      goal('Give out 5 offices at the court', Object.keys(world.court.state.offices).length, 5),
+      goal('Hold a feast', world.court.state.feasts, 1),
+      goal('Set up an army camp', world.has('camp')),
       goal('Win: a great, rich and happy city', world.progress.state.won !== null),
     ];
   }
@@ -957,12 +1522,23 @@ export class Game {
   private bindInput() {
     const canvas = this.renderer.domElement;
     const { signal } = this.listeners;
+    this.king.bind(signal, () => this.held);
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
     canvas.addEventListener('pointerdown', (e) => {
+      if (this.king.gripped) {
+        this.king.press(e.button);
+        return;
+      }
       const p = this.localPoint(e);
       this.pointer = p;
-      if (this.placing && (e.button === 0 || e.button === 2)) {
+      if (useHud.getState().quartering && (e.button === 0 || e.button === 2)) {
+        if (e.button === 0) this.quarterAt(p);
+        else this.startQuarter(null);
+      } else if (useHud.getState().patrolling && (e.button === 0 || e.button === 2)) {
+        if (e.button === 0) this.patrolTo(p);
+        else this.startPatrol(false);
+      } else if (this.placing && (e.button === 0 || e.button === 2)) {
         if (e.button === 0 && isLine(this.placing)) {
           canvas.setPointerCapture(e.pointerId);
           this.lineStart = this.ghostTile(this.placing);
@@ -979,6 +1555,7 @@ export class Game {
     window.addEventListener('pointerdown', () => this.sound.wake(), { signal, capture: true });
     window.addEventListener('keydown', () => this.sound.wake(), { signal, capture: true });
     window.addEventListener('pointermove', (e) => {
+      if (this.king.gripped) return;
       const p = this.localPoint(e);
       this.pointer = p;
       this.rig.pointer = e.pointerType === 'mouse' && !this.held ? p : null;
@@ -1011,6 +1588,7 @@ export class Game {
     document.addEventListener('visibilitychange', () => document.hidden && this.save(), { signal });
     window.addEventListener('blur', () => {
       this.rig.releaseAll();
+      this.king.release();
       this.cancelDrag();
     }, { signal });
     window.addEventListener('keyup', (e) => this.rig.setKey(e.code, false), { signal });
@@ -1018,22 +1596,36 @@ export class Game {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (this.held) {
         if (e.code !== 'Escape') return;
-        if (useHud.getState().chapter) this.closeChapter();
+        if (useHud.getState().travelling) this.king.travel(false);
+        else if (useHud.getState().chapter) this.closeChapter();
         else if (useHud.getState().moment) this.closeMoment();
         else this.closeMenu();
         return;
       }
-      if (CameraRig.isPanKey(e.code)) {
+      if (e.code === 'KeyQ') {
+        if (!e.repeat) this.playKing(!this.king.on);
+      } else if (this.king.on && this.king.key(e)) return;
+      else if (CameraRig.isPanKey(e.code)) {
         e.preventDefault();
         this.rig.setKey(e.code, true);
       } else if (e.code === 'KeyH') this.goHome();
       else if (e.code === 'KeyX') this.stopSelected();
       else if (e.code === 'KeyE') this.selectAll();
       else if (e.code === 'KeyG') this.selectGuards();
-      else if (e.code === 'KeyC') useHud.setState((s) => ({ agesOpen: !s.agesOpen, partnersOpen: false }));
+      else if (e.code === 'KeyC') {
+        this.king.letGo();
+        useHud.setState((s) => ({ agesOpen: !s.agesOpen, partnersOpen: false, book: null }));
+      }
+      else if (e.code === 'KeyB') this.openCategory(useHud.getState().category ? null : 'homes');
+      else if (e.code === 'KeyF') this.holdSelected();
+      else if (e.code === 'KeyP') this.startPatrol();
+      else if (e.code === 'KeyV') this.setOverlay(OVERLAY_ORDER[(OVERLAY_ORDER.indexOf(useHud.getState().overlay) + 1) % OVERLAY_ORDER.length]);
+      else if (e.code === 'KeyZ') this.setWholeMap(!useHud.getState().wholeMap);
+      else if (BOOK_KEYS[e.code]) this.openBook(useHud.getState().book === BOOK_KEYS[e.code] ? null : BOOK_KEYS[e.code]);
       else if (e.code === 'KeyM') this.toggleSound();
       else if (e.code === 'KeyT') this.train();
       else if (e.code === 'KeyU') this.upgrade();
+      else if (e.code === 'KeyR' && !e.repeat) this.toggleAuto();
       else if (e.code === 'Period') this.nextIdle();
       else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
@@ -1050,6 +1642,18 @@ export class Game {
           if (name) this.openCategory(name);
         }
       } else if (e.code === 'Escape') {
+        if (useHud.getState().quartering) {
+          this.startQuarter(null);
+          return;
+        }
+        if (useHud.getState().patrolling) {
+          this.startPatrol(false);
+          return;
+        }
+        if (useHud.getState().book) {
+          this.openBook(null);
+          return;
+        }
         if (useHud.getState().partnersOpen) {
           this.showPartners(false);
           return;
@@ -1113,7 +1717,28 @@ export class Game {
         bestDist = d;
       }
     }
+    // Children are chosen one at a time, only to look at them.
+    let child: number | null = null;
+    if (!add) {
+      for (const c of this.world.people.state.children) {
+        const p = c.indoors ? null : this.screenPosition(c.id);
+        const d = p ? Math.hypot(p.x - x, p.y - y) : Infinity;
+        if (d < bestDist * 0.9) [child, bestDist] = [c.id, d];
+      }
+    }
+    // A click on the king: go on as him.
+    const crowned = this.king.on ? null : this.screenPosition(KING_ID);
+    if (!add && crowned && Math.hypot(crowned.x - x, crowned.y - y) < bestDist * 0.9) {
+      this.playKing(true);
+      return;
+    }
     if (!add) this.selected.clear();
+    this.child = child;
+    if (child !== null) {
+      this.inspected = null;
+      this.pushHud();
+      return;
+    }
     if (best !== null) {
       if (add && this.selected.has(best)) this.selected.delete(best);
       else this.selected.add(best);
@@ -1124,6 +1749,8 @@ export class Game {
       const yard = this.world.tradingYard();
       if (cart && yard && this.rayAt({ x, y }).intersectsBox(cart)) this.inspected = { type: 'building', id: yard.id };
       else this.inspected = this.targetAt({ x, y });
+      const city = !this.inspected && this.cityAt({ x, y });
+      if (city) this.openBook('cities', city);
       if (this.inspected?.type === 'animal') {
         const a = this.world.wildlife.animals.get(this.inspected.id)!;
         if (!a.dead) this.sound.voice(a.kind);
@@ -1176,11 +1803,19 @@ export class Game {
         bestDist = d;
       }
     };
-    for (const n of this.world.nodes.values()) {
-      this.nodes.bounds(n, box);
-      test('node', n.id);
+    // From the ground, whatever stands under the pointer is nearer than the land behind it.
+    const low = !!this.rig.eye;
+    const ground = low ? this.rig.focus : this.ground.pick(ray) ?? this.rig.target;
+    const known = (at: { x: number; z: number }) => this.world.fog.knows(at.x, at.z);
+    for (const [, nodes] of this.world.plotsNear(ground.x, ground.z, low ? 26 : 6)) {
+      for (const n of nodes) {
+        if (!known(n)) continue;
+        this.nodes.bounds(n, box);
+        test('node', n.id);
+      }
     }
     for (const a of this.world.wildlife.animals.values()) {
+      if (!known(a)) continue;
       this.animals.bounds(a, box);
       test('animal', a.id);
     }
@@ -1189,6 +1824,16 @@ export class Game {
       test('building', b.id);
     }
     return best;
+  }
+
+  /** The other city that owns the building under a point on screen. */
+  private cityAt(p: Pixel): number | null {
+    const c = this.rivals.city;
+    if (!c?.met) return null;
+    const ray = this.rayAt(p);
+    const box = new THREE.Box3();
+    for (const b of this.rivals.town.buildings.values()) if (ray.intersectsBox(this.buildings.bounds(b, box))) return c.id;
+    return null;
   }
 
   private placeBuilding(keepGoing: boolean) {
@@ -1274,6 +1919,8 @@ function wallLine(a: { x: number; z: number }, b: { x: number; z: number }) {
 
 const byPartner = <T,>(get: (name: PartnerName) => T) => Object.fromEntries((Object.keys(PARTNERS) as PartnerName[]).map((name) => [name, get(name)])) as Record<PartnerName, T>;
 
+const REST = { type: 'idle' as const };
+
 /** "Archer", or "2 villagers, 3 spearmen". */
 function roster(units: Unit[]): string {
   if (units.length === 1) return FIGHTERS[units[0].kind].name;
@@ -1287,10 +1934,10 @@ function describe(units: Unit[], world: World): string {
   const counts = new Map<string, number>();
   for (const u of units) {
     const { task } = u;
-    let text = u.kind === 'villager' ? 'Idle' : 'On guard';
+    let text = u.kind === 'villager' ? 'Idle' : u.hold ? 'Holding this place' : u.patrol ? 'On patrol' : 'On guard';
     if (u.dropId !== null || task.type === 'deliver') text = 'Carrying goods home';
     else if (task.type === 'attack') text = 'Fighting';
-    else if (task.type === 'move') text = 'Walking';
+    else if (task.type === 'move') text = u.patrol ? 'On patrol' : 'Walking';
     else if (task.type === 'gather') {
       text = GATHERING[task.kind];
     } else if (task.type === 'hunt') {
@@ -1305,10 +1952,18 @@ function describe(units: Unit[], world: World): string {
     } else if (task.type === 'craft') {
       const shop = world.buildings.get(task.id);
       if (shop?.kind === 'dock') text = !u.working && u.path.length ? 'Walking to the landing' : world.fleet.count(shop, 'fishing') ? 'Working with the boats' : 'Waiting for a fishing boat';
+      else if (shop?.kind === 'healer') text = u.patient === undefined ? 'Grinding herbs' : u.working ? 'Healing' : 'On the way to someone who is ill';
       else if (shop?.kind === 'market') text = !u.working && !u.path.length ? 'Waiting for goods to sell' : 'Selling at the market';
       else text = !u.working && !u.path.length ? 'Waiting for materials' : ((shop && RECIPES[shop.kind]?.doing) ?? 'Working');
     }
     else if (task.type === 'build') text = 'Building';
+    else if (task.type === 'douse') text = u.pail ? 'Carrying water to the fire' : 'Fetching water for the fire';
+    else if (task.type === 'drill') text = world.buildings.get(task.id)?.kind === 'drillYard' ? 'Drilling on the training ground' : 'Drilling in the camp';
+    else if (task.type === 'feast') text = 'At the feast';
+    else if (task.type === 'serve') {
+      const office = world.court.officeOf(u.id);
+      text = office ? `On duty as ${OFFICES[office].title}` : 'At the court';
+    }
     counts.set(text, (counts.get(text) ?? 0) + 1);
   }
   return [...counts].map(([text, n]) => (units.length > 1 ? `${n} ${text.toLowerCase()}` : text)).join(', ');

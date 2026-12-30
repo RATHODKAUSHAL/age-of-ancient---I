@@ -11,7 +11,10 @@ const CAPACITY = 90;
 /** Where the team walks, seen from the farmer. */
 const AHEAD = 1.32;
 const APART = 0.3;
-const COATS = ['#ffffff', '#c9b9a8', '#fff0dc', '#b7a594'].map((c) => new THREE.Color(c));
+/** The herds of the Indus: grey-white, red, dun, dark and spotted. Colour, how much of it is white, and how dark the shoulders are. */
+const COATS = ([
+  ['#d6cdbf', 0, 0.5], ['#8a4f30', 0, 0.25], ['#a99f93', 0, 0.6], ['#6e3f28', 0.46, 0.1], ['#b08a62', 0, 0.35], ['#3b2f29', 0.4, 0.1], ['#cfc4b2', 0, 0.25], ['#7c5a42', 0, 0.45], ['#9a6a44', 0.52, 0.1],
+] as const).map(([color, white, shoulders]) => ({ color: new THREE.Color(color), white, shoulders }));
 
 /** Everything cattle do: they pull the plough and the traders' cart, and stand in their sheds. */
 export class OxenView {
@@ -27,8 +30,8 @@ export class OxenView {
     this.beast = ox();
     this.rig = new Rig(this.beast.bones, CAPACITY);
     const [{ geometry, map }] = this.beast.parts;
-    this.body = this.rig.part(geometry, new THREE.MeshLambertMaterial({ map, vertexColors: true }), true, simpler(ox).parts[0].geometry);
-    this.body.setColorAt(0, COATS[0]);
+    this.body = this.rig.part(geometry, new THREE.MeshLambertMaterial({ map, vertexColors: true }), true, simpler(ox).parts[0].geometry, 'hide');
+    this.body.setColorAt(0, COATS[0].color);
     this.body.receiveShadow = true;
     // Built around the farmer's feet: handle, share, beam and yoke.
     const beam = (from: THREE.Vector3, to: THREE.Vector3, r: number, color = '#7b5532') => {
@@ -70,9 +73,18 @@ export class OxenView {
     g.effort += ((moved > 0.0005 ? 1 : 0) - g.effort) * ease(6);
     g.graze += ((grazes && Math.sin(g.time * 0.21 + coat * 2) > 0.1 ? 0.85 : 0) - g.graze) * ease(2);
     moveBeast(this.rig.angles, this.rig.root, this.beast, g);
+    const look = COATS[Math.abs(coat * 5 + 2) % COATS.length];
+    this.rig.own[0] = look.white;
+    this.rig.own[1] = look.shoulders;
+    this.rig.own[2] = Math.abs(coat % 37);
     const row = this.rig.pose();
     this.matrix.makeRotationY(facing).setPosition(x, this.ground.footingAt(x, z), z);
-    this.rig.show(this.body, row, this.matrix, COATS[coat % COATS.length]);
+    this.rig.show(this.body, row, this.matrix, look.color);
+  }
+
+  /** Where every animal stood when it was last drawn. */
+  *places(): Iterable<{ x: number; z: number; effort: number }> {
+    yield* this.gaits.values();
   }
 
   update(world: { units: Unit[]; buildings: Map<number, Building> }, people: { position(id: number): { x: number; y: number; z: number; facing: number } | undefined }, carts: { x: number; z: number; facing: number }[], dt: number, window: Window) {

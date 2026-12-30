@@ -1,23 +1,33 @@
 import {
   ANIMALS, type BuildingKind, BUILDINGS, type AnimalKind, CARRY, COPPER_TOOLS, type Cost, CROPS, FERTILE_BONUS, HARVEST_RATE, FLOOD, floodLevel,
-  FIGHTERS, FOODS, HERD, larder, MARKET, PLOUGH_PACE, shortOf, TEMPLE_BONUS, WINDMILL, type GuardKind, GUARD_KINDS, isLine, isLow, isStreet, isWall, CANAL_REACH, BOATS, type BoatKind, type PartnerName, STREET_PACE, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
+  FIGHTERS, FOODS, HERD, larder, MARKET, PLOUGH_PACE, shortOf, TEMPLE_BONUS, WINDMILL, type GuardKind, GUARD_KINDS, isLine, isLow, isStreet, isWall, isYard, CANAL_REACH, BOATS, type BoatKind, type PartnerName, STREET_PACE, type HouseLevel, HOUSES, HUNGRY_PACE, MEAL_EVERY, type NodeKind, NODES, type Offer, RAIDS, RECIPES, REPAIR_TIME,
   type Resource, RESOURCES, START, type Stock, HOMES, TRADE, TRADERS, VILLAGER, WATER_REACH,
-  TOWERS, WORKPLACE_SLOTS, YEAR,
+  RESERVOIR, TOWERS, WORKPLACE_SLOTS, YEAR, TICKS_PER_SECOND,
 } from './defs';
 import {
-  CORE_OFFSET, FLOOD_REACH, type GameMap, generateMap, isWalkable, labelRegions, MAP_SIZE, PLAIN_REACH, type ResourceNode, Terrain, tileAt, inCore, moveToBigMap, onPeak, type Peak } from './map';
+  CORE_SIZE, FLOOD_REACH, type GameMap, generateMap, inCore, isValley, isWalkable, labelRegions, MAP_SIZE, moveToBigMap, onPeak, type Peak, PLAIN_REACH, relabel,
+  type ResourceNode, Terrain, tileAt, VALLEY_SIZE, VALLEY_START,
+} from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
+import { Army, type ArmyState, type Gear, isBarracks, newArmy } from './army';
 import { City, type CityState, newCity } from './city';
+import { Court, type CourtOrder, type CourtState } from './court';
+import { Fog } from './fog';
 import { Fleet, type FleetState } from './fleet';
-import { type Difficulty, DIFFICULTIES, type TechName } from './ages';
+import { type Age, type Difficulty, DIFFICULTIES, type TechName } from './ages';
+import { type Life, newPeople, People, type PeopleState } from './people';
 import { newProgress, Progress, type ProgressState } from './progress';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
 import { createRng } from './rng';
-import { growthAt } from './climate';
+import { droughtAt, growthAt, hourOf, rainAt, seasonAt } from './climate';
+import { Hazards, type HazardState, newHazards } from './hazards';
+import { King, type KingOrder, type KingState } from './king';
+import { LESSONS, type Mind, newMind, practised, reflect } from './mind';
+import { Rivals, type RivalState } from './rivals';
 import { LANDS, type SiteId, VALLEY } from './sites';
 import { Wildlife, type WildlifeState } from './wildlife';
 
-export const TICKS_PER_SECOND = 20;
+export { TICKS_PER_SECOND };
 const SPEED = 2.6 / TICKS_PER_SECOND;
 const UNIT_RADIUS = 0.3;
 const REPATH_COOLDOWN = 10;
@@ -29,6 +39,8 @@ const STALL_TICKS = 20;
 /** How far from its target's edge a villager can work. */
 export const REACH = 1.25;
 const MAX_TRIES = 4;
+/** Hours in which people sit by the fire. */
+export const EVENING = [0.7, 0.87] as const;
 
 export interface Rect {
   x: number;
@@ -68,6 +80,12 @@ export interface Building extends Rect {
   /** Boat landings only: trade ships, and the boat being built. */
   ships?: number;
   hull?: { kind: BoatKind; progress: number } | null;
+  /** Reservoirs only: how full it is, from 0 to 1. */
+  water?: number;
+  /** Burial grounds only: how many rest there. */
+  graves?: number;
+  /** How fiercely it burns, from 0 to 1. Missing when it does not. */
+  fire?: number;
 }
 
 /** Sellers at a market sell `give` for `get`, and always leave `keep` in the store. */
@@ -82,6 +100,11 @@ export type Task =
   | { type: 'attack'; id: number; auto?: boolean }
   | { type: 'hunt'; id: number; kind: AnimalKind }
   | { type: 'gather'; id: number; kind: NodeKind; x: number; z: number }
+  /** Throwing water on a burning building, training on some ground, serving the king there, or taking part in the feast. */
+  | { type: 'douse'; id: number }
+  | { type: 'drill'; id: number }
+  | { type: 'serve'; id: number }
+  | { type: 'feast'; id: number }
   | { type: 'build' | 'farm' | 'craft'; id: number };
 
 export type WorkTarget = 'node' | 'building' | 'animal';
@@ -90,7 +113,15 @@ export interface Notice {
   id: number;
   text: string;
   tone: 'good' | 'bad' | 'info';
+  /** When it happened, in seconds, and where. Missing in messages from older saves. */
+  time?: number;
+  at?: Point;
 }
+/** So many messages are kept to be read again. */
+const NOTICES = 120;
+/** Trees and rocks are kept in squares of this many tiles, so that a search need not look at all of them. */
+const PLOT = 16;
+const PLOTS = Math.ceil(MAP_SIZE / PLOT);
 
 /** Anything that walks along paths. */
 export interface Walker {
@@ -147,6 +178,27 @@ export interface Unit extends Walker {
   focus: Point | null;
   /** Walking behind a pair of oxen. */
   ploughing?: boolean;
+  /** Soldiers told to stay where they are, whatever comes. */
+  hold?: boolean;
+  /** Soldiers who walk to and fro between two places, and the one they go to next. */
+  patrol?: { a: Point; b: Point; next: 'a' | 'b' };
+  /** The player sent this villager somewhere. They stay there until there is work for them. */
+  sent?: boolean;
+  /** What someone who ran from raiders goes back to. */
+  after?: Task;
+  /** Their name, family and past. Only missing while an old save is being read. */
+  life?: Life;
+  old?: boolean;
+  /** Walking speed of the old and the ill, compared to their own. */
+  slow?: number;
+  /** Carries a full jar to a fire. */
+  pail?: boolean;
+  /** Soldiers: the camp they belong to, and seconds of training. */
+  station?: number;
+  drill?: number;
+  /** Healers: whom they look after. The ill: when a healer was last beside them. */
+  patient?: number;
+  tended?: number;
 }
 
 /** Every change to the world goes through a command, so a match can be replayed or networked. */
@@ -170,7 +222,25 @@ export type Command =
   | { type: 'study'; name: TechName }
   | { type: 'attack'; unitIds: number[]; id: number }
   | { type: 'draft'; id: number; kind: GuardKind }
+  | { type: 'hold'; unitIds: number[] }
+  | { type: 'patrol'; unitIds: number[]; x: number; z: number }
+  | { type: 'deal'; city: number; give: Resource; amount: number; get: Resource | null }
+  | { type: 'march'; unitIds: number[]; city: number }
+  | { type: 'recall'; id: number }
+  | { type: 'camp'; unitIds: number[] }
+  | { type: 'equip'; gear: Gear }
+  | ({ type: 'court' } & CourtOrder)
+  | ({ type: 'king' } & KingOrder)
   | { type: 'raids'; on: boolean };
+
+export interface NodeChanges {
+  gone: number[];
+  /** Number, amount, and chopping left. */
+  used: [number, number, number][];
+  /** From an older map, and not part of the land as it is made today. */
+  extra: ResourceNode[];
+}
+const isChanges = (n: WorldSave['nodes']): n is NodeChanges => !Array.isArray(n) && Array.isArray((n as NodeChanges).gone);
 
 /** Everything needed to rebuild a world. The map itself is regenerated from the seed. */
 export interface WorldSave {
@@ -195,8 +265,8 @@ export interface WorldSave {
   buildings: Building[];
   /** Missing in saves from before there were mountains. */
   peaks?: Peak[];
-  /** Older saves hold only the amounts, by number, for a landscape that has since changed. */
-  nodes: ResourceNode[] | Record<number, number>;
+  /** What is different from the land as it was made. Older saves hold all nodes, and still older ones only the amounts, for a landscape that has since changed. */
+  nodes: NodeChanges | ResourceNode[] | Record<number, number>;
   wildlife?: WildlifeState;
   notices: Notice[];
   pending: Command[];
@@ -204,10 +274,24 @@ export interface WorldSave {
   city?: CityState;
   /** Missing in saves from before there were boats. */
   fleet?: FleetState;
+  /** The land that was seen. Missing in saves from before there was unknown land. */
+  fog?: string;
+  /** Missing in saves from before there were other cities. */
+  rivals?: RivalState;
+  /** What the people remember. Missing in saves from before they learned from it. */
+  mind?: Mind;
   /** Missing in saves from before there were ages. */
   progress?: ProgressState;
   /** Missing in saves from before there were raids. */
   raids?: RaidState;
+  /** Missing in saves from before people had names. */
+  people?: PeopleState;
+  /** Missing in saves from before there was a king. */
+  king?: KingState;
+  /** Missing in saves from before there was a royal house. */
+  court?: CourtState;
+  army?: ArmyState;
+  hazards?: HazardState;
 }
 
 /** The whole game state. Knows nothing about Three.js, React or the DOM. */
@@ -221,7 +305,15 @@ export class World {
   readonly wildlife = new Wildlife(this);
   readonly city = new City(this);
   readonly progress = new Progress(this);
+  readonly people = new People(this);
   readonly fleet = new Fleet(this);
+  readonly fog = new Fog(this);
+  readonly rivals = new Rivals(this);
+  readonly king = new King(this);
+  readonly court = new Court(this);
+  readonly army = new Army(this);
+  readonly hazards = new Hazards(this);
+  mind = newMind();
   readonly units: Unit[] = [];
   readonly buildings = new Map<number, Building>();
   readonly nodes = new Map<number, ResourceNode>();
@@ -242,10 +334,15 @@ export class World {
   private nextVisit: number | null = null;
   hungry = false;
   tick = 0;
+  /** Goes up whenever a boat landing takes or leaves its water. */
+  moored = 0;
   /** Goes up whenever the canals change, for the renderer. */
   canalsDug = 0;
   /** The village has a temple. */
   private blessed = false;
+  /** How many nodes the land was made with. */
+  private made: number;
+  private plots: ResourceNode[][] = [];
   private byId = new Map<number, Unit>();
   private pending: Command[] = [];
   private nextId = 1;
@@ -262,16 +359,18 @@ export class World {
     this.site = saved ? saved.site : site;
     const land = this.site ? LANDS[this.site] : VALLEY;
     for (const r of RESOURCES) this.glut[r] = 0;
-    this.map = generateMap(seed, saved?.peaks, land);
+    const width = saved ? saved.size ?? CORE_SIZE : MAP_SIZE;
+    this.map = width === MAP_SIZE ? generateMap(seed, saved?.peaks, land) : generateMap(seed, saved?.peaks && moveToBigMap(saved.peaks, width), land, true);
     if (saved && !saved.peaks) {
       // Mountains came later. They rise only where they do not touch the village.
-      const at = saved.size ? 0 : CORE_OFFSET;
+      const at = (MAP_SIZE - width) / 2;
       const people: Point[] = [...saved.units, ...(saved.raids?.raiders ?? []), ...(saved.caravan ? [saved.caravan] : [])];
       const free = (p: Peak) =>
         !saved.buildings.some((b) => distanceTo(b, p.x - at, p.z - at) < p.r + 1) &&
         !people.some((u) => (u.x + at - p.x) ** 2 + (u.z + at - p.z) ** 2 < (p.r + 1) ** 2);
-      this.map = generateMap(seed, this.map.peaks.filter(free), land);
+      this.map = generateMap(seed, this.map.peaks.filter((p) => isValley(p) && free(p)), land, true);
     }
+    this.made = this.map.nodes.length;
     const dry = this.map.terrain.map((t) => (t === Terrain.Water || t === Terrain.Ford ? 0 : 1));
     this.waterMap = { ...this.map, blocked: dry, region: labelRegions(dry, this.map.size) };
     this.foeMap = closedCopy(this.map);
@@ -281,8 +380,11 @@ export class World {
     for (const n of this.map.nodes) this.nodes.set(n.id, n);
     if (saved) {
       this.restore(saved);
+      this.sortNodes();
       return;
     }
+    this.sortNodes();
+    this.fog.start(false);
     this.progress.state = newProgress(difficulty);
     this.raids.state.next = Math.round(RAIDS.first * DIFFICULTIES[difficulty].peace) * TICKS_PER_SECOND;
     this.receive(land.extra);
@@ -293,6 +395,9 @@ export class World {
     }
     for (const p of this.freeTilesNear({ x, z: z + 3 }, villagers)) this.addVillager(p.x, p.z);
     this.wildlife.populate();
+    this.rivals.start();
+    this.king.start();
+    this.court.start();
   }
 
   static load(saved: WorldSave): World {
@@ -319,19 +424,27 @@ export class World {
       units: this.units,
       buildings: [...this.buildings.values()],
       peaks: this.map.peaks,
-      nodes: [...this.nodes.values()],
+      nodes: this.nodeChanges(),
       wildlife: this.wildlife.save(),
       notices: this.notices,
       pending: this.pending,
       raids: this.raids.state,
       city: this.city.state,
       progress: this.progress.state,
+      people: this.people.state,
       fleet: this.fleet.state,
+      fog: this.fog.save(),
+      rivals: this.rivals.save(),
+      mind: this.mind,
+      king: this.king.state,
+      court: this.court.state,
+      army: this.army.state,
+      hazards: this.hazards.state,
     });
   }
 
   private restore(saved: WorldSave): void {
-    const s = saved.size ? structuredClone(saved) : moveToBigMap(saved);
+    const s = saved.size === MAP_SIZE ? structuredClone(saved) : moveToBigMap(saved, saved.size);
     this.tick = s.tick;
     this.nextId = s.nextId;
     Object.assign(this.stock, s.stock);
@@ -344,13 +457,14 @@ export class World {
     this.nextVisit = s.nextVisit;
     this.caravan = s.caravan;
     this.notices.push(...s.notices);
-    this.pending = s.pending;
+    // Whoever plays the king begins again after loading.
+    this.pending = s.pending.filter((c) => c.type !== 'king');
     this.progress.state = s.progress ? { ...newProgress(), ...s.progress } : Progress.guess(s.buildings, s.trades);
     if (s.city) this.city.state = { ...newCity(), ...s.city };
     if (s.raids) this.raids.state = s.raids;
     // An older village gets time to prepare before its first raid.
     else this.raids.state.next = s.tick + RAIDS.first * TICKS_PER_SECOND;
-    this.restoreNodes(s);
+    this.restoreNodes(s, saved.size === undefined ? inCore : isValley);
     for (const b of s.buildings) {
       this.buildings.set(b.id, b);
       b.drafts ??= [];
@@ -359,11 +473,15 @@ export class World {
       if (b.kind === 'bridge') this.mark(b, b.progress >= 1 ? 0 : 1, false, true);
       else if (isStreet(b.kind)) this.pave(b, b.progress >= 1);
       else if (b.kind === 'canal') continue;
-      else if (b.solid && !isField(b.kind)) this.mark(b, 1, b.kind === 'gate');
+      else if (b.solid && !isField(b.kind)) this.mark(coreOf(b), 1, b.kind === 'gate');
       if (b.kind === 'dock' && b.solid) this.moor(b, 1);
     }
+    if (s.rivals) this.rivals.restore(s.rivals);
+    if (s.mind) this.mind = { ...newMind(), ...s.mind };
     this.irrigate();
     if (s.fleet) this.fleet.restore(s.fleet);
+    if (s.fog) this.fog.restore(s.fog);
+    else this.fog.start(true);
     this.blessed = this.has('temple');
     this.relabel();
     if (s.wildlife) this.wildlife.restore(s.wildlife);
@@ -374,9 +492,18 @@ export class World {
       u.cooldown ??= 0;
       u.post ??= { x: u.x, z: u.z };
     }
+    if (s.people) this.people.state = { ...newPeople(), ...s.people };
+    for (const u of s.units) u.life ??= this.people.newLife(u.id, u.kind === 'villager' && u.id % 2 === 0);
     // JSON has no Infinity and stores it as null.
-    for (const w of [...s.units, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : [])]) w.closest ??= Infinity;
+    for (const w of [...s.units, ...this.people.state.children, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : [])]) w.closest ??= Infinity;
     if (!s.buildings.some((b) => b.kind === 'center')) this.foundCenter();
+    if (!s.rivals) this.rivals.start(this.seconds);
+    if (s.king) this.king.restore(s.king);
+    else this.king.start();
+    if (s.court) this.court.restore(s.court);
+    else this.court.start();
+    this.army.state = { ...newArmy(), ...s.army };
+    this.hazards.state = { ...newHazards(), ...s.hazards };
   }
 
   /** A village from before main buildings gets one, on the free ground closest to its storehouse. */
@@ -402,33 +529,60 @@ export class World {
     this.notify('Your people built a main building. New villagers come from there.', 'good');
   }
 
-  private restoreNodes(s: WorldSave): void {
+  private nodeChanges(): NodeChanges {
+    const out: NodeChanges = { gone: [], used: [], extra: [] };
+    for (let id = 1; id <= this.made; id++) if (!this.nodes.has(id)) out.gone.push(id);
+    for (const n of this.nodes.values()) {
+      if (n.id > this.made) out.extra.push(n);
+      else if (n.amount !== NODES[n.kind].amounts[n.size] || n.fell !== (NODES[n.kind].fell?.[n.size] ?? 0)) out.used.push([n.id, n.amount, n.fell]);
+    }
+    return out;
+  }
+
+  /** `known` tells which part of the map was already there when the village was saved. */
+  private restoreNodes(s: WorldSave, known: (p: Point) => boolean): void {
     const { nodes, herds } = this.map;
+    const drop = (n: ResourceNode) => {
+      this.nodes.delete(n.id);
+      this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
+    };
+    const keep = (n: ResourceNode) => {
+      this.nodes.set(n.id, n);
+      this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 1);
+    };
+    if (isChanges(s.nodes)) {
+      for (const id of s.nodes.gone) if (this.nodes.has(id)) drop(this.nodes.get(id)!);
+      for (const [id, amount, fell] of s.nodes.used) Object.assign(this.nodes.get(id) ?? {}, { amount, fell });
+      s.nodes.extra.forEach(keep);
+      return;
+    }
     if (Array.isArray(s.nodes)) {
-      if (!s.size) {
-        // The land around the old map is new, with its own trees, rocks and animals.
-        let id = Math.max(0, ...s.nodes.map((n) => n.id));
-        for (const n of nodes) if (!inCore(n)) s.nodes.push({ ...n, id: ++id });
-        for (const h of herds) if (!inCore(h) && !ANIMALS[h.kind].swims) this.wildlife.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
-      }
-      if (!('gold' in s.stock)) {
-        // Gold was found later. It turns up wherever nothing stands in its way.
-        const taken = (n: ResourceNode) =>
-          onPeak(s.peaks ?? [], n.x, n.z) ||
-          (s.nodes as ResourceNode[]).some((o) => o.x === n.x && o.z === n.z) ||
-          s.buildings.some((b) => distanceTo(b, n.x + 0.5, n.z + 0.5) < 1.6) ||
-          [...s.units, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : []), ...(s.wildlife?.animals ?? [])].some((w) => Math.floor(w.x) === n.x && Math.floor(w.z) === n.z);
-        let id = Math.max(0, ...s.nodes.map((n) => n.id));
-        for (const n of nodes) if (n.kind === 'gold' && !taken(n)) s.nodes.push({ ...n, id: ++id });
-      }
-      for (const n of nodes) this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
-      const { peaks } = this.map;
-      nodes.splice(0, nodes.length, ...(s.peaks ? s.nodes : s.nodes.filter((n) => !onPeak(peaks, n.x, n.z))));
-      this.nodes.clear();
+      const old = new Map(s.nodes.map((n) => [n.z * this.map.size + n.x, n]));
+      // Gold was found later. It turns up wherever nothing stands in its way.
+      const noGold = !('gold' in s.stock);
+      const taken = (n: ResourceNode) =>
+        old.has(n.z * this.map.size + n.x) || onPeak(s.peaks ?? [], n.x, n.z) ||
+        s.buildings.some((b) => distanceTo(b, n.x + 0.5, n.z + 0.5) < 1.6) ||
+        [...s.units, ...this.raids.state.raiders, ...(s.caravan ? [s.caravan] : []), ...(s.wildlife?.animals ?? [])].some((w) => Math.floor(w.x) === n.x && Math.floor(w.z) === n.z);
+      // The numbers of nodes have changed, so whoever works at one must learn the new one.
+      const renamed = new Map<number, number>();
       for (const n of nodes) {
-        this.nodes.set(n.id, n);
-        this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 1);
+        if (!known(n)) continue;
+        const was = old.get(n.z * this.map.size + n.x);
+        if (was && was.kind === n.kind && was.size === n.size) {
+          Object.assign(n, { amount: was.amount, fell: was.fell });
+          renamed.set(was.id, n.id);
+        } else if (!(noGold && n.kind === 'gold' && !taken(n))) drop(n);
       }
+      let id = this.made;
+      for (const n of s.nodes) {
+        if (renamed.has(n.id) || (!s.peaks && onPeak(this.map.peaks, n.x, n.z))) continue;
+        renamed.set(n.id, ++id);
+        keep({ ...n, id });
+      }
+      for (const u of s.units) if (u.task.type === 'gather') u.task.id = renamed.get(u.task.id) ?? -1;
+      // The land around the first map is new, with its own animals.
+      if (known === inCore) for (const h of herds.slice(0, this.map.valleyHerds)) if (!inCore(h) && !ANIMALS[h.kind].swims) this.wildlife.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
       return;
     }
     // A village from before rocks and roaming animals: keep all of it, in a landscape that has grown back.
@@ -436,15 +590,52 @@ export class World {
     const kept = nodes.filter((n) =>
       !s.buildings.some((b) => n.x >= b.x && n.x < b.x + b.w && n.z >= b.z && n.z < b.z + b.d) &&
       !walkers.some((w) => Math.floor(w.x) === n.x && Math.floor(w.z) === n.z));
-    for (const n of nodes) {
-      if (kept.includes(n)) continue;
-      this.nodes.delete(n.id);
-      this.mark({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
-    }
-    nodes.splice(0, nodes.length, ...kept);
+    const stays = new Set(kept);
+    for (const n of nodes) if (!stays.has(n)) drop(n);
     for (const w of walkers) w.path = [];
     for (const u of s.units) if (u.task.type === 'gather') u.task = { type: u.carry ? 'deliver' : 'idle' };
     this.wildlife.populate();
+  }
+
+  private sortNodes(): void {
+    this.plots = Array.from({ length: PLOTS * PLOTS }, () => []);
+    for (const n of this.nodes.values()) this.plots[this.plotOf(n)].push(n);
+  }
+
+  /** All nodes in the squares around a place, one list for each square. */
+  *plotsNear(x: number, z: number, reach: number): Generator<[number, readonly ResourceNode[]]> {
+    const at = (v: number) => Math.min(PLOTS - 1, Math.max(0, Math.floor(v / PLOT)));
+    for (let pz = at(z - reach); pz <= at(z + reach); pz++) for (let px = at(x - reach); px <= at(x + reach); px++) yield [pz * PLOTS + px, this.plots[pz * PLOTS + px]];
+  }
+
+  plotOf(n: Point): number {
+    return Math.floor(n.z / PLOT) * PLOTS + Math.floor(n.x / PLOT);
+  }
+
+  /** The closest node of a kind that passes a test. */
+  findNode(kind: NodeKind, near: Point, reach: number, fits: (n: ResourceNode) => boolean = () => true): ResourceNode | undefined {
+    let best: ResourceNode | undefined;
+    let bestDist = reach ** 2;
+    const px = Math.floor(near.x / PLOT);
+    const pz = Math.floor(near.z / PLOT);
+    // Ring after ring of squares, until nothing closer can follow.
+    for (let ring = 0; ring <= Math.ceil(reach / PLOT) && (Math.max(0, ring - 1) * PLOT) ** 2 < bestDist; ring++) {
+      for (let z = Math.max(0, pz - ring); z <= Math.min(PLOTS - 1, pz + ring); z++) {
+        const edge = Math.abs(z - pz) === ring;
+        for (let x = px - ring; x <= px + ring; x += edge || !ring ? 1 : ring * 2) {
+          if (x < 0 || x >= PLOTS) continue;
+          for (const n of this.plots[z * PLOTS + x]) {
+            if (n.kind !== kind) continue;
+            const d = (n.x - near.x) ** 2 + (n.z - near.z) ** 2;
+            if ((d < bestDist || (d === bestDist && best && n.id < best.id)) && fits(n)) {
+              best = n;
+              bestDist = d;
+            }
+          }
+        }
+      }
+    }
+    return best;
   }
 
   takeId(): number {
@@ -455,9 +646,11 @@ export class World {
     return this.addUnit('villager', x, z);
   }
 
-  addUnit(kind: Unit['kind'], x: number, z: number): Unit {
+  /** `who` is somebody who was here before: a grown child, or a soldier who comes back. */
+  addUnit(kind: Unit['kind'], x: number, z: number, who?: { id?: number; life?: Life }): Unit {
+    const id = who?.id ?? this.nextId++;
     const unit: Unit = {
-      id: this.nextId++,
+      id,
       kind,
       hp: FIGHTERS[kind].hp,
       pace: FIGHTERS[kind].pace,
@@ -480,6 +673,7 @@ export class World {
       spot: tileAt(this.map, x, z),
       working: false,
       focus: null,
+      life: who?.life ?? this.people.newLife(id, kind === 'villager' && id % 2 === 0),
     };
     this.units.push(unit);
     this.byId.set(unit.id, unit);
@@ -495,6 +689,11 @@ export class World {
   }
 
   /** Whether raiders come, counting an order that waits for the next step. The menu shows it while the game is held. */
+  /** How far the village has come. */
+  get age(): Age {
+    return this.progress.state.age;
+  }
+
   get raidsOn(): boolean {
     const order = this.pending.filter((c) => c.type === 'raids').at(-1);
     return order ? order.on : this.raids.state.on;
@@ -506,7 +705,9 @@ export class World {
     for (const u of this.units) {
       u.prevX = u.x;
       u.prevZ = u.z;
-      this.advance(u);
+      // The ill wait for a healer who is almost there.
+      if (u.tended === undefined || this.tick - u.tended > 8) this.advance(u);
+      else if (!u.life?.ill) delete u.tended;
     }
     for (const r of this.raids.state.raiders) {
       r.prevX = r.x;
@@ -517,13 +718,32 @@ export class World {
     this.separate();
     for (const u of [...this.units]) if (!this.raids.command(u) && !this.wildlife.hunt(u)) this.think(u);
     this.raids.step();
+    this.king.step();
+    this.court.step();
+    this.army.step();
+    this.hazards.step();
     this.tick++;
     this.runBuildings();
     this.runTrade();
     this.fleet.step();
+    this.rivals.step();
     this.runYear();
     this.city.step();
+    this.people.step();
     this.progress.step();
+    this.fog.step();
+    if (this.tick % TICKS_PER_SECOND === 11) this.learn();
+  }
+
+  /** People draw their lessons from what happened to them. */
+  private learn(): void {
+    const { mind } = this;
+    if (this.tick % (YEAR * TICKS_PER_SECOND) === 150 * TICKS_PER_SECOND + 11) {
+      let fields = 0;
+      for (const b of this.buildings.values()) if (b.kind === 'farm' && b.progress >= 1) fields++;
+      if (fields > 2 && !this.has('reservoir')) mind.summers++;
+    }
+    for (const lesson of reflect(mind)) this.notify(`Your people have learned: ${LESSONS[lesson].name.toLowerCase()}. ${LESSONS[lesson].why}`, 'info');
   }
 
   private apply(command: Command): void {
@@ -535,6 +755,10 @@ export class World {
       else this.demolish(b);
       return;
     }
+    if (command.type === 'king') {
+      this.king.order(command);
+      return;
+    }
     if (command.type === 'raids') {
       this.raids.setOn(command.on);
       return;
@@ -542,6 +766,26 @@ export class World {
     if (command.type === 'draft') {
       const b = this.buildings.get(command.id);
       if (b) this.raids.draft(b, command.kind);
+      return;
+    }
+    if (command.type === 'deal') {
+      this.rivals.sendCart(command.city, command.give, command.amount, command.get);
+      return;
+    }
+    if (command.type === 'march') {
+      this.rivals.march(command.unitIds, command.city);
+      return;
+    }
+    if (command.type === 'recall') {
+      this.rivals.recall(command.id);
+      return;
+    }
+    if (command.type === 'court') {
+      this.court.order(command);
+      return;
+    }
+    if (command.type === 'equip') {
+      this.army.equip(command.gear);
       return;
     }
     if (command.type === 'sell') {
@@ -595,6 +839,39 @@ export class World {
     const units = [...new Set(command.unitIds)]
       .map((id) => this.byId.get(id))
       .filter((u): u is Unit => !!u);
+    if (command.type !== 'build') {
+      // A new order puts an end to the old ones.
+      for (const u of units) {
+        delete u.hold;
+        delete u.patrol;
+        delete u.after;
+        delete u.pail;
+        delete u.station;
+      }
+    }
+    if (command.type === 'camp') {
+      for (const u of units) if (this.army.station(u)) this.rest(u);
+      return;
+    }
+    if (command.type === 'hold') {
+      for (const u of units) {
+        this.rest(u);
+        u.post = { x: u.x, z: u.z };
+        if (u.kind !== 'villager') u.hold = true;
+      }
+      return;
+    }
+    if (command.type === 'patrol') {
+      const men = units.filter((u) => u.kind !== 'villager');
+      if (!men.length || !Number.isFinite(command.x) || !Number.isFinite(command.z)) return;
+      const mid = { x: men.reduce((n, u) => n + u.x, 0) / men.length, z: men.reduce((n, u) => n + u.z, 0) / men.length };
+      for (const u of men) {
+        this.rest(u);
+        // They keep their places beside each other.
+        u.patrol = { a: { x: u.x, z: u.z }, b: { x: command.x + (u.x - mid.x) * 0.6, z: command.z + (u.z - mid.z) * 0.6 }, next: 'b' };
+      }
+      return;
+    }
     if (command.type === 'stop') {
       for (const u of units) {
         this.rest(u);
@@ -647,6 +924,7 @@ export class World {
         });
         const [u] = waiting.splice(best, 1);
         this.setTask(u, { type: 'move' });
+        u.sent = true;
         u.repaths = 0;
         u.post = { x: slot.x, z: slot.z };
         u.spot = tileAt(this.map, slot.x, slot.z);
@@ -694,8 +972,9 @@ export class World {
     return slots;
   }
 
-  /** New soldiers line up in front of their house, each kind in its own block. */
+  /** New soldiers go to the camp. Without one they line up in front of their house, each kind in its own block. */
   private fallIn(u: Unit, b: Building): void {
+    if (this.army.station(u)) return;
     const block = GUARD_KINDS.indexOf(u.kind as GuardKind);
     const region = this.map.region[tileAt(this.map, u.x, u.z)];
     const posts = new Set(this.units.filter((o) => o !== u && o.kind !== 'villager').map((o) => tileAt(this.map, o.post.x, o.post.z)));
@@ -717,8 +996,8 @@ export class World {
   }
 
   /** Up to `count` distinct standing spots, spreading outwards from the tile nearest `target`. */
-  spotsAround(target: Point, count: number, map: GameMap): Point[] {
-    return this.freeTilesNear(target, count, undefined, map);
+  spotsAround(target: Point, count: number, map: GameMap, region?: number): Point[] {
+    return this.freeTilesNear(target, count, region, map);
   }
 
   center(tile: number): Point {
@@ -729,17 +1008,27 @@ export class World {
   private freeTilesNear(target: Point, count: number, wantedRegion?: number, map = this.map): Point[] {
     const { size, region } = map;
     const wanted = wantedRegion ?? region[tileAt(map, target.x, target.z)];
+    if (!wanted) return [];
     let start = -1;
     let bestDist = Infinity;
-    for (let i = 0; i < region.length; i++) {
-      if (region[i] !== wanted) continue;
-      const d = ((i % size) + 0.5 - target.x) ** 2 + (Math.floor(i / size) + 0.5 - target.z) ** 2;
-      if (d < bestDist) {
-        bestDist = d;
-        start = i;
+    const cx = Math.min(size - 1, Math.max(0, Math.floor(target.x)));
+    const cz = Math.min(size - 1, Math.max(0, Math.floor(target.z)));
+    // Square after square around the target, until nothing closer can follow.
+    for (let ring = 0; ring < size && (ring - 1) ** 2 <= bestDist; ring++) {
+      for (let z = Math.max(0, cz - ring); z <= Math.min(size - 1, cz + ring); z++) {
+        const edge = Math.abs(z - cz) === ring;
+        for (let x = cx - ring; x <= cx + ring; x += edge || !ring ? 1 : ring * 2) {
+          const i = z * size + x;
+          if (x < 0 || x >= size || region[i] !== wanted) continue;
+          const d = (x + 0.5 - target.x) ** 2 + (z + 0.5 - target.z) ** 2;
+          if (d < bestDist || (d === bestDist && i < start)) {
+            bestDist = d;
+            start = i;
+          }
+        }
       }
     }
-    if (start < 0 || !wanted) return [];
+    if (start < 0) return [];
 
     const seen = new Set([start]);
     const queue = [start];
@@ -793,7 +1082,7 @@ export class World {
       this.repath(u);
     }
 
-    let budget = SPEED * (u.pace ?? 1) * ((u as Unit).ploughing ? PLOUGH_PACE : 1);
+    let budget = SPEED * (u.pace ?? 1) * ((u as Unit).ploughing ? PLOUGH_PACE : 1) * ((u as Unit).slow ?? 1);
     if (this.map.paved![Math.floor(u.z) * this.map.size + Math.floor(u.x)] && !u.foe && !u.swims) budget *= STREET_PACE;
     while (u.path.length && budget > 1e-9) {
       const target = u.path[0];
@@ -828,6 +1117,7 @@ export class World {
     const { size } = this.map;
     const bodies: (Walker & { id: number })[] = [...this.units, ...this.raids.state.raiders];
     for (const a of this.wildlife.animals.values()) if (!a.dead && !a.swims) bodies.push(a);
+    if (this.king.stands) bodies.push(this.king.state);
     // A linked list per tile, in arrays that are reused: this runs every tick for everyone.
     const { crowdHead: head, crowdNext: next } = this;
     const tiles = bodies.map((u) => tileAt(this.map, u.x, u.z));
@@ -878,8 +1168,9 @@ export class World {
     return this.tick / TICKS_PER_SECOND;
   }
 
+  /** In a dry year the river hardly rises. */
   get flood(): number {
-    return floodLevel(this.seconds);
+    return floodLevel(this.seconds) * (droughtAt(this.seconds, this.seed) ? 0.25 : 1);
   }
 
   /** How many people the village can house. Badly damaged homes stand empty. */
@@ -887,9 +1178,19 @@ export class World {
     let total = 0;
     for (const b of this.buildings.values()) {
       if (b.progress < 1 || b.hp <= FLOOD.damage) continue;
-      total += b.kind === 'house' ? HOUSES[b.level].homes : HOMES[b.kind] ?? 0;
+      if (b.kind !== 'camp') total += b.kind === 'house' ? HOUSES[b.level].homes : HOMES[b.kind] ?? 0;
     }
-    return total;
+    return total + this.soldiersHoused;
+  }
+
+  /** Only soldiers sleep in a camp, so it makes room for as many people as there are soldiers. */
+  private get soldiersHoused(): number {
+    const { beds } = this.army;
+    if (!beds) return 0;
+    let soldiers = this.rivals.away;
+    for (const u of this.units) if (u.kind !== 'villager') soldiers++;
+    for (const b of this.buildings.values()) soldiers += b.drafts.length;
+    return Math.min(beds, soldiers);
   }
 
   canAfford(cost: Cost): boolean {
@@ -915,6 +1216,7 @@ export class World {
     const reach = this.progress.knows('wells') ? WATER_REACH * 1.5 : WATER_REACH;
     if (this.nearestRiver(b) <= WATER_REACH + 3.6 || this.onMoist(b)) return true;
     for (const w of this.buildings.values()) {
+      if (w.water && distanceTo(b, w.x + w.w / 2, w.z + w.d / 2) <= RESERVOIR.reach) return true;
       if (w.kind === 'well' && w.progress >= 1 && distanceTo(b, w.x + 0.5, w.z + 0.5) <= reach) return true;
     }
     return false;
@@ -922,6 +1224,11 @@ export class World {
 
   inFloodZone(r: Rect): boolean {
     return this.nearestRiver(r) < FLOOD_REACH;
+  }
+
+  /** How many more people can work somewhere. */
+  freeSlots(b: Building): number {
+    return isField(b.kind) || isWorkshop(b.kind) ? slotsOf(b.kind) - this.workersAt(b.id) : 0;
   }
 
   workersAt(id: number): number {
@@ -977,6 +1284,9 @@ export class World {
     const { w, d } = r;
     x = r.x;
     if (x < 0 || z < 0 || x + w > map.size || z + d > map.size) return 'Outside the map';
+    if (!this.fog.knows(x + w / 2, z + d / 2)) return 'Nobody has seen this land yet';
+    const owner = this.rivals.owner(x + w / 2, z + d / 2);
+    if (owner) return `This land belongs to ${owner.name}`;
     let onWall = false;
     for (const b of this.buildings.values()) {
       if (x >= b.x + b.w || x + w <= b.x || z >= b.z + b.d || z + d <= b.z) continue;
@@ -1019,19 +1329,33 @@ export class World {
   private moor(b: Building, value: 0 | 1): void {
     const { size, terrain } = this.map;
     for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) if (terrain[z * size + x] === Terrain.Water) this.waterMap.blocked[z * size + x] = value;
-    this.waterMap.region = labelRegions(this.waterMap.blocked, size);
+    relabel(this.waterMap, b);
+    this.moored++;
+  }
+
+  private quiet = false;
+
+  /** Does many things on the map at once and only then looks at the ways and the water again. */
+  allAtOnce(work: () => void): void {
+    this.quiet = true;
+    work();
+    this.quiet = false;
+    this.irrigate();
+    this.relabel();
   }
 
   /** Lets the water run from the river through every canal that is joined to it, and moistens the land beside them. */
   private irrigate(): void {
+    if (this.quiet) return;
     const { size, terrain, canals, moist } = this.map;
     canals!.fill(0);
     moist!.fill(0);
     const open: number[] = [];
-    for (const b of this.buildings.values()) if (b.kind === 'canal' && b.progress >= 1) canals![b.z * size + b.x] = 1;
+    const all = [...[...this.buildings.values()].filter((b) => b.kind === 'canal' && b.progress >= 1), ...this.rivals.canals()].map((b) => b.z * size + b.x);
+    for (const i of all) canals![i] = 1;
     const beside = (i: number) => [i % size > 0 ? i - 1 : -1, i % size < size - 1 ? i + 1 : -1, i - size, i + size].filter((n) => n >= 0 && n < size * size);
-    canals!.forEach((c, i) => {
-      if (c && beside(i).some((n) => terrain[n] === Terrain.Water || terrain[n] === Terrain.Ford)) {
+    all.forEach((i) => {
+      if (beside(i).some((n) => terrain[n] === Terrain.Water || terrain[n] === Terrain.Ford)) {
         canals![i] = 2;
         open.push(i);
       }
@@ -1048,6 +1372,12 @@ export class World {
       for (let z = Math.max(0, cz - CANAL_REACH); z <= Math.min(size - 1, cz + CANAL_REACH); z++) {
         for (let x = Math.max(0, cx - CANAL_REACH); x <= Math.min(size - 1, cx + CANAL_REACH); x++) moist![z * size + x] = 1;
       }
+    }
+    // A tank with water in it keeps the fields around it moist.
+    for (const b of this.buildings.values()) {
+      if (!b.water) continue;
+      const r = RESERVOIR.fields;
+      for (let z = Math.max(0, b.z - r); z < Math.min(size, b.z + b.d + r); z++) for (let x = Math.max(0, b.x - r); x < Math.min(size, b.x + b.w + r); x++) moist![z * size + x] = 1;
     }
     this.canalsDug++;
   }
@@ -1085,9 +1415,19 @@ export class World {
     return best;
   }
 
-  notify(text: string, tone: Notice['tone']): void {
-    this.notices.push({ id: (this.notices.at(-1)?.id ?? 0) + 1, text, tone });
-    if (this.notices.length > 20) this.notices.shift();
+  notify(text: string, tone: Notice['tone'], at?: Point): void {
+    const n: Notice = { id: (this.notices.at(-1)?.id ?? 0) + 1, text, tone, time: Math.floor(this.seconds) };
+    if (at) n.at = { x: Math.round(at.x), z: Math.round(at.z) };
+    this.notices.push(n);
+    if (this.notices.length > NOTICES) this.notices.shift();
+  }
+
+  /** Takes exactly these goods for a workshop. */
+  private use(goods: Cost): boolean {
+    const list = Object.entries(goods) as [Resource, number][];
+    if (list.some(([r, n]) => this.stock[r] < n)) return false;
+    for (const [r, n] of list) this.stock[r] -= n;
+    return true;
   }
 
   pay(cost: Cost): boolean {
@@ -1117,6 +1457,8 @@ export class World {
     };
     if (kind === 'cattleShed') Object.assign(b, { herd: HERD.first, calf: 0 });
     if (kind === 'market') b.rule = null;
+    if (kind === 'reservoir') b.water = 0;
+    if (kind === 'burialGround') b.graves = 0;
     this.buildings.set(b.id, b);
     return b;
   }
@@ -1142,14 +1484,41 @@ export class World {
     return x < 0 || z < 0 || x >= size || z >= size ? 0 : paved![z * size + x];
   }
 
-  private relabel(): void {
-    this.map.region = labelRegions(this.map.blocked, this.map.size);
-    this.foeMap.region = labelRegions(this.foeMap.blocked, this.map.size);
+  /** Without a place, everything is looked at again. */
+  private relabel(r?: Rect): void {
+    if (this.quiet) return;
+    for (const map of [this.map, this.foeMap]) {
+      if (r) relabel(map, r);
+      else map.region = labelRegions(map.blocked, map.size);
+    }
+  }
+
+  /** Puts up or takes away a building of another city. Its gates stand open for all. */
+  settle(b: Building, there: boolean, live = true): void {
+    if (isStreet(b.kind)) this.pave(b, there && b.progress >= 1);
+    else if (b.kind === 'canal') {
+      if (live) this.irrigate();
+    } else if (!isField(b.kind) && b.kind !== 'gate') {
+      if (there && live && this.map.blocked[b.z * this.map.size + b.x]) return;
+      if (there && live) this.wildlife.makeRoom(b);
+      this.mark(coreOf(b), there ? 1 : 0);
+      if (live) this.relabel(b);
+    }
+  }
+
+  /** Whether somebody stands on this ground. */
+  isOccupied(r: Rect): boolean {
+    const inside = (w: Point) => w.x > r.x - 0.4 && w.z > r.z - 0.4 && w.x < r.x + r.w + 0.4 && w.z < r.z + r.d + 0.4;
+    for (const u of this.units) if (inside(u)) return true;
+    for (const u of this.raids.state.raiders) if (inside(u)) return true;
+    for (const a of this.wildlife.animals.values()) if (inside(a)) return true;
+    return !!this.caravan && inside(this.caravan);
   }
 
   private setBlocked(r: Rect, value: 0 | 1, foesOnly = false): void {
+    if (!r.w) return;
     this.mark(r, value, foesOnly);
-    this.relabel();
+    this.relabel(r);
   }
 
   /** Put up a finished building at once, without cost. For tests and scenarios. */
@@ -1167,10 +1536,11 @@ export class World {
   }
 
   hurtUnit(u: Unit, damage: number): void {
-    u.hp -= damage;
+    u.hp -= damage / this.army.toughness(u);
     if (u.hp > 0 || !this.byId.has(u.id)) return;
     this.removeUnit(u);
-    this.notify(`${FIGHTERS[u.kind].article} ${FIGHTERS[u.kind].name.toLowerCase()} has fallen.`, 'bad');
+    this.people.mourn(u.life?.name);
+    this.notify(`${FIGHTERS[u.kind].article} ${FIGHTERS[u.kind].name.toLowerCase()} has fallen.`, 'bad', u);
   }
 
   /** Drop everything and make for the nearest store. */
@@ -1202,8 +1572,9 @@ export class World {
       b.hp = 5;
       return;
     }
+    this.mind.losses++;
     this.removeBuilding(b);
-    this.notify(isWall(b.kind) || b.kind === 'gate' ? 'Raiders broke through the wall!' : `Raiders destroyed a ${BUILDINGS[b.kind].name.toLowerCase()}.`, 'bad');
+    this.notify(isWall(b.kind) || b.kind === 'gate' ? 'Raiders broke through the wall!' : `Raiders destroyed a ${BUILDINGS[b.kind].name.toLowerCase()}.`, 'bad', b);
   }
 
   private solidify(b: Building): void {
@@ -1224,24 +1595,27 @@ export class World {
     if (b.kind === 'bridge') {
       if (b.progress < 1) return;
       this.mark(b, 0, false, true);
-      this.relabel();
+      this.relabel(b);
       return;
     }
-    if (!isField(b.kind)) this.wildlife.makeRoom(b);
-    if (!isField(b.kind)) this.setBlocked(b, 1, b.kind === 'gate');
+    if (!isField(b.kind) && !isYard(b.kind)) this.wildlife.makeRoom(b);
+    if (!isField(b.kind)) this.setBlocked(coreOf(b), 1, b.kind === 'gate');
   }
 
-  private removeBuilding(b: Building): void {
+  removeBuilding(b: Building): void {
     this.buildings.delete(b.id);
     if (b.kind === 'bridge') this.closeBridge(b);
     else if (isStreet(b.kind)) this.pave(b, false);
-    else if (b.kind === 'canal') this.irrigate();
+    else if (b.kind === 'canal' || b.water) {
+      this.irrigate();
+      if (b.water) this.setBlocked(b, 0);
+    }
     else if (b.kind === 'dock') {
       if (b.solid) {
         this.leaveLand(b);
         this.moor(b, 0);
       }
-    } else if (b.solid && !isField(b.kind)) this.setBlocked(b, 0);
+    } else if (b.solid && !isField(b.kind)) this.setBlocked(coreOf(b), 0);
     // Anyone on their way here decides again right away instead of finishing the walk.
     for (const u of this.units) {
       if (u.dropId === b.id || ('id' in u.task && u.task.type !== 'gather' && u.task.type !== 'attack' && u.task.type !== 'hunt' && u.task.id === b.id)) this.follow(u, null);
@@ -1252,13 +1626,13 @@ export class World {
   private leaveLand(b: Building): void {
     const { size, terrain, blocked } = this.map;
     for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) if (terrain[z * size + x] !== Terrain.Water) blocked[z * size + x] = this.foeMap.blocked[z * size + x] = 0;
-    this.relabel();
+    this.relabel(b);
   }
 
   /** The river is in the way again. Whoever stood on the bridge makes it to the nearest bank. */
   private closeBridge(b: Building): void {
     this.mark(b, 1, false, true);
-    this.relabel();
+    this.relabel(b);
     const walkers: Walker[] = [...this.units, ...this.raids.state.raiders, ...this.wildlife.animals.values(), ...(this.caravan ? [this.caravan] : [])];
     for (const w of walkers) {
       if (w.swims || isWalkable(this.mapFor(w), w.x, w.z)) continue;
@@ -1270,6 +1644,8 @@ export class World {
 
   private removeNode(n: ResourceNode): void {
     this.nodes.delete(n.id);
+    const plot = this.plots[this.plotOf(n)];
+    plot.splice(plot.indexOf(n), 1);
     this.setBlocked({ x: n.x, z: n.z, w: 1, d: 1 }, 0);
   }
 
@@ -1291,7 +1667,7 @@ export class World {
     } else if (this.isLastCenter(b)) {
       return;
     }
-    if (b.kind === 'guardhouse') for (const kind of b.drafts) this.receive(FIGHTERS[kind].cost!);
+    if (isBarracks(b.kind)) for (const kind of b.drafts) this.receive(FIGHTERS[kind].cost!);
     else this.stock.food += b.queue * (VILLAGER.cost.food ?? 0);
     this.removeBuilding(b);
   }
@@ -1301,11 +1677,13 @@ export class World {
     const weather = growthAt(this.seconds, this.seed);
     const mills = [...this.buildings.values()].filter((b) => b.kind === 'windmill' && b.progress >= 1);
     for (const r of RESOURCES) if (this.glut[r]) this.glut[r] = Math.max(0, this.glut[r] - MARKET.recovers / TICKS_PER_SECOND);
+    if (this.tick % TICKS_PER_SECOND === 5) for (const b of this.buildings.values()) if (b.water !== undefined && b.progress >= 1) this.fillTank(b);
+    const tanks = weather < 1 ? [...this.buildings.values()].filter((b) => b.water) : [];
     for (const b of this.buildings.values()) {
       if (b.crop?.stage === 'grow' && !this.underWater(b) && !this.isDry(b)) {
         const { grow, food } = CROPS[b.kind]!;
         const mill = mills.some((m) => distanceTo(b, m.x + 1, m.z + 1) <= WINDMILL.reach);
-        b.crop.progress += ((b.fertile ? FERTILE_BONUS : 1) * (mill ? WINDMILL.bonus : 1) * (this.progress.knows('furrows') ? 1.2 : 1) * weather) / (grow * TICKS_PER_SECOND);
+        b.crop.progress += ((b.fertile ? FERTILE_BONUS : 1) * (mill ? WINDMILL.bonus : 1) * (this.progress.knows('furrows') ? 1.2 : 1) * this.court.crops * (tanks.some((t) => near(t, b, RESERVOIR.fields)) ? 1 : weather)) / (grow * TICKS_PER_SECOND);
         if (b.crop.progress >= 1) b.crop = { stage: 'ripe', progress: 0, food };
       }
       if (b.upgrading !== null) {
@@ -1315,12 +1693,12 @@ export class World {
           b.upgrading = null;
           b.level = next;
           b.hp = 100;
-          this.notify(`${HOUSES[next].name} finished.`, 'good');
+          this.notify(`${HOUSES[next].name} finished.`, 'good', b);
         }
       }
       if (!b.queue) continue;
       if (b.arriving < 1) b.arriving += 1 / ((b.drafts.length ? FIGHTERS[b.drafts[0]].time! : VILLAGER.time) * TICKS_PER_SECOND);
-      if (b.arriving < 1 || this.units.length >= this.housing) continue;
+      if (b.arriving < 1 || this.units.length + this.rivals.away >= this.housing) continue;
       const door = this.pickSpot({ x: b.x + b.w / 2, z: b.z + b.d }, b, false);
       if (door < 0) continue;
       const { x, z } = this.center(door);
@@ -1331,6 +1709,26 @@ export class World {
     }
   }
 
+  /** One second for a reservoir: rain, the river, a canal or the flood fill it; the sun, the homes and the fields empty it. */
+  private fillTank(b: Building): void {
+    const before = b.water!;
+    let users = 0;
+    for (const o of this.buildings.values()) if (o.progress >= 1 && ((o.kind === 'house' && near(b, o, RESERVOIR.reach)) || (o.crop && near(b, o, RESERVOIR.fields)))) users++;
+    b.water = Math.max(0, Math.min(1, before + this.tankFlow(b) - users * RESERVOIR.user));
+    // Dry fields come to life with the first water, and wither with the last.
+    if (!before !== !b.water) this.irrigate();
+    if (before && !b.water) this.notify('A reservoir has run dry.', 'bad', b);
+  }
+
+  /** What the weather and running water do to a tank in one second. */
+  tankFlow(b: Building, seconds = this.seconds): number {
+    const { size, canals } = this.map;
+    let fed = this.nearestRiver(b) <= RESERVOIR.bank;
+    for (let z = b.z - 1; z <= b.z + b.d && !fed; z++) for (let x = b.x - 1; x <= b.x + b.w && !fed; x++) if (canals![z * size + x] === 2) fed = true;
+    const wet = this.inFloodZone(b) && !droughtAt(seconds, this.seed) ? floodLevel(seconds) : 0;
+    return rainAt(seconds, this.seed) * RESERVOIR.rain + (fed ? RESERVOIR.stream : 0) + wet * RESERVOIR.flood - (seasonAt(seconds) === 'summer' ? RESERVOIR.sun * 3 : RESERVOIR.sun);
+  }
+
   // ---- Trade ---------------------------------------------------------------
 
   /** What the market gives for some goods right now. */
@@ -1338,7 +1736,7 @@ export class World {
     if (give === get || !(amount > 0)) return 0;
     const drop = this.dropFor(give, amount);
     // The price falls while the sale goes on, so the middle of the fall counts.
-    const price = MARKET.worth[give] * (1 - (this.glut[give] + drop) / 2);
+    const price = MARKET.worth[give] * this.court.prices * (1 - (this.glut[give] + drop) / 2);
     return Math.floor((amount * price * (1 - (this.progress.knows('weights') ? 0.05 : MARKET.fee))) / MARKET.worth[get] + 1e-9);
   }
 
@@ -1383,26 +1781,28 @@ export class World {
       if (distanceTo(yard!, c.x, c.z) <= REACH) {
         c.phase = 'trading';
         c.leaveAt = this.tick + TRADE.stay * TICKS_PER_SECOND;
-        this.notify(`${c.name} have come to trade.`, 'good');
+        const toll = this.court.law('tolls') ? 4 : 0;
+        this.stock.gold += toll;
+        this.notify(`${c.name} have come to trade.${toll ? ` They paid ${toll} gold at the gate.` : ''}`, 'good', c);
       } else if (++c.tries > MAX_TRIES || !this.walkToYard(c, yard!)) {
         this.sendAway(c);
       }
     } else if (distanceTo({ ...c.exit, w: 0, d: 0 }, c.x, c.z) < 1 || ++c.tries > MAX_TRIES) {
       this.caravan = null;
-      this.nextVisit = this.tick + TRADE.between * (this.progress.knows('carts') ? 0.6 : 1) * TICKS_PER_SECOND;
+      this.nextVisit = this.tick + TRADE.between * (this.progress.knows('carts') ? 0.6 : 1) * (this.court.law('tolls') ? 1.4 : 1) * TICKS_PER_SECOND;
     } else {
       this.follow(c, findPath(this.map, c, c.exit));
     }
   }
 
-  /** Traders come in from the western edge, at the open spot closest to the yard. */
+  /** Traders come in from the western edge of the valley, at the open spot closest to the yard. */
   private welcomeCaravan(yard: Building): void {
     this.nextVisit = this.tick + TRADE.between * TICKS_PER_SECOND;
     const { size, region } = this.map;
     const door = this.pickSpot({ x: yard.x, z: yard.z + yard.d }, yard, false);
     let row = -1;
-    for (let z = 0; z < size; z++) {
-      if (door >= 0 && region[z * size] === region[door] && (row < 0 || Math.abs(z - yard.z) < Math.abs(row - yard.z))) row = z;
+    for (let z = VALLEY_START; z < VALLEY_START + VALLEY_SIZE; z++) {
+      if (door >= 0 && region[z * size + VALLEY_START] === region[door] && (row < 0 || Math.abs(z - yard.z) < Math.abs(row - yard.z))) row = z;
     }
     if (row < 0) {
       this.notify('Traders could not find a way to your yard.', 'bad');
@@ -1411,7 +1811,7 @@ export class World {
     const visit = this.visits++;
     const rng = createRng(this.seed * 31 + visit);
     const party = TRADERS[(this.seed + visit) % TRADERS.length];
-    const exit = { x: 0.5, z: row + 0.5 };
+    const exit = { x: VALLEY_START + 0.5, z: row + 0.5 };
     const c: Caravan = {
       ...exit, prevX: exit.x, prevZ: exit.z, path: [], repaths: 0, nextRepathTick: 0, closest: Infinity, stalled: 0,
       phase: 'coming',
@@ -1441,7 +1841,7 @@ export class World {
 
   scareCaravan(): void {
     if (!this.caravan) return;
-    this.notify('Bandits robbed the caravan. The traders are fleeing!', 'bad');
+    this.notify('Bandits robbed the caravan. The traders are fleeing!', 'bad', this.caravan ?? undefined);
     this.sendAway(this.caravan);
   }
 
@@ -1464,8 +1864,9 @@ export class World {
 
   private runYear(): void {
     if (this.tick % (MEAL_EVERY * TICKS_PER_SECOND) === 0) {
-      const meal = Math.ceil(this.units.length * (this.has('granary') ? 0.75 : 1));
+      const meal = Math.ceil((this.units.length + this.people.state.children.length / 2) * (this.has('granary') ? 0.75 : 1) * this.court.helpings);
       const hungry = larder(this.stock) < meal;
+      if (hungry && !this.hungry) this.mind.hunger++;
       if (hungry && !this.hungry) this.notify('Food has run out. Hungry villagers work at half pace.', 'bad');
       this.hungry = hungry;
       this.eat(meal, true);
@@ -1479,26 +1880,44 @@ export class World {
   }
 
   private floodLand(): void {
+    if (droughtAt(this.seconds, this.seed)) {
+      for (const b of this.buildings.values()) b.fertile = false;
+      this.notify('The river stays low this year. The fields get no fresh soil.', 'bad');
+      return;
+    }
     let hurt = 0;
+    let where: Building | undefined;
     const lost: string[] = [];
     let farms = 0;
+    let soaked = 0;
     for (const b of [...this.buildings.values()]) {
       const wet = this.inFloodZone(b);
       if (isField(b.kind)) {
         b.fertile = wet && b.progress >= 1;
-        if (b.fertile) farms++;
+        if (!b.fertile) continue;
+        farms++;
+        // The water takes half of what stands there.
+        if (b.crop!.stage === 'ripe') b.crop!.food = Math.ceil(b.crop!.food / 2);
+        else if (b.crop!.stage === 'grow') b.crop!.progress /= 2;
+        else continue;
+        soaked++;
       } else if (wet && !BUILDINGS[b.kind].floodproof && b.progress >= 1) {
         b.hp -= this.floodDamage;
         if (b.hp <= 0 && this.isLastCenter(b)) b.hp = 5;
-        if (b.hp > 0) hurt++;
-        else {
+        if (b.hp > 0) {
+          hurt++;
+          where ??= b;
+        } else {
           lost.push(BUILDINGS[b.kind].name.toLowerCase());
           this.removeBuilding(b);
         }
       }
     }
+    if (hurt || farms || lost.length) this.mind.floods++;
+    this.mind.flooded += hurt + lost.length;
+    if (soaked) this.notify(`The flood took half the crop of ${soaked} field${soaked > 1 ? 's' : ''}.`, 'bad');
     if (lost.length) this.notify(`Never repaired, washed away by the flood: ${lost.join(', ')}.`, 'bad');
-    if (hurt) this.notify(`The flood damaged ${hurt} building${hurt > 1 ? 's' : ''}. Send villagers to repair.`, 'bad');
+    if (hurt) this.notify(`The flood damaged ${hurt} building${hurt > 1 ? 's' : ''}. Send villagers to repair.`, 'bad', where);
     if (farms) this.notify(`Fresh soil covers ${farms} farm${farms > 1 ? 's' : ''}: richer harvests this year.`, 'good');
     if (!hurt && !farms && !lost.length) this.notify('The river flooded, and your village stayed dry.', 'info');
   }
@@ -1507,6 +1926,7 @@ export class World {
 
   setTask(u: Unit, task: Task): void {
     u.task = task;
+    if (task.type !== 'move' && task.type !== 'idle') delete u.sent;
     u.ploughing = false;
     u.dropId = null;
     u.tries = 0;
@@ -1544,7 +1964,8 @@ export class World {
     }
     const b = this.buildings.get(id);
     if (!b) return;
-    if (b.progress < 1 || b.hp < 100) this.setTask(u, { type: 'build', id });
+    if (b.fire) this.hazards.send(u, b);
+    else if (b.progress < 1 || b.hp < 100) this.setTask(u, { type: 'build', id });
     else if (isField(b.kind)) this.setTask(u, { type: 'farm', id });
     else if (isWorkshop(b.kind)) this.setTask(u, { type: 'craft', id });
     else if (u.carry && BUILDINGS[b.kind].stores?.includes(u.carry.resource)) this.setTask(u, { type: 'deliver' });
@@ -1567,6 +1988,8 @@ export class World {
     const { task } = u;
     switch (task.type) {
       case 'idle':
+        if (u.patrol) this.patrolOn(u);
+        else if (u.kind === 'villager') this.stroll(u);
         return;
       case 'move':
         this.rest(u);
@@ -1581,6 +2004,18 @@ export class World {
       case 'attack':
       case 'hunt':
         return; // Handled by the raids and wildlife modules.
+      case 'douse':
+        this.hazards.douse(u, task);
+        return;
+      case 'drill':
+        this.army.drill(u, task);
+        return;
+      case 'serve':
+        this.court.serve(u, task);
+        return;
+      case 'feast':
+        this.court.celebrate(u);
+        return;
       default: {
         const b = this.buildings.get(task.id);
         if (task.type === 'build') this.construct(u, b);
@@ -1590,8 +2025,82 @@ export class World {
     }
   }
 
-  pace(): number {
-    return (this.hungry ? HUNGRY_PACE : 1) * (this.copperTools ? COPPER_TOOLS.bonus : 1) * (this.blessed ? TEMPLE_BONUS : 1) * this.city.pace;
+  /** Those with nothing to do walk over to a well or into the shade of a tree now and then. They stay idle, and can be called to work at any time. */
+  private stroll(u: Unit): void {
+    const every = 24 * TICKS_PER_SECOND;
+    if (u.sent || (this.tick + u.id * 97) % every || this.raids.state.raiders.length || this.hungry) return;
+    const luck = createRng(this.seed * 31 + u.id * 101 + Math.floor(this.tick / every) * 7);
+    if (luck() < 0.35) return;
+    const near = (p: Point) => Math.hypot(p.x - u.x, p.z - u.z);
+    const hour = hourOf(this.seconds);
+    // At noon they look around at the market, and in the evening they sit together by the fire.
+    const market = hour > 0.42 && hour < 0.62 && luck() < 0.6 ? [...this.buildings.values()].find((b) => b.kind === 'market' && b.progress >= 1) : undefined;
+    const fire = hour > EVENING[0] && hour < EVENING[1] ? this.hearth : undefined;
+    const front = market ? { x: market.x + luck() * market.w, z: market.z + market.d + 0.6 + luck() * 1.6 } : fire && { x: fire.x + Math.sin(u.id * 1.7) * 1.9, z: fire.z + Math.cos(u.id * 1.7) * 1.7 };
+    if (front && near(front) < 40) {
+      const [seat] = this.freeTilesNear(front, 1, this.map.region[tileAt(this.map, u.x, u.z)]);
+      const way = seat && Math.hypot(seat.x - front.x, seat.z - front.z) < 3 && (near(seat) < 1 ? [] : findPath(this.map, u, seat));
+      if (way) {
+        u.spot = tileAt(this.map, seat.x, seat.z);
+        this.follow(u, way);
+        return;
+      }
+    }
+    const wells = [...this.buildings.values()].filter((b) => b.kind === 'well' && b.progress >= 1).map((b) => ({ x: b.x + b.w / 2, z: b.z + b.d / 2 })).filter((p) => near(p) < 16 && near(p) > 2);
+    let to = wells.sort((a, b) => near(a) - near(b))[0];
+    if (!to || luck() < 0.4) {
+      const center = [...this.buildings.values()].find((b) => b.kind === 'center');
+      if (!center || near(center) > 22) return;
+      // They keep close to home.
+      to = [...this.nodes.values()].filter((n) => n.kind === 'tree' && near(n) < 12 && Math.hypot(n.x - center.x, n.z - center.z) < 18).sort((a, b) => near(a) - near(b))[Math.floor(luck() * 3)] ?? to;
+    }
+    if (!to) return;
+    const [spot] = this.freeTilesNear(to, 1, this.map.region[tileAt(this.map, u.x, u.z)]);
+    const path = spot && Math.hypot(spot.x - to.x, spot.z - to.z) < 3.5 && findPath(this.map, u, spot);
+    if (!path) return;
+    u.spot = tileAt(this.map, spot.x, spot.z);
+    this.follow(u, path);
+  }
+
+  /** Where the evening fire burns: before the main building. */
+  get hearth(): Point | undefined {
+    for (const b of this.buildings.values()) if (b.kind === 'center' && b.progress >= 1) return this.openGround({ x: b.x + b.w / 2, z: b.z + b.d + 3.5 });
+    return undefined;
+  }
+
+  /** The nearest place with room for a fire and for people around it. */
+  openGround(p: Point): Point {
+    const free = (x: number, z: number) => {
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!isWalkable(this.map, x + dx, z + dz)) return false;
+      return ![...this.buildings.values()].some((b) => x > b.x - 1 && x < b.x + b.w + 1 && z > b.z - 1 && z < b.z + b.d + 1 && !isStreet(b.kind));
+    };
+    for (let r = 0; r <= 10; r++) {
+      const steps = Math.max(1, r * 6);
+      for (let i = 0; i < steps; i++) {
+        const [x, z] = [p.x + Math.sin((i / steps) * Math.PI * 2) * r, p.z + Math.cos((i / steps) * Math.PI * 2) * r];
+        if (free(x, z)) return { x, z };
+      }
+    }
+    return p;
+  }
+
+  /** On to the other end of the round. */
+  private patrolOn(u: Unit): void {
+    const p = u.patrol!;
+    if ((this.tick + u.id) % TICKS_PER_SECOND) return;
+    const to = p[p.next];
+    p.next = p.next === 'a' ? 'b' : 'a';
+    const [spot] = this.freeTilesNear(to, 1, this.map.region[tileAt(this.map, u.x, u.z)]);
+    const path = spot && findPath(this.map, u, spot);
+    if (!path) return;
+    this.setTask(u, { type: 'move' });
+    u.spot = tileAt(this.map, spot.x, spot.z);
+    this.follow(u, path);
+  }
+
+  /** How fast work goes, for everyone or for one of them. */
+  pace(u?: Unit): number {
+    return (u ? this.people.pace(u) : 1) * (this.hungry ? HUNGRY_PACE : 1) * (this.copperTools ? COPPER_TOOLS.bonus : 1) * (this.blessed ? TEMPLE_BONUS : 1) * this.city.pace * this.court.pace;
   }
 
   /** True when the villager can work now. Otherwise sends it on its way, giving up after a few tries. */
@@ -1629,11 +2138,11 @@ export class World {
     }
     if (!this.atWork(u, { x: node.x, z: node.z, w: 1, d: 1 }, false)) return;
     if (node.fell > 0) {
-      node.fell = Math.max(0, node.fell - this.pace() / TICKS_PER_SECOND);
+      node.fell = Math.max(0, node.fell - this.pace(u) / TICKS_PER_SECOND);
       if (node.fell === 0) this.changedNodes.add(node.id);
       return;
     }
-    u.work += (rate * this.pace()) / TICKS_PER_SECOND;
+    u.work += (rate * this.pace(u)) / TICKS_PER_SECOND;
     if (u.work < 1) return;
     u.work -= 1;
     this.load(u, resource);
@@ -1662,7 +2171,7 @@ export class World {
       return;
     }
     if (crop.stage === 'sow') {
-      crop.progress += this.pace() / (sow * TICKS_PER_SECOND);
+      crop.progress += this.pace(u) / (sow * TICKS_PER_SECOND);
       if (crop.progress >= 1) {
         b.crop = { stage: 'grow', progress: 0, food: 0 };
         this.follow(u, null);
@@ -1678,7 +2187,7 @@ export class World {
       this.follow(u, [{ x: b.x + 0.5 + (u.id % 3) * ((b.w - 1) / 2), z: b.z + row + 0.5 }]);
       return;
     }
-    u.work += (HARVEST_RATE * this.pace()) / TICKS_PER_SECOND;
+    u.work += (HARVEST_RATE * this.pace(u)) / TICKS_PER_SECOND;
     if (u.work < 1) return;
     u.work -= 1;
     this.load(u, CROPS[b.kind]!.gives ?? 'food');
@@ -1713,13 +2222,19 @@ export class World {
       else this.rest(u);
       return;
     }
+    if (b?.kind === 'healer') {
+      if (!this.claimSlot(u, b)) this.rest(u);
+      // With nobody ill, they grind herbs in front of the house.
+      else if (!this.people.heal(u)) this.atWork(u, b, false);
+      return;
+    }
     const recipe = b && RECIPES[b.kind];
     if (!b || !recipe || !this.claimSlot(u, b)) {
       this.rest(u);
       return;
     }
     if (!this.atWork(u, b, false)) return;
-    let speed = this.progress.skill(b.kind);
+    let speed = this.progress.skill(b.kind) * practised(this.mind, b.kind) * this.court.craft(b);
     if (b.herd !== undefined) {
       if (!b.herd) {
         // The last animal was taken. A neighbour lends a cow, in time.
@@ -1731,14 +2246,17 @@ export class World {
         b.calf = 0;
       }
     }
-    if (u.work < 1) u.work += (speed * this.pace()) / (recipe.time * TICKS_PER_SECOND);
+    if (u.work < 1) u.work += (speed * this.pace(u)) / (recipe.time * TICKS_PER_SECOND);
     if (u.work < 1) return;
-    if (!this.pay(recipe.uses)) {
+    if (!this.use(recipe.uses) && !(recipe.or && this.use(recipe.or))) {
       u.working = false;
       return;
     }
     u.work -= 1;
     this.receive(recipe.makes);
+    const before = practised(this.mind, b.kind);
+    this.mind.practice[b.kind] = (this.mind.practice[b.kind] ?? 0) + 1;
+    if (practised(this.mind, b.kind) > before) this.notify(`Practice makes perfect: your people are now quicker at the ${BUILDINGS[b.kind].name.toLowerCase()}.`, 'good', b);
   }
 
   /** A seller sells a few at a time, and waits when there is nothing to spare. */
@@ -1753,7 +2271,7 @@ export class World {
       u.working = false;
       return;
     }
-    u.work += this.pace() / (MARKET.every * TICKS_PER_SECOND);
+    u.work += this.pace(u) / (MARKET.every * TICKS_PER_SECOND);
     if (u.work < 1) return;
     u.work -= 1;
     // Cheap goods do not add up to one piece of gold. Then the seller waits for more.
@@ -1790,7 +2308,11 @@ export class World {
       if (inTheWay.length) return;
     }
     if (!b.solid) this.solidify(b);
-    const effort = this.pace() / TICKS_PER_SECOND;
+    if (b.fire) {
+      this.hazards.send(u, b);
+      return;
+    }
+    const effort = (this.pace(u) * this.court.builders) / TICKS_PER_SECOND;
     if (b.progress >= 1) {
       b.hp = Math.min(100, b.hp + (100 / REPAIR_TIME) * effort);
       return;
@@ -1798,7 +2320,7 @@ export class World {
     b.progress = Math.min(1, b.progress + effort / BUILDINGS[b.kind].work);
     // Walls come by the dozen; announcing each piece would bury everything else.
     if (b.progress >= 1 && (b.kind === 'bridge' || isLow(b.kind))) this.solidify(b);
-    if (b.progress >= 1 && !isLine(b.kind)) this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good');
+    if (b.progress >= 1 && !isLine(b.kind)) this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good', b);
   }
 
   private nextSite(u: Unit): void {
@@ -1844,17 +2366,7 @@ export class World {
   }
 
   private nearestNode(kind: NodeKind, near: Point, region: number): ResourceNode | undefined {
-    let best: ResourceNode | undefined;
-    let bestDist = 15 ** 2;
-    for (const n of this.nodes.values()) {
-      if (n.kind !== kind) continue;
-      const d = (n.x - near.x) ** 2 + (n.z - near.z) ** 2;
-      if (d < bestDist && this.touches(n, region)) {
-        best = n;
-        bestDist = d;
-      }
-    }
-    return best;
+    return this.findNode(kind, near, 15, (n) => this.touches(n, region));
   }
 
   private touches(n: ResourceNode, region: number): boolean {
@@ -1914,13 +2426,20 @@ export function distanceTo(r: Rect, x: number, z: number): number {
   return Math.sqrt(dx * dx + dz * dz);
 }
 
+/** Whether some part of `b` lies within so many tiles of the edge of `a`. */
+const near = (a: Rect, b: Rect, reach: number) => b.x < a.x + a.w + reach && b.x + b.w > a.x - reach && b.z < a.z + a.d + reach && b.z + b.d > a.z - reach;
+
 /** Farms and gardens: open ground that grows food. */
 export const isField = (kind: BuildingKind) => kind in CROPS;
 
 /** Places where villagers stay and make or sell things. */
-export const isWorkshop = (kind: BuildingKind) => kind in RECIPES || kind === 'market' || kind === 'dock';
+export const isWorkshop = (kind: BuildingKind) => kind in RECIPES || kind === 'market' || kind === 'dock' || kind === 'healer';
 
 /** How many people can work somewhere at once. */
-export const slotsOf = (kind: BuildingKind) => CROPS[kind]?.slots ?? (kind === 'dock' ? BOATS.fishing.most : WORKPLACE_SLOTS);
+export const slotsOf = (kind: BuildingKind) => CROPS[kind]?.slots ?? RECIPES[kind]?.slots ?? (kind === 'dock' ? BOATS.fishing.most : kind === 'healer' ? 2 : WORKPLACE_SLOTS);
+
+/** The part of a building that stands in the way. In a camp only the tents at the back do; all the rest is open ground. */
+export const coreOf = (b: Rect & { kind: BuildingKind }): Rect => (isYard(b.kind) ? { x: b.x, z: b.z, w: 0, d: 0 } : b.kind === 'camp' ? { x: b.x, z: b.z, w: b.w, d: CAMP_TENTS } : b);
+export const CAMP_TENTS = 3;
 
 const newCrop = (kind: BuildingKind): Building['crop'] => (isField(kind) ? { stage: 'sow', progress: 0, food: 0 } : null);

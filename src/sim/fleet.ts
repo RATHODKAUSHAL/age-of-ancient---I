@@ -1,6 +1,6 @@
 import type { Age } from './ages';
 import { BOATS, type BoatKind, type Cost, MARKET, PARTNERS, type PartnerName, RESOURCE_NAMES, type Resource, VOYAGE } from './defs';
-import { tileAt } from './map';
+import { tileAt, VALLEY_SIZE, VALLEY_START } from './map';
 import { findPath, type Point } from './pathfinding';
 import { createRng } from './rng';
 import { type Building, distanceTo, REACH, TICKS_PER_SECOND, type Walker, type World } from './world';
@@ -27,6 +27,8 @@ export interface Voyage extends Walker {
   /** The tick when it comes back into sight. */
   until: number;
   exit: Point;
+  /** The way on from there, into the wide country. Missing if there is none, and in older saves. */
+  far?: Point[];
   give: Cost;
   get: Cost;
   tries: number;
@@ -48,7 +50,7 @@ export class Fleet {
   state: FleetState = { boats: [], voyages: [], trust: {} };
 
   /** Moorings of each landing, as long as the river stays the same. */
-  private known = new Map<number, { region: ArrayLike<number>; tiles: number[] }>();
+  private known = new Map<number, { turn: number; tiles: number[] }>();
 
   constructor(private world: World) {}
 
@@ -91,7 +93,7 @@ export class Fleet {
   private moorings(b: Building): number[] {
     const { waterMap: map } = this.world;
     const known = this.known.get(b.id);
-    if (known?.region === map.region) return known.tiles;
+    if (known?.turn === this.world.moored) return known.tiles;
     const all = this.berths(b);
     const tiles: number[] = [];
     for (let n = 0; n < BOATS.ship.most + BOATS.fishing.most; n++) {
@@ -107,7 +109,7 @@ export class Fleet {
       };
       tiles.push(all.find(free) ?? all[(n * 2) % Math.max(1, all.length)] ?? -1);
     }
-    this.known.set(b.id, { region: map.region, tiles });
+    this.known.set(b.id, { turn: this.world.moored, tiles });
     return tiles;
   }
 
@@ -227,7 +229,7 @@ export class Fleet {
     const p = PARTNERS[name];
     if (!p.wants.includes(give) || !p.gives.includes(get) || !(amount > 0)) return 0;
     const pays = p.pays + Math.min(VOYAGE.trustMost, this.trust(name) * VOYAGE.trust);
-    return Math.floor((amount * MARKET.worth[give] * pays * this.world.progress.rules.reward) / MARKET.worth[get] + 1e-9);
+    return Math.floor((amount * MARKET.worth[give] * pays * this.world.progress.rules.reward * this.world.rivals.market) / MARKET.worth[get] + 1e-9);
   }
 
   /** Seconds beyond the map, there and back. */
@@ -237,7 +239,7 @@ export class Fleet {
 
   /** The landing with a free ship, or the yard whose cart is at home. */
   base(bySea: boolean): Building | undefined {
-    const out = (b: Building) => this.state.voyages.filter((v) => v.home === b.id).length;
+    const out = (b: Building) => this.state.voyages.filter((v) => v.home === b.id).length + this.world.rivals.marches.filter((m) => m.home === b.id).length;
     for (const b of this.world.buildings.values()) {
       if (b.progress >= 1 && b.kind === (bySea ? 'dock' : 'tradingYard') && out(b) < (bySea ? b.ships ?? 0 : 1)) return b;
     }
@@ -273,7 +275,7 @@ export class Fleet {
     this.state.voyages.push(v);
   }
 
-  /** From the landing or yard to the nearest edge of the map it can reach. */
+  /** From the landing or yard to the nearest edge of the valley it can reach. */
   private wayOut(home: Building, bySea: boolean): { from: Point; path: Point[] } | null {
     const { world } = this;
     const map = bySea ? world.waterMap : world.map;
@@ -283,17 +285,56 @@ export class Fleet {
     const from = world.center(start);
     let best = -1;
     let bestDist = Infinity;
-    for (let i = 0; i < size; i++) {
+    const last = VALLEY_SIZE - 1;
+    const tile = (x: number, z: number) => (z + VALLEY_START) * size + x + VALLEY_START;
+    for (let i = 0; i <= last; i++) {
       // Ships go downstream to the sea in the south, or north if that way is closed. Carts take any side but the far bank.
-      for (const t of bySea ? [i, (size - 1) * size + i] : [i * size, i * size + size - 1, i, (size - 1) * size + i]) {
+      for (const t of bySea ? [tile(i, 0), tile(i, last)] : [tile(0, i), tile(last, i), tile(i, 0), tile(i, last)]) {
         if (region[t] !== region[start]) continue;
         const p = world.center(t);
-        const d = Math.hypot(p.x - from.x, p.z - from.z) + (bySea && t < size ? 60 : 0);
+        const d = Math.hypot(p.x - from.x, p.z - from.z) + (bySea && t < tile(0, 1) ? 60 : 0);
         if (d < bestDist) [best, bestDist] = [t, d];
       }
     }
     const path = best >= 0 && findPath(map, from, world.center(best));
     return path ? { from, path } : null;
+  }
+
+  /** Further out from the edge of the valley, as far as it gets in the time. */
+  private wayOn(v: Voyage, seconds: number): Point[] | undefined {
+    const { exit } = v;
+    const map = this.mapOf(v);
+    const mid = VALLEY_START + VALLEY_SIZE / 2;
+    const go = Math.min(120, (seconds / 2) * 2.6 * (v.pace ?? 1));
+    const side = Math.abs(exit.x - mid) > Math.abs(exit.z - mid);
+    const to = side ? { x: exit.x + Math.sign(exit.x - mid) * go, z: exit.z } : { x: exit.x, z: exit.z + Math.sign(exit.z - mid) * go };
+    const label = map.region[tileAt(map, exit.x, exit.z)];
+    const [spot] = this.world.spotsAround(to, 1, map, label);
+    return (spot && findPath(map, exit, spot)) || undefined;
+  }
+
+  /** Beyond the valley it keeps moving out, and turns back in time. It is on nobody's way there, so it just follows its line. */
+  private roam(v: Voyage): void {
+    v.prevX = v.x;
+    v.prevZ = v.z;
+    if (!v.far) return;
+    const { tick } = this.world;
+    const total = this.time(v.partner) * TICKS_PER_SECOND;
+    const left = v.until - tick;
+    let go = (Math.min(left, Math.max(0, total - left)) / TICKS_PER_SECOND) * 2.6 * (v.pace ?? 1);
+    let from = v.exit;
+    for (const p of v.far) {
+      const long = Math.hypot(p.x - from.x, p.z - from.z);
+      if (go <= long) {
+        v.x = from.x + ((p.x - from.x) * go) / long;
+        v.z = from.z + ((p.z - from.z) * go) / long;
+        return;
+      }
+      go -= long;
+      from = p;
+    }
+    v.x = from.x;
+    v.z = from.z;
   }
 
   /** The tile where the n-th ship of a landing lies, or -1. */
@@ -304,7 +345,10 @@ export class Fleet {
   private sail(v: Voyage): void {
     const { world } = this;
     if (v.phase === 'away') {
-      if (world.tick < v.until) return;
+      if (world.tick < v.until) {
+        this.roam(v);
+        return;
+      }
       v.phase = 'back';
       v.tries = 0;
       Object.assign(v, { x: v.exit.x, z: v.exit.z, prevX: v.exit.x, prevZ: v.exit.z });
@@ -317,6 +361,8 @@ export class Fleet {
       if (Math.hypot(v.x - v.exit.x, v.z - v.exit.z) < 1.5 || ++v.tries > MAX_TRIES) {
         v.phase = 'away';
         v.until = world.tick + Math.round(this.time(v.partner) * TICKS_PER_SECOND);
+        const far = this.wayOn(v, this.time(v.partner));
+        if (far) v.far = far;
       } else world.follow(v, findPath(this.mapOf(v), v, v.exit));
       return;
     }

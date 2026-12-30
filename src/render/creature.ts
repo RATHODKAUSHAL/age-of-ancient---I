@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { daylight } from './lamps';
 
 /**
  * Bodies made of soft shapes that melt into each other, and bones that bend them.
@@ -254,7 +255,16 @@ export const join = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts.map
   return g;
 }));
 
+/** How a surface behaves beyond bending: skin shows one of several faces, and blinks; cloth hangs and swings. */
+export type Nature = 'skin' | 'cloth' | 'hide';
+/** The wind, shared with the flags. */
+export const air = { value: 0 };
+
 const HEAD = /* glsl */ `
+#ifdef LIVELY
+varying vec4 vOwn;
+uniform float uAir;
+#endif
 attribute vec3 aBones;
 attribute float aRow;
 uniform highp sampler2D uPose;
@@ -263,7 +273,60 @@ mat4 boneAt(float bone) {
   return transpose(mat4(texelFetch(uPose, at, 0), texelFetch(uPose, at + ivec2(1, 0), 0), texelFetch(uPose, at + ivec2(2, 0), 0), vec4(0.0, 0.0, 0.0, 1.0)));
 }
 void main() {
+  #ifdef LIVELY
+  vOwn = texelFetch(uPose, ivec2(textureSize(uPose, 0).x - 1, int(aRow + 0.5)), 0);
+  #endif
   mat4 bend = boneAt(aBones.x) * (1.0 - aBones.z) + boneAt(aBones.y) * aBones.z;`;
+
+/** The lower a garment hangs, the more it swings and trails behind. Below the hips only, and down the back. */
+const CLOTH = /* glsl */ `
+  float hang = smoothstep(0.6, 0.08, position.y) + 0.6 * smoothstep(-0.05, -0.12, position.z) * smoothstep(0.95, 0.5, position.y);
+  float gust = uAir * 2.2 + vOwn.z;
+  vec3 hung = position + vec3(
+    sin(gust + position.y * 7.0 + position.z * 9.0) * 0.011,
+    0.0,
+    sin(gust * 0.8 + position.x * 11.0 + position.y * 5.0) * 0.012 - vOwn.w * (0.034 + 0.012 * sin(vOwn.z * 3.0 + uAir * 5.0))) * hang;`;
+/** Smooth noise in space, for patches on a hide. */
+const HIDE_HEAD = /* glsl */ `
+  #include <common>
+  varying vec4 vOwn;
+  varying vec3 vRest;
+  varying float vCoat;
+  float among(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float s = dot(i, vec3(12.9898, 78.233, 37.719));
+    vec4 n = fract(sin(vec4(s, s + 12.9898, s + 78.233, s + 91.2228)) * 43758.5453);
+    vec4 m = fract(sin(vec4(s, s + 12.9898, s + 78.233, s + 91.2228) + 37.719) * 43758.5453);
+    vec4 z = mix(n, m, f.z);
+    vec2 y = mix(z.xy, z.zw, f.y);
+    return mix(y.x, y.y, f.x);
+  }`;
+/** They lie on the body as it was built, so they move with it. `vOwn`: how much of it is white, how dark the shoulders are, where the pattern starts. */
+const HIDE = /* glsl */ `
+  #include <map_fragment>
+  {
+    vec3 at = vRest * vec3(5.0, 4.0, 4.4) + vOwn.z * vec3(3.1, 1.7, 2.3);
+    float blot = among(at) * 0.72 + among(at * 2.7) * 0.28;
+    float edge = vOwn.x > 0.01 ? smoothstep(-0.02, 0.02, blot - (1.0 - vOwn.x)) : 0.0;
+    vec3 tone = mix(diffuseColor.rgb, diffuse * vec3(0.62, 0.57, 0.49) * (0.7 + 0.3 * diffuseColor.g), edge * vCoat);
+    // Darker over the hump, the neck and the knees; paler on the belly.
+    float dark = max(smoothstep(0.6, 0.95, vRest.y) * smoothstep(0.42, 0.18, abs(vRest.z - 0.28)), smoothstep(0.42, 0.24, vRest.y) * 0.8);
+    tone *= 1.0 - vOwn.y * dark * vCoat;
+    tone *= 1.0 + 0.16 * vCoat * smoothstep(0.62, 0.52, vRest.y) * smoothstep(0.4, 0.5, vRest.y);
+    // Dust and dried mud on the legs, and a grubby rump.
+    float dirt = smoothstep(0.34, 0.06, vRest.y + (blot - 0.5) * 0.3) * 0.6 + smoothstep(0.55, 0.8, blot) * smoothstep(-0.3, -0.5, vRest.z) * 0.35;
+    diffuseColor.rgb = mix(tone, diffuse * vec3(0.27, 0.18, 0.11), dirt * vCoat);
+  }`;
+const SKIN = /* glsl */ `
+  #include <map_fragment>
+  // Eyelids: the skin of the forehead over the painted eyes.
+  if (vOwn.y > 0.5) {
+    vec2 inFace = fract(vMapUv * 2.0);
+    vec2 eye = vec2(abs(inFace.x - 0.5) - 0.092, inFace.y - 0.523) / vec2(0.044, 0.026);
+    if (dot(eye, eye) < 1.0) diffuseColor.rgb = diffuse * vec3(0.86, 0.76, 0.7) * (eye.y < -0.55 ? 0.4 : 1.0);
+  }`;
 
 /** Joint angles of one body. Three numbers per bone: turn around x, then y, then z. */
 export type Pose = Float32Array;
@@ -273,6 +336,8 @@ export class Rig {
   readonly angles: Pose;
   /** Moves the whole body, before the bones bend. */
   readonly root = new THREE.Vector3();
+  /** Four numbers of its own for each body: which face, eyes shut, a moment in time, how fast it walks. */
+  readonly own = [0, 0, 0, 0];
   rows = 0;
   private data: Float32Array;
   private texture: THREE.DataTexture;
@@ -287,27 +352,58 @@ export class Rig {
     readonly capacity: number,
   ) {
     this.angles = new Float32Array(bones.length * 3);
-    this.data = new Float32Array(bones.length * 12 * capacity);
-    this.texture = new THREE.DataTexture(this.data, bones.length * 3, capacity, THREE.RGBAFormat, THREE.FloatType);
+    this.data = new Float32Array((bones.length * 12 + 4) * capacity);
+    this.texture = new THREE.DataTexture(this.data, bones.length * 3 + 1, capacity, THREE.RGBAFormat, THREE.FloatType);
     this.uniform = { value: this.texture };
     this.matrices = bones.map(() => new THREE.Matrix4());
   }
 
-  private patch(material: THREE.Material): THREE.Material {
+  private patch(material: THREE.Material, nature?: Nature): THREE.Material {
+    if (nature) material.defines = { ...material.defines, LIVELY: 1 };
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uPose = this.uniform;
+      shader.uniforms.uAir = air;
+      shader.uniforms.uDay = daylight;
       shader.vertexShader = shader.vertexShader
         .replace('void main() {', HEAD)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = mat3(bend) * normal;')
-        .replace('#include <begin_vertex>', 'vec3 transformed = (bend * vec4(position, 1.0)).xyz;');
+                .replace('#include <begin_vertex>', `${nature === 'cloth' ? CLOTH : 'vec3 hung = position;'}
+          vec3 transformed = (bend * vec4(hung, 1.0)).xyz;`);
+      if (nature === 'hide' && shader.fragmentShader.includes('#include <map_fragment>')) {
+        shader.vertexShader = shader.vertexShader
+          .replace('void main() {', 'varying vec3 vRest;\nvarying float vCoat;\nvoid main() {')
+          // Only the white parts of the model take the colour of the coat; horns and hooves keep their own.
+          .replace('#include <color_vertex>', `
+            vRest = position;
+            vCoat = smoothstep(0.6, 0.97, min(color.r, min(color.g, color.b)));
+            vColor.rgb = color;
+            #ifdef USE_INSTANCING_COLOR
+              vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, vCoat);
+            #endif`);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', HIDE_HEAD)
+          .replace('#include <map_fragment>', '')
+          // After the colour of the coat, so that patches can hide it.
+          .replace('#include <color_fragment>', `#include <color_fragment>\n${HIDE.replace('#include <map_fragment>', '#ifdef USE_MAP\n  diffuseColor.rgb *= texture2D(map, vMapUv).rgb;\n#endif')}`);
+      }
+      if (nature === 'skin' && shader.fragmentShader.includes('#include <map_fragment>')) {
+        shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+          vMapUv = (clamp(vMapUv, 0.01, 0.99) + vec2(mod(vOwn.x, 2.0), floor(vOwn.x * 0.5))) * 0.5;`);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec4 vOwn;\nuniform float uDay;')
+          .replace('#include <map_fragment>', SKIN)
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            // Light goes a little way into skin and comes out red.
+            totalEmissiveRadiance += diffuseColor.rgb * vec3(0.16, 0.055, 0.035) * uDay;`);
+      }
     };
-    material.customProgramCacheKey = () => 'creature';
+    material.customProgramCacheKey = () => `creature ${nature ?? ''}`;
     return material;
   }
 
   /** A skin, garment or tool that follows the bones. */
-  part(geometry: THREE.BufferGeometry, material: THREE.Material, shadow = true, far = geometry): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(geometry, this.patch(material), this.capacity);
+  part(geometry: THREE.BufferGeometry, material: THREE.Material, shadow = true, far = geometry, nature?: Nature): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, this.patch(material, nature), this.capacity);
     const rows = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aRow', rows);
     far.setAttribute('aRow', rows);
@@ -332,28 +428,42 @@ export class Rig {
     return this.rows >= this.capacity;
   }
 
+  /** Where a bone is with the present angles, and all those it hangs from. */
+  frame(i: number): THREE.Matrix4 {
+    const { parent } = this.bones[i];
+    if (parent >= 0) this.frame(parent);
+    return this.bend(i);
+  }
+
+  private bend(i: number): THREE.Matrix4 {
+    const { parent, at } = this.bones[i];
+    const m = this.matrices[i];
+    const x = this.angles[i * 3];
+    const y = this.angles[i * 3 + 1];
+    const z = this.angles[i * 3 + 2];
+    m.makeRotationFromEuler(this.turn.set(x, y, z));
+    const e = m.elements;
+    // Turn around the joint, not around the feet.
+    m.setPosition(
+      at[0] - (e[0] * at[0] + e[4] * at[1] + e[8] * at[2]),
+      at[1] - (e[1] * at[0] + e[5] * at[1] + e[9] * at[2]),
+      at[2] - (e[2] * at[0] + e[6] * at[1] + e[10] * at[2]),
+    );
+    if (parent >= 0) m.premultiply(this.matrices[parent]);
+    else m.premultiply(this.local.makeTranslation(this.root.x, this.root.y, this.root.z));
+    return m;
+  }
+
   /** Stores the pose in `angles` and returns its row, to be used with `show`. */
   pose(): number {
     const row = this.rows++;
-    const width = this.bones.length * 12;
-    this.bones.forEach(({ parent, at }, i) => {
-      const m = this.matrices[i];
-      const x = this.angles[i * 3];
-      const y = this.angles[i * 3 + 1];
-      const z = this.angles[i * 3 + 2];
-      m.makeRotationFromEuler(this.turn.set(x, y, z));
-      const e = m.elements;
-      // Turn around the joint, not around the feet.
-      m.setPosition(
-        at[0] - (e[0] * at[0] + e[4] * at[1] + e[8] * at[2]),
-        at[1] - (e[1] * at[0] + e[5] * at[1] + e[9] * at[2]),
-        at[2] - (e[2] * at[0] + e[6] * at[1] + e[10] * at[2]),
-      );
-      if (parent >= 0) m.premultiply(this.matrices[parent]);
-      else m.premultiply(this.local.makeTranslation(this.root.x, this.root.y, this.root.z));
+    const width = this.bones.length * 12 + 4;
+    this.data.set(this.own, (row + 1) * width - 4);
+    for (let i = 0; i < this.bones.length; i++) {
+      const e = this.bend(i).elements;
       const o = row * width + i * 12;
       for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) this.data[o + r * 4 + c] = e[c * 4 + r];
-    });
+    }
     return row;
   }
 

@@ -13,4 +13,4 @@ it('can be played from the first hut to victory (normal)', () => {
   expect(world.progress.state.won, player.report()).not.toBeNull();
   // Not in a rush either.
   expect(world.seconds).toBeGreaterThan(600);
-}, 120_000);
+}, 300_000);

@@ -1,17 +1,59 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { Season } from '../sim/climate';
-import { type BuildingKind, type BuildMenuName, type PartnerName, type Resource, START, type Stock } from '../sim/defs';
+import { type BuildingKind, type BuildMenuName, type KingWeapon, type PartnerName, type Resource, RESOURCES, START, type Stock } from '../sim/defs';
 import { type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
 import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
 import { type Channel, savedVolume } from '../audio/Sound';
 import type { Age, Difficulty, TechName } from '../sim/ages';
 import type { Progress, ProgressState } from '../sim/progress';
 import type { Voyage } from '../sim/fleet';
+import type { Rate, Workplace } from '../sim/ledger';
+import type { Lesson } from '../sim/mind';
+import type { OverlayName } from '../render/Overlay';
 import type { Need, Request } from '../sim/city';
 import type { Building, Caravan, Notice } from '../sim/world';
+import type { PersonCard, PersonNote } from '../persons';
+import type { CourtNote, CourtPage, RulePage } from '../courtnotes';
+import type { Office, Quarter } from '../sim/courtdefs';
+import type { Gear } from '../sim/army';
 
 export type MenuPage = 'story' | 'settings' | 'controls' | 'music' | 'indus' | 'developer';
+
+/** Pages of the city book, which lies open beside the game. */
+export type BookPage = 'court' | 'rule' | 'people' | 'families' | 'report' | 'cities' | 'lessons' | 'messages';
+
+/** What the player may know of another city, or of their own (number 0). */
+export interface CityNote {
+  id: number;
+  name: string;
+  met: boolean;
+  mood: string;
+  age: Age;
+  people: number;
+  soldiers: number;
+  wealth: number;
+  doing: string;
+  won: number;
+  lost: number;
+  lessons: Lesson[];
+  /** Goods it can give, and what it pays more or less for. */
+  spare: Partial<Record<Resource, number>>;
+  prices: Partial<Record<Resource, number>>;
+  /** How strong it is, compared to the soldiers who would march. */
+  odds: number;
+  /** Those who hold a grudge against each other. */
+  foes: string[];
+}
+export interface MarchNote {
+  id: number;
+  kind: 'cart' | 'army';
+  from: number;
+  to: number;
+  phase: 'out' | 'there' | 'back';
+  men: number;
+  goods: Partial<Record<Resource, number>>;
+}
 
 export interface BuildingInfo {
   building: Building;
@@ -20,13 +62,39 @@ export interface BuildingInfo {
   floodZone: boolean;
   /** A field without river or canal. */
   dry: boolean;
+  /** What a reservoir gains or loses. */
+  waterFlow: number;
   /** Of a boat landing, with the ones being built. */
   boats: { fishing: number; ship: number };
+  /** Soldiers who live in a camp. */
+  men: number;
 }
 
 export interface Goal {
   text: string;
   done: boolean;
+  /** How far it has come. */
+  have: number;
+  need: number;
+}
+
+export interface KingNote {
+  on: boolean;
+  /** The mouse turns the view and strikes. Otherwise it clicks, as always. */
+  gripped: boolean;
+  hp: number;
+  most: number;
+  weapon: KingWeapon;
+  mounted: boolean;
+  /** Seconds until he is on his feet again. */
+  hurt: number;
+  rally: boolean;
+  followers: number;
+  soldiers: number;
+  foes: number;
+  beasts: number;
+  /** What a key does right here. */
+  prompt: { key: string; text: string } | null;
 }
 
 /** What the HUD shows. The game pushes a snapshot a few times a second; React never reads the world. */
@@ -34,6 +102,8 @@ interface HudState {
   place: Place;
   /** Which group of buildings is open. */
   category: BuildMenuName | null;
+  /** The cards about the city are folded away. */
+  folded: boolean;
   /** How far prices at the market have dropped. */
   glut: Stock;
   /** Time of day, from 0 (midnight) to 1. */
@@ -44,11 +114,12 @@ interface HudState {
   weather: boolean;
   graphics: Graphics;
   stock: Stock;
+  /** What came in and went out in the last minute. */
+  rates: Record<Resource, Rate>;
   people: number;
   housing: number;
   idle: number;
   hungry: boolean;
-  needsOpen: boolean;
   /** From 0 to 100, and what it is made of. */
   happiness: number;
   needs: Need[];
@@ -72,6 +143,21 @@ interface HudState {
   fps: number;
   speed: number;
   guards: number;
+  /** What the court asks of the king right now. */
+  court: CourtNote;
+  /** The pages of the court and of the rule, while one of them is open. */
+  courtPage: CourtPage | null;
+  rulePage: RulePage | null;
+  /** The office that is being looked at. */
+  office: Office | null;
+  /** The next click on the ground is the middle of this quarter. */
+  quartering: Quarter | null;
+  gear: Gear[];
+  /** Soldiers cost half. */
+  levy: boolean;
+  /** Beds in all camps. */
+  camps: number;
+  dry: boolean;
   muted: boolean;
   volumes: Record<Channel, number>;
   track: TrackName;
@@ -85,7 +171,17 @@ interface HudState {
   /** Which lesson of the tutorial is showing. */
   lesson: number | null;
   raid: { on: boolean; phase: 'quiet' | 'warning' | 'here'; side: string; seconds: number; raiders: number };
+  /** What the village is doing by itself. Null while the player runs it. */
+  auto: string | null;
   selected: number;
+  /** The one person who is chosen, and whether the camera goes with them. */
+  person: PersonCard | null;
+  following: number | null;
+  ill: number;
+  children: number;
+  /** The page of families: everyone, and the latest news. */
+  folk: PersonNote[];
+  news: { tick: number; text: string }[];
   /** Selected villagers; the rest are guards. */
   workers: number;
   title: string;
@@ -93,7 +189,32 @@ interface HudState {
   building: BuildingInfo | null;
   placing: BuildingKind | null;
   placingNote: string;
+  /** Whether it can stand where the pointer is. */
+  placingOk: boolean;
   notices: Notice[];
+  /** The page of the city book that lies open. What stands on it is kept up to date only while it is. */
+  book: BookPage | null;
+  log: Notice[];
+  places: Workplace[];
+  cities: CityNote[];
+  marches: MarchNote[];
+  /** The city chosen in the list. */
+  city: number;
+  /** Soldiers who would march, and whether a cart is free. */
+  force: number;
+  cartFree: boolean;
+  lessons: Lesson[];
+  practice: Partial<Record<BuildingKind, number>>;
+  /** What the war and trade of others means for the player right now. */
+  enemy: { name: string; men: number } | null;
+  overlay: OverlayName | null;
+  wholeMap: boolean;
+  /** The next click on the ground says where the soldiers walk to and fro. */
+  patrolling: boolean;
+  /** The king, and whether the player walks in his shoes. */
+  king: KingNote;
+  /** The list of other lands to ride to is open. */
+  travelling: boolean;
   goals: Goal[];
   /** Own trade: what is under way, trips made with each partner, and why nothing can be sent there now. */
   fleet: {
@@ -124,16 +245,17 @@ export const useHud = create<HudState>(() => ({
   ...preferences(),
   place: 'valley',
   category: null,
+  folded: false,
   glut: { ...START },
   hour: 0.3,
   season: 'autumn',
   wet: 0,
   stock: { ...START },
+  rates: Object.fromEntries(RESOURCES.map((r) => [r, { in: 0, out: 0 }])) as Record<Resource, Rate>,
   people: 0,
   housing: 0,
   idle: 0,
   hungry: false,
-  needsOpen: false,
   happiness: 60,
   needs: [],
   requests: [],
@@ -154,19 +276,52 @@ export const useHud = create<HudState>(() => ({
   fps: 0,
   speed: 1,
   guards: 0,
+  court: { matter: null, duty: null, feast: null, fires: 0, palace: false },
+  courtPage: null,
+  rulePage: null,
+  office: null,
+  quartering: null,
+  gear: [],
+  levy: false,
+  camps: 0,
+  dry: false,
   menu: null,
   chapter: null,
   told: [],
   lesson: null,
   raid: { on: true, phase: 'quiet', side: '', seconds: 0, raiders: 0 },
+  auto: null,
   selected: 0,
+  person: null,
+  following: null,
+  ill: 0,
+  children: 0,
+  folk: [],
+  news: [],
   workers: 0,
   title: '',
   doing: '',
   building: null,
   placing: null,
   placingNote: '',
+  placingOk: true,
   notices: [],
+  book: null,
+  log: [],
+  places: [],
+  cities: [],
+  marches: [],
+  city: 0,
+  force: 0,
+  cartFree: false,
+  lessons: [],
+  practice: {},
+  enemy: null,
+  overlay: null,
+  wholeMap: false,
+  patrolling: false,
+  king: { on: false, gripped: false, hp: 1, most: 1, weapon: 'sword', mounted: false, hurt: 0, rally: false, followers: 0, soldiers: 0, foes: 0, beasts: 0, prompt: null },
+  travelling: false,
   goals: [],
   fleet: { voyages: [], trust: {} as Record<PartnerName, number>, problems: {} as Record<PartnerName, string | null> },
   partnersOpen: false,

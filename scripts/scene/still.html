@@ -1,0 +1,7 @@
+<!doctype html><body style="margin:0;background:#000"><canvas style="display:block;width:1600px;height:900px"></canvas>
+<script type="module">
+import { playScene } from '/src/ui/liveScene.ts';
+const c = document.querySelector('canvas');
+c.getContext('webgl', { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: true });
+playScene(c, () => { window.still = c.toDataURL('image/webp', 0.84); });
+</script></body>

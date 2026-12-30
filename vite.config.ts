@@ -5,5 +5,5 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   // Some tests play through many minutes of a village, which is slow on a busy computer.
-  test: { testTimeout: 30_000 },
+  test: { testTimeout: 120_000 },
 });

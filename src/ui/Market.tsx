@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { Game } from '../Game';
 import { isFood, MARKET, RESOURCE_NAMES, RESOURCES, type Resource, WORKPLACE_SLOTS } from '../sim/defs';
 import { iconUrl } from './icons';
-import { Rings } from './Rings';
 import { type BuildingInfo, useHudFields } from './store';
 
 const TABS: { name: string; has: (r: Resource) => boolean }[] = [
@@ -43,7 +42,6 @@ export function Market({ game, info }: { game: Game; info: BuildingInfo }) {
         <h2>Market house</h2>
         <button className="close" aria-label="Close" onClick={() => game.clearSelection()}>×</button>
       </header>
-      <Rings />
       <div className="market-body">
         <div>
           <div className="tabs" role="group" aria-label="Kinds of goods">

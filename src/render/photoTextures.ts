@@ -12,9 +12,10 @@ export type BumpName = (typeof BUMPS)[number];
 const images = new Map<TextureName, HTMLImageElement>();
 
 /** Call before the game starts, and again when the graphics get finer. A picture that fails to load leaves its surface plain. */
-export async function loadTextures(graphics: Graphics): Promise<void> {
+export async function loadTextures(graphics: Graphics, onProgress?: (part: number) => void): Promise<void> {
   const wanted: TextureName[] = [...NAMES, ...(graphics === 'low' ? [] : EARTHS), ...(graphics === 'high' ? BUMPS : [])];
-  await Promise.all(wanted.filter((n) => !images.has(n)).map(async (name) => {
+  let done = 0;
+  await Promise.all(wanted.filter((n) => !images.has(n)).map(async (name, _i, all) => {
     const image = new Image();
     image.src = `${import.meta.env.BASE_URL}textures/${name}.webp`;
     try {
@@ -23,6 +24,7 @@ export async function loadTextures(graphics: Graphics): Promise<void> {
     } catch (e) {
       console.warn(`Texture ${name} could not be loaded`, e);
     }
+    onProgress?.(++done / all.length);
   }));
 }
 

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ANIMALS, type AnimalKind } from '../sim/defs';
 import type { Animal } from '../sim/wildlife';
 import { type Beast, BEASTS, LEG } from './beasts';
-import { DISTANT, type Window } from './CameraRig';
+import { behind, DISTANT, type Window } from './CameraRig';
 import { join, onBone, type Pose, Rig, sculpt, simpler, turnTo } from './creature';
 import type { Ground } from './scenery';
 import { scales } from './textures';
@@ -82,7 +82,17 @@ export function moveBeast(a: Pose, root: THREE.Vector3, beast: Beast, g: Gait) {
   const flick = Math.sin(g.time * 1.3) * 0.3 + Math.sin(g.time * 0.47) * 0.25;
   turn(4, -g.run * e * 0.75, flick * live + beat * 0.12 * e);
   turn(5, -g.run * e * 0.35 - 0.35 * live, flick * 0.9 * live);
-  if (a.length > 18 * 3) {
+  if (beast.ears) {
+    // Flies: an ear flicks, and now and then the tail lashes from side to side.
+    for (const s of [0, 1]) {
+      const itch = Math.max(0, Math.sin(g.time * (0.83 + s * 0.31) + s * 2)) ** 14;
+      turn(18 + s, Math.sin(g.time * 0.6 + s) * 0.12, itch * Math.sin(g.time * 27) * 0.35 * live, (s ? 1 : -1) * (0.1 + g.graze * 0.12) + itch * Math.sin(g.time * 31) * 0.45 * live);
+    }
+    const lash = Math.max(0, Math.sin(g.time * 0.57)) ** 5 * live;
+    const swing = Math.sin(g.time * 5.2);
+    turn(4, -lash * 0.25, 0, Math.sin(g.time * 1.1) * 0.1 * live + swing * lash * 0.75);
+    turn(5, 0, 0, Math.sin(g.time * 1.1 - 0.7) * 0.14 * live + Math.sin(g.time * 5.2 - 0.9) * lash * 0.95);
+  } else if (a.length > 18 * 3) {
     // The trunk hangs, sways, and now and then curls up to the mouth.
     const curl = Math.max(0, Math.sin(g.time * 0.4)) ** 4 * (1 - e) * live;
     turn(18, 0.1 - curl * 0.25 + Math.sin(g.time * 0.9) * 0.08, Math.sin(g.time * 0.7) * 0.12);
@@ -147,7 +157,7 @@ export class AnimalView {
     return { rig, mesh };
   }
 
-  update(animals: Map<number, Animal>, alpha: number, dt: number, window: Window) {
+  update(animals: Map<number, Animal>, alpha: number, dt: number, window: Window, seen: (x: number, z: number) => boolean) {
     for (const { rig } of this.herds.values()) rig.begin(window.zoom > DISTANT);
     this.shoal.rig.begin();
     this.rings.count = 0;
@@ -160,7 +170,7 @@ export class AnimalView {
         look = { x, z, y: 0, facing: a.id * 2.4, phase: a.id * 0.37, effort: 0, run: 0, graze: 0, crouch: 0, strike: 0, fallen: a.dead ? 1 : 0, time: a.id * 5.3 };
         this.looks.set(a.id, look);
       }
-      const far = Math.hypot(x - window.x, z - window.z) > window.r;
+      const far = Math.hypot(x - window.x, z - window.z) > window.r || behind(window, x, z) || !seen(x, z);
       if (far) {
         look.x = x;
         look.z = z;

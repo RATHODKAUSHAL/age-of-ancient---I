@@ -62,8 +62,8 @@ export class Channels {
     return this.cut(ix, iz, x - ix, z - iz) * DEPTH;
   }
 
-  /** The carved ground of all canals, and the water in those that have it. `from` is the ground they are cut into. */
-  shape(from: THREE.BufferGeometry): { bed: THREE.BufferGeometry; water: THREE.BufferGeometry } {
+  /** The carved ground of all canals, and the water in those that have it. `paint` tells the colour of the ground they are cut into, and how much of it is grass, mud and bare earth. */
+  shape(paint: (x: number, z: number) => ArrayLike<number>): { bed: THREE.BufferGeometry; water: THREE.BufferGeometry } {
     const { size, canals } = this.map;
     const position: number[] = [];
     const color: number[] = [];
@@ -73,10 +73,8 @@ export class Channels {
     const index: number[] = [];
     const wet: number[] = [];
     const sheet: number[] = [];
-    const n = size + 1;
     const tone = new THREE.Color();
     const up = new THREE.Vector3();
-    const { color: tones, kinds: sorts } = from.attributes;
     canals!.forEach((state, tile) => {
       if (!state) return;
       const x = tile % size;
@@ -84,22 +82,22 @@ export class Channels {
       const joined = this.joined(x, z);
       const heightAt = (fx: number, fz: number) => this.groundAt(x + fx, z + fz) - this.cut(x, z, fx, fz, joined) * DEPTH;
       const first = position.length / 3;
-      const corners = [z * n + x, z * n + x + 1, (z + 1) * n + x, (z + 1) * n + x + 1];
+      const corners = [paint(x, z), paint(x + 1, z), paint(x, z + 1), paint(x + 1, z + 1)];
       for (let row = 0; row <= N; row++) {
         for (let col = 0; col <= N; col++) {
           const fx = col / N;
           const fz = row / N;
           const shares = [(1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz];
-          const mix = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, k: number) => corners.reduce((sum, c, i) => sum + a.getComponent(c, k) * shares[i], 0);
+          const mix = (k: number) => corners.reduce((sum, c, i) => sum + c[k] * shares[i], 0);
           const deep = this.cut(x, z, fx, fz, joined);
           // The rim reaches a little under the ground around it, or thin gaps would show between them.
           const under = (k: number) => (k === 0 ? -0.02 : k === N ? 0.02 : 0);
           position.push(x + fx + under(col), heightAt(fx, fz) - (under(col) || under(row) ? 0.004 : 0), z + fz + under(row));
           uv.push((x + fx) / 6, (z + fz) / 6);
-          tone.setRGB(mix(tones, 0), mix(tones, 1), mix(tones, 2)).lerp(state === 2 ? MUD : DRY, Math.min(1, deep * 1.6 + this.spoil(fx, fz, joined) * 0.75));
+          tone.setRGB(mix(0), mix(1), mix(2)).lerp(state === 2 ? MUD : DRY, Math.min(1, deep * 1.6 + this.spoil(fx, fz, joined) * 0.75));
           const shade = 0.88 + noise((x + fx) * 3, (z + fz) * 3, 97) * 0.24;
           color.push(tone.r * shade, tone.g * shade, tone.b * shade);
-          kinds.push(mix(sorts, 0) * (1 - deep), mix(sorts, 1) * (1 - deep) + deep, mix(sorts, 2) * (1 - deep));
+          kinds.push(mix(3) * (1 - deep), mix(4) * (1 - deep) + deep, mix(5) * (1 - deep));
           // Edges use the ground as it is there, so neighbours meet without a seam.
           const e = 0.06;
           const slope = (ax: number, az: number, bx: number, bz: number) => (heightAt(bx, bz) - heightAt(ax, az)) / (bx - ax + bz - az);

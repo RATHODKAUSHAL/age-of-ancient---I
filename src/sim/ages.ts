@@ -22,7 +22,7 @@ export const VICTORY: Omit<Step, 'cost'> = { people: 60, happiness: 80, traded: 
 
 /** The age a building belongs to. All others can be built from the start. */
 export const FROM_AGE: Partial<Record<BuildingKind, Age>> = {
-  cottonField: 2, weaver: 2, shellCutter: 2, granary: 2, drain: 2, wall: 2, tower: 2,
+  cottonField: 2, weaver: 2, shellCutter: 2, granary: 2, reservoir: 2, drain: 2, wall: 2, tower: 2, palace: 2, armoury: 2, dairy: 2,
   beadMaker: 3, coppersmith: 3, sealCutter: 3, temple: 3, windmill: 3,
   greatBath: 4,
 };
@@ -69,14 +69,16 @@ export const DIFFICULTIES: Record<Difficulty, {
   peace: number;
   /** Below this happiness people pack up and go. 0 means never. */
   leaveBelow: number;
+  /** How easily people fall ill and die of it. */
+  sickness: number;
   /** Trade needed for an age, compared to normal, and what requests pay. */
   trade: number;
   reward: number;
   extra: Cost;
 }> = {
-  easy: { name: 'Easy', about: 'Fewer raiders, more to begin with, and nobody ever leaves. You cannot lose.', raiders: 0.6, peace: 1.4, leaveBelow: 0, trade: 0.7, reward: 1.15, extra: { food: 100, wood: 80, stone: 30 } },
-  normal: { name: 'Normal', about: 'Unhappy or hungry people pack up and go.', raiders: 1, peace: 1, leaveBelow: 20, trade: 1, reward: 1, extra: {} },
-  hard: { name: 'Hard', about: 'More raiders, poorer trade, and people who soon lose patience.', raiders: 1.4, peace: 0.8, leaveBelow: 35, trade: 1.4, reward: 0.85, extra: {} },
+  easy: { name: 'Easy', about: 'Fewer raiders, more to begin with, and nobody ever leaves. You cannot lose.', raiders: 0.6, peace: 1.4, leaveBelow: 0, sickness: 0.5, trade: 0.7, reward: 1.15, extra: { food: 100, wood: 80, stone: 30 } },
+  normal: { name: 'Normal', about: 'Unhappy or hungry people pack up and go.', raiders: 1, peace: 1, leaveBelow: 20, sickness: 1, trade: 1, reward: 1, extra: {} },
+  hard: { name: 'Hard', about: 'More raiders, poorer trade, and people who soon lose patience.', raiders: 1.4, peace: 0.8, leaveBelow: 35, sickness: 1.4, trade: 1.4, reward: 0.85, extra: {} },
 };
 /** People put up with a bad time for `patience` seconds. Then one goes every `every` seconds. */
 export const LEAVING = { patience: 45, every: 20 };

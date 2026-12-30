@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { hourOf, rainAt, type Season, seasonAt } from '../sim/climate';
 import type { CameraRig } from './CameraRig';
+import { Dome } from './Dome';
 
 const DROPS = 1500;
 /** Rain falls in a box of this height around the view. */
@@ -25,17 +26,18 @@ const SEASONS: Record<Season, Mood> = {
 };
 const RAIN = mood('#c9d6de', 0.85, '#b7c8d2', 1.5, 0.5, '#93a3aa');
 const DUSK = new THREE.Color('#ff9a55');
-const MOON = new THREE.Color('#a9c2ff');
-const NIGHT_SKY = new THREE.Color('#7f98d6');
+const MOON = new THREE.Color('#c3cdea');
+const NIGHT_SKY = new THREE.Color('#8d9ac0');
 const NIGHT_AIR = new THREE.Color('#1c2740');
 const GROUND_DAY = new THREE.Color('#8a7350');
-const GROUND_NIGHT = new THREE.Color('#3b3f52');
+const GROUND_NIGHT = new THREE.Color('#4a4640');
 
 /** Sun, moon, haze and rain. Everything follows from the clock of the world, so a loaded village has its weather back. */
 export class Sky {
   readonly group = new THREE.Group();
   readonly sun = new THREE.DirectionalLight('#fff0d4', 2.6);
   readonly fog = new THREE.Fog('#e8dcc0', 400, 900);
+  private dome = new Dome();
   private hemisphere = new THREE.HemisphereLight('#dfeaf2', '#8a7350', 1.5);
   private rain: THREE.LineSegments<THREE.InstancedBufferGeometry | THREE.BufferGeometry, THREE.ShaderMaterial>;
   private now = { ...mood('#fff0d4', 2.6, '#dfeaf2', 1.5, 0, '#e8dcc0') };
@@ -96,7 +98,7 @@ export class Sky {
     this.rain.frustumCulled = false;
     this.rain.visible = false;
     this.rain.renderOrder = 3;
-    this.group.add(this.hemisphere, this.sun, this.sun.target, this.rain);
+    this.group.add(this.hemisphere, this.sun, this.sun.target, this.rain, this.dome.mesh);
   }
 
   private drops(): THREE.BufferGeometry {
@@ -166,13 +168,27 @@ export class Sky {
     const haze = Math.max(now.haze, this.weather && this.dayAndNight && seasonAt(seconds) === 'winter' ? low * 0.6 : 0);
     this.fog.near = zoomed - reach * 0.7;
     this.fog.far = zoomed + reach * (0.9 + (1 - haze) * 9);
+    this.dome.mesh.visible = !!rig.eye;
+    if (rig.eye) {
+      // Things end at a certain distance, and the haze hides that they do.
+      this.fog.far = rig.eye.far * 0.96;
+      this.fog.near = rig.eye.far * (0.42 - 0.3 * Math.min(1, haze + this.wet * 0.5));
+      const { uniforms: sky } = this.dome.mesh.material;
+      this.dome.mesh.position.copy(rig.camera.position);
+      sky.uAir.value.copy(this.fog.color);
+      sky.uLight.value.copy(this.sun.color).multiplyScalar(day > 0 ? 0.35 + day * 0.65 : 0.7);
+      sky.uSun.value.copy(this.offset).setY(day > 0 ? 6 + Math.max(0, height) * 64 : 40).normalize();
+      sky.uNight.value = this.night;
+      sky.uWet.value = this.wet;
+      sky.uTime.value = (sky.uTime.value + moving) % 10000;
+    }
 
     this.rain.visible = this.wet > 0.02;
     const { uniforms } = this.rain.material;
     uniforms.uTime.value = (uniforms.uTime.value + moving) % 1000;
     uniforms.uAmount.value = this.wet;
     uniforms.uMiddle.value.copy(rig.target);
-    uniforms.uSize.value = Math.min(110, reach * 3.4 + 6);
+    uniforms.uSize.value = rig.eye ? 26 : Math.min(110, reach * 3.4 + 6);
     uniforms.uColor.value.set('#dcecf4').multiplyScalar(1 - this.night * 0.5);
     this.follow(rig);
   }
@@ -187,11 +203,12 @@ export class Sky {
       shadow.far = 190;
       shadow.updateProjectionMatrix();
     }
-    this.sun.target.position.set(Math.round(rig.target.x), 0, Math.round(rig.target.z));
+    this.sun.target.position.set(Math.round(rig.focus.x), 0, Math.round(rig.focus.z));
     this.sun.position.copy(this.sun.target.position).add(this.offset);
   }
 
   dispose() {
+    this.dome.dispose();
     this.sun.dispose();
   }
 }

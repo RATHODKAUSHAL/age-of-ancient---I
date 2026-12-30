@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { SITE_IDS, type SiteId } from '../sim/sites';
 import { at, LAND, MAP_HEIGHT, MAP_WIDTH, RIVERS } from '../story/mapShapes';
 import { OTHER_SITES, ROUTES, SITES } from '../story/sites';
-import type { Place } from '../storage';
+import type { Place, VillageNote } from '../storage';
 import { iconUrl } from './icons';
 import type { Resource } from '../sim/defs';
 
@@ -27,7 +27,7 @@ const AREA: [number, number][] = [
   [61.8, 25.3], [63.5, 26.4], [66, 27], [67, 29.6], [69.2, 30.8], [70.6, 32.6], [73.4, 33.2], [75.4, 32.4], [77.2, 30.6], [77.8, 28.8],
   [76, 28.2], [73.6, 27.8], [71.4, 26.4], [70.6, 24.8], [72.4, 24], [73.2, 22.4], [72.8, 21.2], [71.4, 20.7], [69, 21.8], [68.6, 23.2], [67, 24.4], [66.4, 25.2], [64, 25],
 ];
-const SEAS: [string, number, number, number][] = [['Arabian Sea', 64.4, 20.6, 0], ['Bay of Bengal', 88.2, 15, 0], ['Persian Gulf', 51.4, 27.3, 38]];
+const SEAS: [string, number, number, number][] = [['Arabian Sea', 65.6, 22.2, 0], ['Bay of Bengal', 88.2, 15, 0], ['Persian Gulf', 51.4, 27.3, 38]];
 
 /** Always the same "random" numbers, so the map never changes. */
 const wobble = (n: number) => {
@@ -80,19 +80,22 @@ interface Box {
   w: number;
 }
 
-/** Which part of the map to show so that `view` lies in the part of the window that no panel covers. */
-function frame(view: MapView, width: number, height: number): Box {
+/** Which part of the map to show so that `view` lies in the part of the window that no panel covers. It leans towards the chosen place. */
+function frame(view: MapView, chosen: Place, width: number, height: number): Box {
   const wide = width > 1000;
-  const [left, right] = wide ? (view === 'villages' ? [300, 400] : [20, 400]) : [0, 0];
+  const [left, right] = wide ? (view === 'villages' ? [362, 382] : [20, 400]) : [0, 0];
   const [lon0, lat0, lon1, lat1] = view === 'villages' ? [61.5, 35.2, 78.4, 20.2] : [44, 40.6, 80, 11];
   const [x0, y0] = at(lon0, lat0);
   const [x1, y1] = at(lon1, lat1);
   // Never more than there is of the map.
-  const scale = Math.min(Math.max((x1 - x0) / (width - left - right), (y1 - y0) / height), MAP_WIDTH / width, MAP_HEIGHT / height);
+  const all = Math.min(Math.max((x1 - x0) / (width - left - right), (y1 - y0) / height), MAP_WIDTH / width, MAP_HEIGHT / height);
+  const near = view === 'villages' && chosen !== 'valley' ? at(SITES[chosen].lon, SITES[chosen].lat) : null;
+  const scale = near ? all * 0.9 : all;
+  const [cx, cy] = near ? [(x0 + x1) * 0.42 + near[0] * 0.16, (y0 + y1) * 0.42 + near[1] * 0.16] : [(x0 + x1) / 2, (y0 + y1) / 2];
   const w = width * scale;
   const h = height * scale;
   const clamp = (v: number, most: number) => Math.max(0, Math.min(most, v));
-  return { x: clamp((x0 + x1) / 2 - (left + (width - left - right) / 2) * scale, MAP_WIDTH - w), y: clamp((y0 + y1) / 2 - h / 2, MAP_HEIGHT - h), w };
+  return { x: clamp(cx - (left + (width - left - right) / 2) * scale, MAP_WIDTH - w), y: clamp(cy - h / 2, MAP_HEIGHT - h), w };
 }
 
 /** Text and signs keep their size on the screen, whatever the zoom. */
@@ -105,14 +108,17 @@ interface Props {
   view: MapView;
   chosen: Place;
   /** Places with a village of the player. */
-  mine: Partial<Record<Place, unknown>>;
+  mine: Partial<Record<Place, VillageNote>>;
   route: string | null;
+  /** The place under the mouse, on the map or in a list beside it. */
+  hovered?: Place | null;
+  onHover?: (site: SiteId | null) => void;
   onSite: (site: SiteId) => void;
   onRoute: (id: string) => void;
 }
 
 /** My own drawing of the lands around the Arabian Sea. It shows no borders of today. */
-export function IndusMap({ view, chosen, mine, route, onSite, onRoute }: Props) {
+export function IndusMap({ view, chosen, mine, route, hovered, onHover, onSite, onRoute }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1, height: 1 });
   useLayoutEffect(() => {
@@ -124,25 +130,25 @@ export function IndusMap({ view, chosen, mine, route, onSite, onRoute }: Props) 
     return () => watch.disconnect();
   }, []);
 
-  const goal = useMemo(() => frame(view, size.width, size.height), [view, size]);
+  const goal = useMemo(() => frame(view, chosen, size.width, size.height), [view, chosen, size]);
   const [box, setBox] = useState(goal);
-  const shown = useRef({ box, view });
+  const shown = useRef({ box, view, chosen });
   useEffect(() => {
     const from = shown.current.box;
-    const travels = shown.current.view !== view && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const travels = (shown.current.view !== view || shown.current.chosen !== chosen) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     let handle = 0;
     const start = performance.now();
     const step = (now: number) => {
       const t = travels ? Math.min(1, Math.max(0, now - start) / 900) : 1;
       const e = t * t * (3 - 2 * t);
       const next = { x: from.x + (goal.x - from.x) * e, y: from.y + (goal.y - from.y) * e, w: from.w + (goal.w - from.w) * e };
-      shown.current = { box: next, view };
+      shown.current = { box: next, view, chosen };
       setBox(next);
       if (t < 1) handle = requestAnimationFrame(step);
     };
     step(start);
     return () => cancelAnimationFrame(handle);
-  }, [goal, view]);
+  }, [goal, view, chosen]);
 
   const land = useMemo(() => <Land />, []);
   const scale = box.w / size.width;
@@ -154,7 +160,7 @@ export function IndusMap({ view, chosen, mine, route, onSite, onRoute }: Props) 
         {SEAS.map(([name, lon, lat, turn]) => (
           <Sign key={name} lon={lon} lat={lat} scale={scale}><text className="sea-name" transform={`rotate(${turn})`} style={{ fontSize: turn ? 13 : undefined }}>{name}</text></Sign>
         ))}
-        <Sign lon={trade ? 76.9 : 79} lat={trade ? 19.4 : 23.6} scale={scale}><text className="land-name">India</text></Sign>
+        <Sign lon={trade ? 76.9 : 76.2} lat={trade ? 19.4 : 24.6} scale={scale}><text className="land-name">India</text></Sign>
         <Sign lon={trade ? 82.6 : 76.6} lat={trade ? 31.4 : 34.4} scale={scale}><text className="range-name" transform={`rotate(${trade ? 22 : 34})`}>Himalayas</text></Sign>
         <Sign lon={trade ? 71.2 : 70.7} lat={trade ? 25.5 : 27.5} scale={scale}><text className="desert-name">Thar</text></Sign>
         {trade ? (
@@ -195,11 +201,12 @@ export function IndusMap({ view, chosen, mine, route, onSite, onRoute }: Props) 
               const left = label === 'left';
               return (
                 <Sign key={id} lon={lon} lat={lat} scale={scale}>
-                  <g className={id === chosen ? 'site chosen' : 'site'} role="button" tabIndex={0} aria-pressed={id === chosen} aria-label={mine[id] ? `${name}, your village` : name} onClick={() => onSite(id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onSite(id)}>
+                  <g className={`site${id === chosen ? ' chosen' : ''}${id === hovered ? ' hovered' : ''}`} onPointerEnter={() => onHover?.(id)} onPointerLeave={() => onHover?.(null)} role="button" tabIndex={0} aria-pressed={id === chosen} aria-label={mine[id] ? `${name}, your village` : name} onClick={() => onSite(id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onSite(id)}>
                     <rect x={left ? -130 : -14} y="-15" width="144" height="30" fill="transparent" />
                     <circle className="ring" r="10.5" /><circle className="pin" r="5.5" />
                     {mine[id] !== undefined && <path className="flag" d="M0 -5V-24L13 -19L0 -14" />}
                     <text x={left ? -17 : 17} y="5.5" textAnchor={left ? 'end' : 'start'}>{name}</text>
+                    {mine[id] && <text className="yours" x={left ? -17 : 17} y="20" textAnchor={left ? 'end' : 'start'}>Your village</text>}
                   </g>
                 </Sign>
               );

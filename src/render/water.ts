@@ -60,7 +60,7 @@ export class Water {
   private bed: THREE.DataTexture;
   private shared: Record<string, THREE.IUniform>;
 
-  constructor(size: number, heights: Float32Array) {
+  constructor(size: number, heights: Float32Array, private cover: (shader: THREE.WebGLProgramParametersWithUniforms) => void) {
     const n = size + 1;
     this.bed = new THREE.DataTexture(Uint8Array.from(heights, (h) => Math.max(0, Math.min(255, (h + 1) * 127.5))), n, n, THREE.RedFormat);
     this.bed.unpackAlignment = 1;
@@ -127,6 +127,7 @@ export class Water {
           diffuseColor.a = cover;`)
         .replace('#include <normal_fragment_maps>', `
           normal = normalize((viewMatrix * vec4(-slant.x, 1.0, -slant.y, 0.0)).xyz);`);
+      this.cover(shader);
     };
     return m;
   }
@@ -153,7 +154,13 @@ export class Water {
 }
 
 /** Lotus leaves in the quiet water by the banks, and stones that break the surface. Both are only to look at. */
-export function riverLife(map: GameMap, heightAt: (x: number, z: number) => number): { afloat: THREE.InstancedMesh; stones: THREE.InstancedMesh } {
+export interface RiverPiece {
+  pads: THREE.InstancedMesh | null;
+  stones: THREE.InstancedMesh | null;
+}
+
+/** Makes a square piece of the river at a time. */
+export function riverLife(map: GameMap, heightAt: (x: number, z: number) => number, cover: (shader: THREE.WebGLProgramParametersWithUniforms) => void): (x: number, z: number, side: number) => RiverPiece {
   const { size, terrain, land } = map;
   const leaf = (x: number, z: number, r: number, turn: number, color: string) =>
     tint(new THREE.CircleGeometry(r, 11, 0.25, Math.PI * 2 - 0.5).rotateX(-Math.PI / 2).rotateY(turn).translate(x, 0.02, z), color);
@@ -161,31 +168,33 @@ export function riverLife(map: GameMap, heightAt: (x: number, z: number) => numb
   const leaves = mergeGeometries([leaf(0, 0, 0.17, 0, '#5d8a3e'), leaf(0.3, 0.12, 0.13, 2, '#73994a'), leaf(-0.12, 0.31, 0.15, 4, '#4f7a38'), leaf(0.2, -0.24, 0.1, 5, '#86a552')]);
   const pads = mergeGeometries([leaves, flower]);
   const boulder = new THREE.IcosahedronGeometry(0.3, 1).scale(1, 0.75, 0.85);
-  const spots: { pads: THREE.Matrix4[]; stones: THREE.Matrix4[] } = { pads: [], stones: [] };
+  const leafy = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const stony = new THREE.MeshLambertMaterial({ map: rock(34, 10), color: '#a39c8c', flatShading: true });
+  leafy.onBeforeCompile = stony.onBeforeCompile = cover;
   const put = (list: THREE.Matrix4[], x: number, y: number, z: number, s: number, turn: number) =>
     list.push(new THREE.Matrix4().makeRotationY(turn).scale(new THREE.Vector3(s, s, s)).setPosition(x, y, z));
-  for (let z = 1; z < size - 1; z++) {
-    for (let x = 1; x < size - 1; x++) {
-      const i = z * size + x;
-      if (terrain[i] !== Terrain.Water) continue;
-      const shore = [i - 1, i + 1, i - size, i + size].some((t) => terrain[t] !== Terrain.Water);
-      const patch = noise(x / 5, z / 5, 81);
-      const px = x + 0.2 + noise(x, z, 82) * 0.6;
-      const pz = z + 0.2 + noise(x, z, 83) * 0.6;
-      if (land.water === 'river' && shore && patch > 0.6 && noise(x, z, 84) < 0.6) put(spots.pads, px, 0, pz, 0.8 + noise(x, z, 85) * 0.5, noise(x, z, 86) * 6.3);
-      else if (shore && noise(x, z, 87) < 0.07) put(spots.stones, px, Math.max(-0.3, heightAt(px, pz) + 0.08), pz, 0.6 + noise(x, z, 88) * 0.8, noise(x, z, 89) * 6.3);
-    }
-  }
   const make = (geometry: THREE.BufferGeometry, material: THREE.Material, list: THREE.Matrix4[]) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, list.length));
-    mesh.count = list.length;
+    if (!list.length) return null;
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
     list.forEach((m, i) => mesh.setMatrixAt(i, m));
-    mesh.frustumCulled = false;
+    mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
     return mesh;
   };
-  return {
-    afloat: make(pads, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), spots.pads),
-    stones: make(boulder, new THREE.MeshLambertMaterial({ map: rock(34, 10), color: '#a39c8c', flatShading: true }), spots.stones),
+  return (x0, z0, side) => {
+    const spots: { pads: THREE.Matrix4[]; stones: THREE.Matrix4[] } = { pads: [], stones: [] };
+    for (let z = Math.max(1, z0); z < Math.min(size - 1, z0 + side); z++) {
+      for (let x = Math.max(1, x0); x < Math.min(size - 1, x0 + side); x++) {
+        const i = z * size + x;
+        if (terrain[i] !== Terrain.Water) continue;
+        if (terrain[i - 1] === Terrain.Water && terrain[i + 1] === Terrain.Water && terrain[i - size] === Terrain.Water && terrain[i + size] === Terrain.Water) continue;
+        const patch = noise(x / 5, z / 5, 81);
+        const px = x + 0.2 + noise(x, z, 82) * 0.6;
+        const pz = z + 0.2 + noise(x, z, 83) * 0.6;
+        if (land.water === 'river' && patch > 0.6 && noise(x, z, 84) < 0.6) put(spots.pads, px, 0, pz, 0.8 + noise(x, z, 85) * 0.5, noise(x, z, 86) * 6.3);
+        else if (noise(x, z, 87) < 0.07) put(spots.stones, px, Math.max(-0.3, heightAt(px, pz) + 0.08), pz, 0.6 + noise(x, z, 88) * 0.8, noise(x, z, 89) * 6.3);
+      }
+    }
+    return { pads: make(pads, leafy, spots.pads), stones: make(boulder, stony, spots.stones) };
   };
 }

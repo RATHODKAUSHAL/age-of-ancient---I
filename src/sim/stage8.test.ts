@@ -3,7 +3,7 @@ import { DAY, growthAt, hourOf, rainAt, seasonAt } from './climate';
 import { FLOOD, HERD, HOUSES, MARKET, NODES, YEAR } from './defs';
 import { FLOOD_REACH, generateMap, isWalkable, Terrain } from './map';
 import { LANDS, SITE_IDS } from './sites';
-import { build, findPlace, nearestNode, playerTurn, rich, run } from './testkit';
+import { asBefore, build, findPlace, nearestNode, playerTurn, rich, run } from './testkit';
 import { World, type WorldSave } from './world';
 
 const ids = (world: World, n = 99) => world.units.slice(0, n).map((u) => u.id);
@@ -29,11 +29,11 @@ describe('gold', () => {
   it('turns up in villages saved before there was gold, but never under a house or a person', () => {
     const world = new World(2600);
     run(world, 20);
-    const old = copy(world);
+    const old = asBefore(world, 216);
     for (const r of ['gold', 'fish', 'meat', 'milk'] as const) delete (old.stock as Partial<WorldSave['stock']>)[r];
     old.nodes = (old.nodes as { kind: string }[]).filter((n) => n.kind !== 'gold') as WorldSave['nodes'];
     const vein = nearestNode(world, 'gold');
-    Object.assign(old.units[0], { x: vein.x + 0.5, z: vein.z + 0.5, path: [] });
+    Object.assign(old.units[0], { x: vein.x - 234 + 0.5, z: vein.z - 234 + 0.5, path: [] });
     const loaded = World.load(old);
     const gold = [...loaded.nodes.values()].filter((n) => n.kind === 'gold');
     expect(gold.length).toBeGreaterThan(10);
@@ -283,7 +283,7 @@ describe('places', () => {
     expect(loaded.map.terrain).toEqual(world.map.terrain);
     for (const w of [world, loaded]) run(w, 40, () => playerTurn(w));
     expect(copy(loaded)).toEqual(copy(world));
-  }, 60_000);
+  }, 180_000);
 
   it('differ: a sea at the ports, two streams at Dholavira', () => {
     const land = (site: (typeof SITE_IDS)[number]) => generateMap(LANDS[site].seed, undefined, LANDS[site]);

@@ -186,7 +186,7 @@ describe('walls', () => {
       world.stock.food = 0; // Meals would blur the count.
       const total = () => world.stock.wood + world.stock.bricks + world.stock.clay + world.stock.copper;
       const before = total();
-      const spots = world.spotsAround({ x: 2, z: world.map.spawn.z }, 4, world.foeMap);
+      const spots = world.spotsAround({ x: 236, z: world.map.spawn.z }, 4, world.foeMap);
       for (const p of spots) world.raids.addRaider('bandit', p);
       run(world, 170);
       expect(world.raids.state.raiders).toHaveLength(0);

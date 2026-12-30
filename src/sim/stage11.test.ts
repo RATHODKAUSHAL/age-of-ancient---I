@@ -107,6 +107,8 @@ describe('boat landings', () => {
 
   it('are built by villagers, and leave the river as it was when torn down', () => {
     const w = ready(6);
+    // Other cities build too, and that would change the land.
+    w.rivals.cities = [];
     const land = w.map.blocked.slice();
     const water = w.waterMap.blocked.slice();
     w.issue({ type: 'build', unitIds: ids(w), kind: 'dock', ...landing(w)! });

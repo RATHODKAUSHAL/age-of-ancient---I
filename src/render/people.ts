@@ -3,10 +3,17 @@ import { type Blob, type Bone, join, onBone, sculpt, sides, type V3 } from './cr
 
 /**
  * The human body and what people wear, facing +z, 1.1 tall. The right hand is at -x.
- * Bones: 0 hips, 1 chest, 2 head, 3-4 right arm, 5-6 left arm, 7-8 right leg, 9-10 left leg,
- * 11 whatever the right hand holds, 12 whatever the left hand holds.
+ * Bones: 0 hips, 1 chest, 2 head, 3-4 right arm, 5-6 left arm, 7-8 right leg, 9-10 left leg, then those in `B`.
  */
-export const HAND: V3 = [-0.178, 0.445, 0.012];
+export const B = { hips: 0, chest: 1, head: 2, arm: [3, 5], leg: [7, 9], hand: [11, 12], held: [13, 14], fingers: [15, 16], tips: [17, 18], thumb: [19, 20], foot: [21, 22] } as const;
+/** The hollow of the right fist, where the handle of a tool lies. */
+export const HAND: V3 = [-0.16, 0.432, 0.01];
+const mirror = ([x, y, z]: V3): V3 => [-x, y, z];
+const WRIST: V3 = [-0.175, 0.478, 0.008];
+const KNUCKLES: V3 = [-0.177, 0.437, 0.008];
+const MIDDLE: V3 = [-0.173, 0.416, 0.008];
+const THUMB: V3 = [-0.173, 0.458, 0.024];
+const ANKLE: V3 = [-0.07, 0.058, -0.008];
 export const SKELETON: Bone[] = [
   { parent: -1, at: [0, 0.53, 0] },
   { parent: 0, at: [0, 0.62, 0] },
@@ -19,8 +26,12 @@ export const SKELETON: Bone[] = [
   { parent: 7, at: [-0.068, 0.275, 0] },
   { parent: 0, at: [0.062, 0.5, 0] },
   { parent: 9, at: [0.068, 0.275, 0] },
-  { parent: 4, at: HAND },
-  { parent: 6, at: [-HAND[0], HAND[1], HAND[2]] },
+  { parent: 4, at: WRIST }, { parent: 6, at: mirror(WRIST) },
+  { parent: 11, at: HAND }, { parent: 12, at: mirror(HAND) },
+  { parent: 11, at: KNUCKLES }, { parent: 12, at: mirror(KNUCKLES) },
+  { parent: 15, at: MIDDLE }, { parent: 16, at: mirror(MIDDLE) },
+  { parent: 11, at: THUMB }, { parent: 12, at: mirror(THUMB) },
+  { parent: 8, at: ANKLE }, { parent: 10, at: mirror(ANKLE) },
 ];
 const both = (make: (side: number, arm: number, leg: number) => Blob[]) => [make(-1, 3, 7), make(1, 5, 9)].flat();
 /** The face is painted on the front of the head; the rest of the skin takes a plain part of the picture. */
@@ -28,26 +39,38 @@ const faceUv = (p: THREE.Vector3) => [0.5 + p.x * 3.2, (p.y - 0.86) / 0.26] as c
 const bodyUv = (p: THREE.Vector3) => [0.03 + Math.abs(p.x + p.z) * 0.12, Math.min(0.95, Math.max(0.03, p.y * 0.85))] as const;
 const wrapUv = (across: number, up: number) => (p: THREE.Vector3) => [(Math.atan2(p.x, p.z) / (Math.PI * 2)) * across, p.y * up] as const;
 
-const limbs = (thick: number): Blob[] => both((s, arm, leg) => [
+/** Under a skirt only the ankles are made, so that no knee ever comes through the cloth. */
+const limbs = (thick: number, skirted = false): Blob[] => both((s, arm, leg) => [
   { bone: 1, a: [s * 0.118, 0.822, 0], ra: 0.044 * thick },
   { bone: arm, a: [s * 0.138, 0.81, 0], b: [s * 0.163, 0.65, 0], ra: 0.039 * thick, rb: 0.03 * thick },
   { bone: arm + 1, a: [s * 0.164, 0.62, 0.002], b: [s * 0.175, 0.485, 0.008], ra: 0.032 * thick, rb: 0.021 },
-  { bone: leg, a: [s * 0.062, 0.49, 0], b: [s * 0.067, 0.3, 0.004], ra: 0.062 * thick, rb: 0.043 },
-  { bone: leg + 1, a: [s * 0.068, 0.26, -0.006], b: [s * 0.07, 0.19, -0.014], ra: 0.041, rb: 0.038 },
-  { bone: leg + 1, a: [s * 0.07, 0.19, -0.012], b: [s * 0.07, 0.055, 0], ra: 0.035, rb: 0.023 },
+  ...(skirted ? [] : [
+    { bone: leg, a: [s * 0.062, 0.49, 0], b: [s * 0.067, 0.3, 0.004], ra: 0.062 * thick, rb: 0.043 },
+    { bone: leg + 1, a: [s * 0.068, 0.26, -0.006], b: [s * 0.07, 0.19, -0.014], ra: 0.041, rb: 0.038 },
+  ] satisfies Blob[]),
+  { bone: leg + 1, a: [s * 0.07, skirted ? 0.13 : 0.19, -0.012], b: [s * 0.07, 0.055, 0], ra: 0.035, rb: 0.023 },
 ]);
 /** Hands with a thumb and fingers, and feet with toes, in finer detail than the rest. */
 const handsAndFeet = () => [
-  sculpt(both((s, arm) => [
-    { bone: arm + 1, a: [s * 0.175, 0.49, 0.008], b: [s * 0.177, 0.465, 0.01], ra: 0.02, rb: 0.018 },
-    { bone: arm + 1, a: [s * 0.177, 0.447, 0.011], ra: 0.024, size: [0.62, 1, 1.05] },
-    ...[0, 1, 2, 3].map((i): Blob => ({ bone: arm + 1, a: [s * 0.177, 0.434, -0.008 + i * 0.0125], b: [s * (0.169 - i * 0.001), 0.397 - (i === 1 || i === 2 ? 0.007 : 0), -0.007 + i * 0.0125], ra: 0.0078, rb: 0.0066 })),
-    { bone: arm + 1, a: [s * 0.173, 0.456, 0.026], b: [s * 0.166, 0.424, 0.043], ra: 0.0095, rb: 0.0072 },
+  sculpt([-1, 1].flatMap((s, k): Blob[] => [
+    { bone: B.arm[k] + 1, a: [s * 0.175, 0.492, 0.008], b: [s * 0.1755, 0.482, 0.009], ra: 0.02, rb: 0.018 },
+    { bone: B.hand[k], a: [s * 0.1765, 0.472, 0.01], b: [s * 0.177, 0.464, 0.01], ra: 0.018 },
+    { bone: B.hand[k], a: [s * 0.178, 0.449, 0.011], ra: 0.024, size: [0.6, 1, 1.05] },
+    ...[0, 1, 2, 3].flatMap((i): Blob[] => {
+      const z = -0.0085 + i * 0.013;
+      const long = i === 1 || i === 2 ? 0.007 : 0;
+      return [
+        { bone: B.fingers[k], a: [s * 0.1775, 0.434, z], b: [s * 0.175, 0.418, z], ra: 0.0082, rb: 0.0078 },
+        { bone: B.tips[k], a: [s * 0.174, 0.413, z], b: [s * 0.169, 0.394 - long, z], ra: 0.0076, rb: 0.0066 },
+      ];
+    }),
+    { bone: B.thumb[k], a: [s * 0.172, 0.457, 0.026], b: [s * 0.163, 0.426, 0.04], ra: 0.0098, rb: 0.0074 },
   ]), { cell: 0.0105, soft: 0.008, uv: bodyUv }),
-  sculpt(both((s, _, leg) => [
-    { bone: leg + 1, a: [s * 0.07, 0.08, -0.004], b: [s * 0.071, 0.032, -0.012], ra: 0.026, rb: 0.028 },
-    { bone: leg + 1, a: [s * 0.071, 0.028, -0.018], b: [s * 0.077, 0.022, 0.055], ra: 0.027, rb: 0.023, size: [1, 0.85, 1] },
-    ...[0, 1, 2, 3].map((i): Blob => ({ bone: leg + 1, a: [s * (0.063 + i * 0.0125), 0.014, 0.076 - i * i * 0.0018], ra: i ? 0.0095 : 0.0125 })),
+  sculpt([-1, 1].flatMap((s, k): Blob[] => [
+    { bone: B.leg[k] + 1, a: [s * 0.07, 0.09, -0.004], b: [s * 0.0705, 0.066, -0.007], ra: 0.025, rb: 0.026 },
+    { bone: B.foot[k], a: [s * 0.071, 0.045, -0.01], b: [s * 0.071, 0.03, -0.016], ra: 0.027 },
+    { bone: B.foot[k], a: [s * 0.071, 0.028, -0.018], b: [s * 0.077, 0.022, 0.055], ra: 0.027, rb: 0.023, size: [1, 0.85, 1] },
+    ...[0, 1, 2, 3].map((i): Blob => ({ bone: B.foot[k], a: [s * (0.063 + i * 0.0125), 0.014, 0.076 - i * i * 0.0018], ra: i ? 0.0095 : 0.0125 })),
   ]), { cell: 0.0135, soft: 0.012, uv: bodyUv }),
 ];
 
@@ -83,22 +106,33 @@ export function woman(): THREE.BufferGeometry {
     { bone: 1, a: [0, 0.68, 0], ra: 0.066, size: [1.1, 1.2, 0.82] },
     { bone: 0, a: [0, 0.6, 0], b: [0, 0.54, 0], ra: 0.072, rb: 0.098, size: [1.15, 1, 0.88] },
     { bone: 1, a: [0, 0.83, -0.01], b: [0, 0.875, -0.012], ra: 0.046, rb: 0.033, size: [1.25, 1, 0.9] },
-    ...limbs(0.86),
+    ...limbs(0.86, true),
   ], { cell: 0.0245, soft: 0.034, uv: bodyUv }), ...handsAndFeet()]);
 }
 
 /** Fine pleats running down the cloth. */
 const pleats = (count: number, depth: number) => (p: THREE.Vector3) => Math.sin(Math.atan2(p.x, p.z) * count) * depth;
 
+/** Dust of the streets on the lower edge of a garment. */
+function dusty(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { position, color } = g.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+    const much = Math.min(1, Math.max(0, (0.3 - y) / 0.24)) * (0.6 + 0.4 * Math.sin(x * 60 + z * 47)) * 0.5;
+    color.setXYZ(i, color.getX(i) * (1 - much * 0.42), color.getY(i) * (1 - much * 0.56), color.getZ(i) * (1 - much * 0.72));
+  }
+  return g;
+}
+
 /** Unstitched cotton, wrapped around the hips and drawn between the legs. */
-export const dhoti = () => sculpt([
+export const dhoti = () => dusty(sculpt([
   { bone: 0, a: [0, 0.6, 0], b: [0, 0.55, 0], ra: 0.09, rb: 0.105, size: [1.12, 1, 0.88] },
   ...both((s, _, leg) => [
-    { bone: leg, a: [s * 0.06, 0.5, 0], b: [s * 0.074, 0.32, 0], ra: 0.088, rb: 0.08 },
-    { bone: leg + 1, a: [s * 0.075, 0.29, -0.004], b: [s * 0.077, 0.2, -0.008], ra: 0.076, rb: 0.062 },
+    { bone: leg, a: [s * 0.06, 0.5, 0], b: [s * 0.072, 0.275, 0.008], ra: 0.088, rb: 0.08 },
+    { bone: leg + 1, a: [s * 0.074, 0.275, 0], b: [s * 0.077, 0.2, -0.008], ra: 0.076, rb: 0.062 },
   ]),
   { bone: 0, a: [0, 0.56, 0.085], b: [0.01, 0.3, 0.1], ra: 0.028, rb: 0.038, size: [1.1, 1, 0.55] },
-], { cell: 0.0255, soft: 0.04, relief: pleats(22, 0.0055), uv: wrapUv(2, 2.2) });
+], { cell: 0.0255, soft: 0.04, relief: pleats(22, 0.0055), uv: wrapUv(2, 2.2) }));
 
 /** A long skirt. Its hem follows whichever leg steps forward. */
 export function skirt(): THREE.BufferGeometry {
@@ -114,10 +148,10 @@ export function skirt(): THREE.BufferGeometry {
     position.setXYZ(i, x * wave * 1.08, y, z * wave * (0.9 + wide * 0.1));
   }
   lathe.computeVertexNormals();
-  return onBone(lathe, 0, '#ffffff', (p) => {
+  return dusty(onBone(lathe, 0, '#ffffff', (p) => {
     const share = Math.min(0.62, Math.max(0, (0.54 - p.y) * 1.5)) * Math.min(1, Math.abs(p.x) * 16);
     return [0, p.x < 0 ? 7 : 9, share];
-  });
+  }));
 }
 
 export const blouse = () => sculpt([
@@ -230,7 +264,7 @@ export function armour(): THREE.BufferGeometry {
     ...[-1, 1].flatMap((s) => [
       onBone(new THREE.CylinderGeometry(0.036, 0.028, 0.075, sides(10), 1, true).translate(s * 0.172, 0.545, 0.005), s < 0 ? 4 : 6, '#5a3520'),
       onBone(new THREE.CylinderGeometry(0.043, 0.033, 0.13, sides(10), 1, true).translate(s * 0.07, 0.165, -0.008), s < 0 ? 8 : 10, '#5a3520'),
-      onBone(new THREE.BoxGeometry(0.058, 0.014, 0.135).translate(s * 0.074, 0.006, 0.025), s < 0 ? 8 : 10, '#3f2616'),
+      onBone(new THREE.BoxGeometry(0.058, 0.014, 0.135).translate(s * 0.074, 0.006, 0.025), s < 0 ? 21 : 22, '#3f2616'),
     ]),
   ]);
 }
@@ -244,6 +278,59 @@ export const turban = () => sculpt([
   }),
   { bone: 2, a: [0.03, 1.02, -0.09], b: [0.035, 0.9, -0.1], ra: 0.02, rb: 0.026, size: [1.2, 1, 0.5] },
 ], { cell: 0.018, soft: 0.02, relief: (p) => Math.sin((p.y + p.x * 0.35) * 240) * 0.004, uv: (p) => [p.x * 3, p.y * 6] });
+
+/** A cloak of the king, from the shoulders down the back. */
+export const cape = () => join([
+  sculpt([
+    ...[-1, 1].map((s): Blob => ({ bone: 1, a: [s * 0.09, 0.868, -0.012], ra: 0.058, size: [1.15, 0.6, 1.25] })),
+    { bone: 1, a: [0, 0.86, -0.06], ra: 0.06, size: [1.7, 0.75, 0.9] },
+    { bone: 1, a: [0, 0.84, -0.092], b: [0, 0.62, -0.118], ra: 0.09, rb: 0.105, size: [1.5, 1, 0.26] },
+    { bone: 0, a: [0, 0.6, -0.122], b: [0, 0.25, -0.17], ra: 0.105, rb: 0.13, size: [1.55, 1, 0.24] },
+  ], { cell: 0.0245, soft: 0.035, relief: (p) => Math.sin(p.x * 70) * 0.007 * Math.min(1, Math.max(0, (0.9 - p.y) * 2)), uv: (p) => [p.x * 3.2, p.y * 3.2] }),
+  // The clasp.
+  onBone(new THREE.TorusGeometry(0.066, 0.008, sides(5), sides(18)).rotateX(Math.PI / 2 + 0.5).translate(0, 0.848, 0.022), 1, '#e0a63a'),
+  onBone(new THREE.SphereGeometry(0.017, sides(10), sides(8)).translate(0, 0.815, 0.086), 1, '#c22f26'),
+]);
+
+/** The horned headdress of the figure on the famous seal from Mohenjo-daro, in gold, with a tall plume of leaves between the horns. */
+export function crown(): THREE.BufferGeometry {
+  const horn = (s: number) => new THREE.CatmullRomCurve3([[0.055, 1.066, 0.03], [0.118, 1.085, 0.022], [0.152, 1.15, 0.012], [0.128, 1.225, 0.004]].map(([x, y, z]) => new THREE.Vector3(x * s, y, z)));
+  const rings = sides(16);
+  const curve = (s: number) => {
+    const g = new THREE.TubeGeometry(horn(s), rings, 0.0165, sides(9));
+    const p = g.attributes.position;
+    const middle = new THREE.Vector3();
+    const per = sides(9) + 1;
+    // Thinner and thinner towards the end.
+    for (let i = 0; i < p.count; i++) {
+      const t = Math.floor(i / per) / rings;
+      horn(s).getPointAt(t, middle);
+      const k = 1 - t * 0.86;
+      p.setXYZ(i, middle.x + (p.getX(i) - middle.x) * k, middle.y + (p.getY(i) - middle.y) * k, middle.z + (p.getZ(i) - middle.z) * k);
+    }
+    return onBone(g, 2, '#e9b64c');
+  };
+  return join([
+    onBone(new THREE.CylinderGeometry(0.0905, 0.087, 0.04, sides(24), 1, true).scale(0.98, 1, 1.07).translate(0, 1.05, -0.012), 2, '#e3a93c'),
+    ring(0.0885, 0.0065, 1.07, 2, '#ffd98a', 0, -0.012, 1.07),
+    ring(0.0865, 0.0055, 1.031, 2, '#ffd98a', 0, -0.012, 1.07),
+    curve(1), curve(-1),
+    ...[-2, -1, 0, 1, 2].map((i) => onBone(new THREE.SphereGeometry(0.03, sides(10), sides(8)).scale(0.42, 1.75 - Math.abs(i) * 0.22, 0.2).translate(0, 0.05, 0).rotateZ(-i * 0.34).translate(0, 1.075, 0.055), 2, i % 2 ? '#d9963a' : '#f0c25a')),
+    onBone(new THREE.SphereGeometry(0.0145, sides(12), sides(8)).translate(0, 1.05, 0.084), 2, '#c22f26'),
+    ...[-1, 1].map((s) => onBone(new THREE.SphereGeometry(0.0095, sides(10), sides(8)).translate(s * 0.042, 1.05, 0.074), 2, '#2f8f95')),
+  ]);
+}
+
+/** A narrow band of gold with a red stone, like the ones found at Mohenjo-daro. For the family of the king. */
+export const diadem = () => join([
+  onBone(new THREE.CylinderGeometry(0.0885, 0.0875, 0.02, sides(24), 1, true).scale(0.98, 1, 1.07).translate(0, 1.03, -0.012), 2, '#e3a93c'),
+  onBone(new THREE.SphereGeometry(0.02, sides(12), sides(8)).scale(1, 1, 0.4).translate(0, 1.035, 0.083), 2, '#e9b64c'),
+  onBone(new THREE.SphereGeometry(0.0105, sides(10), sides(8)).translate(0, 1.035, 0.092), 2, '#c22f26'),
+  ring(0.074, 0.011, 0.845, 1, '#e3a93c', 0, 0.012, 0.95),
+]);
+
+/** Feathers in the turban of an old soldier. */
+export const plume = () => join([-1, 0, 1].map((i) => onBone(new THREE.SphereGeometry(0.03, sides(8), sides(8)).scale(0.42, 2.2 - Math.abs(i) * 0.4, 0.2).translate(0, 0.06, 0).rotateZ(-i * 0.36).translate(0, 1.075, 0.052), 2)));
 
 export const hood = () => sculpt([
   { bone: 2, a: [0, 1.028, -0.03], ra: 0.09 },

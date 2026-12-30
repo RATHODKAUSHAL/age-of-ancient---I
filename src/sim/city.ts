@@ -60,13 +60,13 @@ export class City {
       const all = this.needs.reduce((sum, n) => sum + n.weight, 0);
       const mood = (100 * this.needs.reduce((sum, n) => sum + n.weight * n.met, 0)) / all;
       // Nothing else matters to those who go hungry.
-      const goal = Math.min(100, (world.hungry ? mood * 0.4 : mood) + (world.progress.knows('festivals') ? 10 : 0));
+      const goal = Math.min(100, (world.hungry ? mood * 0.4 : mood) + (world.progress.knows('festivals') ? 10 : 0) + world.court.mood) - world.people.gloom;
       // Moods change slowly.
       const step = NEEDS.drift;
-      state.happiness += Math.max(-step, Math.min(step, goal - state.happiness));
+      state.happiness = Math.max(0, state.happiness + Math.max(-step, Math.min(step, goal - state.happiness)));
       this.runRequests();
     }
-    if (world.tick % (NEEDS.newcomer * TICKS_PER_SECOND) === 0) this.welcome();
+    if (world.tick % (NEEDS.newcomer * TICKS_PER_SECOND) === 0 || (world.court.law('openGates') && world.tick % (NEEDS.newcomer * TICKS_PER_SECOND) === 15 * TICKS_PER_SECOND)) this.welcome();
   }
 
   /** How many pots, and how many pieces of cloth, the village uses each time. */
@@ -88,16 +88,29 @@ export class City {
     }
   }
 
+  /** Whether a street, or one with a drain, runs past a home. */
+  beside(b: Building, drained: boolean): boolean {
+    for (let z = b.z - 2; z <= b.z + b.d + 1; z++) for (let x = b.x - 2; x <= b.x + b.w + 1; x++) if (this.world.streetAt(x, z) >= (drained ? 2 : 1)) return true;
+    return false;
+  }
+
+  /** How content the people of one home are, from 0 to 1. */
+  comfort(home: Building): number {
+    const own: Partial<Record<NeedName, boolean>> = { water: this.world.hasWater(home), streets: this.beside(home, false), drains: this.beside(home, true) };
+    let [sum, all] = [0, 0];
+    for (const { name, met, weight } of this.needs) {
+      sum += weight * (own[name] === undefined ? met : Number(own[name]));
+      all += weight;
+    }
+    return all ? sum / all : 1;
+  }
+
   private reckon(): Need[] {
     const { world, state } = this;
     const people = world.units.length;
     const all = [...world.buildings.values()].filter((b) => b.progress >= 1);
     const homes = all.filter((b) => b.kind === 'house');
     const share = (test: (b: Building) => boolean) => (homes.length ? homes.filter(test).length / homes.length : 1);
-    const beside = (b: Building, drained: boolean) => {
-      for (let z = b.z - 2; z <= b.z + b.d + 1; z++) for (let x = b.x - 2; x <= b.x + b.w + 1; x++) if (world.streetAt(x, z) >= (drained ? 2 : 1)) return true;
-      return false;
-    };
     const kinds = FOODS.filter((r) => world.stock[r] > 0).length;
     const met: Record<NeedName, () => number> = {
       water: () => share((b) => world.hasWater(b)),
@@ -105,8 +118,8 @@ export class City {
       // What lies ready for the next time counts too, so a full store helps at once.
       pots: () => (state.pots || world.stock.pottery >= this.share ? 1 : 0),
       cloth: () => (state.cloth || world.stock.cloth >= this.share ? 1 : 0),
-      streets: () => share((b) => beside(b, false)),
-      drains: () => share((b) => beside(b, true)),
+      streets: () => share((b) => this.beside(b, false)),
+      drains: () => share((b) => this.beside(b, true)),
       beauty: () => Math.min(1, (all.some((b) => b.kind === 'temple') ? 0.5 : 0) + (all.some((b) => b.kind === 'greatBath') ? 0.5 : 0) + all.filter((b) => b.kind === 'garden').length * 0.125),
     };
     return (Object.keys(NEEDS.from) as NeedName[]).filter((n) => people >= NEEDS.from[n]).map((name) => ({ name, met: met[name](), weight: NEEDS.weight[name] }));
@@ -115,7 +128,7 @@ export class City {
   /** Word of a happy town gets around. */
   private welcome(): void {
     const { world, state } = this;
-    if (state.happiness < NEEDS.famous || world.units.length < NEEDS.from.pots || world.units.length >= world.housing || world.hungry) return;
+    if (state.happiness < NEEDS.famous - (world.court.law('openGates') ? 12 : 0) || world.units.length < NEEDS.from.pots || world.units.length >= world.housing || world.hungry) return;
     const center = [...world.buildings.values()].find((b) => b.kind === 'center' && b.progress >= 1);
     if (!center) return;
     const spot = world.pickSpot({ x: center.x + center.w / 2, z: center.z + center.d }, center, false);
@@ -157,7 +170,7 @@ export class City {
     const round = (v: number) => (v < 12 ? Math.max(2, Math.round(v)) : Math.round(v / 5) * 5);
     const amount = round(value / MARKET.worth[want]);
     const pays = gives[Math.floor(rng() * gives.length)];
-    const worth = amount * MARKET.worth[want] * (REQUESTS.generous + Math.min(REQUESTS.friendMost, state.friends[who] * REQUESTS.friend)) * world.progress.rules.reward * (world.progress.knows('signs') ? 1.2 : 1);
+    const worth = amount * MARKET.worth[want] * (REQUESTS.generous + Math.min(REQUESTS.friendMost, state.friends[who] * REQUESTS.friend)) * world.progress.rules.reward * (world.progress.knows('signs') ? 1.2 : 1) * (world.court.has('duta') ? 1.1 : 1);
     state.requests.push({ id: n + 1, who, want, amount, reward: { [pays]: Math.max(1, Math.round(worth / MARKET.worth[pays])) }, until: world.tick + REQUESTS.patience * TICKS_PER_SECOND });
   }
 

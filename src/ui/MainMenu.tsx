@@ -6,19 +6,21 @@ import { CHAPTERS } from '../story/chapters';
 import { DEVELOPER } from '../story/developer';
 import { SOURCES, TOPICS } from '../story/indus';
 import { PHOTOS, TEXTURE_CREDITS } from '../story/photos';
-import { ICONS_PAGE } from './icons';
 import { CreditLine, Photo } from './Photo';
 import { ChapterText, ReadAloud } from './StoryPage';
-import { Rings } from './Rings';
 import { type Choices, LATER, type MenuPage, useHud, useHudFields } from './store';
 
 const PAGES: { id: MenuPage; title: string }[] = [
   { id: 'story', title: 'Story so far' },
+  { id: 'indus', title: 'History' },
   { id: 'settings', title: 'Settings' },
+];
+/** The parts of the settings. */
+const TABS: { id: MenuPage; title: string }[] = [
+  { id: 'settings', title: 'Game' },
+  { id: 'music', title: 'Sound and music' },
   { id: 'controls', title: 'Controls' },
-  { id: 'music', title: 'Music' },
-  { id: 'indus', title: 'The Indus civilisation' },
-  { id: 'developer', title: 'About the developer' },
+  { id: 'developer', title: 'About' },
 ];
 
 /** The book of pages. It opens over a running game, and over the start screen, where there is no game yet. */
@@ -37,18 +39,24 @@ export function MainMenu({ game, onRestart, onLeave }: { game: Game | null; onRe
   if (!page) return null;
   const close = () => (game ? game.closeMenu() : useHud.setState({ menu: null }));
   const choices = game ?? LATER;
+  const show = (id: MenuPage) => (game ? game.openMenu(id) : useHud.setState({ menu: id }));
+  const inSettings = TABS.some((t) => t.id === page);
   return (
     <div className="overlay">
       <div className="page book" role="dialog" aria-modal="true" aria-label="Menu">
         <nav aria-label="Menu">
           <button ref={resume} className="main" onClick={close}>{game ? 'Resume' : 'Back'} <kbd>Esc</kbd></button>
           {onLeave && <button onClick={onLeave}>Main menu</button>}
-          <Rings />
           {PAGES.filter((p) => game || p.id !== 'story').map((p) => (
-            <button key={p.id} aria-current={p.id === page ? 'page' : undefined} onClick={() => (game ? game.openMenu(p.id) : useHud.setState({ menu: p.id }))}>{p.title}</button>
+            <button key={p.id} aria-current={p.id === page || (p.id === 'settings' && inSettings) ? 'page' : undefined} onClick={() => show(p.id)}>{p.title}</button>
           ))}
         </nav>
         <div className="content" ref={body}>
+          {inSettings && (
+            <div className="topics settings-tabs" role="group" aria-label="Settings">
+              {TABS.map((t) => <button key={t.id} aria-pressed={t.id === page} onClick={() => show(t.id)}>{t.title}</button>)}
+            </div>
+          )}
           {page === 'story' && <Story />}
           {page === 'settings' && <Settings game={game} choices={choices} onRestart={onRestart} />}
           {page === 'controls' && <Controls />}
@@ -94,15 +102,11 @@ const GRAPHICS_NAMES: Record<Graphics, [string, string]> = {
 };
 
 function Settings({ game, choices, onRestart }: { game: Game | null; choices: Choices; onRestart?: () => void }) {
-  const { muted, volumes, raid, storyOn, showFps, saving, dayAndNight, weather, graphics } = useHudFields('muted', 'volumes', 'raid', 'storyOn', 'showFps', 'saving', 'dayAndNight', 'weather', 'graphics');
+  const { raid, storyOn, showFps, saving, dayAndNight, weather, graphics } = useHudFields('raid', 'storyOn', 'showFps', 'saving', 'dayAndNight', 'weather', 'graphics');
   const [asking, setAsking] = useState(false);
   return (
     <>
       <h1>Settings</h1>
-      <h2>Sound</h2>
-      <Switch on={!muted} onChange={() => choices.toggleSound()}>All sound <kbd>M</kbd></Switch>
-      <Volume value={volumes.effects} onChange={(v) => choices.setVolume('effects', v)}>Effects and nature</Volume>
-      <Volume value={volumes.music} onChange={(v) => choices.setVolume('music', v)}>Music</Volume>
       <h2>Graphics</h2>
       <div className="row" role="group" aria-label="Graphics">
         {GRAPHICS.map((g) => <button key={g} aria-pressed={graphics === g} onClick={() => choices.setGraphics(g)}>{GRAPHICS_NAMES[g][0]}</button>)}
@@ -124,6 +128,8 @@ function Settings({ game, choices, onRestart }: { game: Game | null; choices: Ch
           <p className={saving === 'failed' ? 'short' : ''}>
             {{ on: 'It is saved in this browser every few seconds. Other villages keep their own place.', failed: 'Saving failed: browser storage is full or off.', off: 'Test map: not saved.' }[saving]}
           </p>
+          <div className="row"><button onClick={() => game.download()}>Save to a file</button></div>
+          <p>You can load the file under “My villages” in the main menu, also on another computer.</p>
           {saving !== 'off' && onRestart && (asking ? (
             <div className="row">
               <span>Give up this village?</span>
@@ -149,25 +155,55 @@ const KEYS: [string[], string][] = [
   [['G'], 'All soldiers'],
   [['.'], 'Next villager with nothing to do'],
   [['X'], 'Stop'],
-  [['1', '6'], 'Open a group of buildings. With a group open, choose a building from it.'],
+  [['B'], 'Open or close the buildings'],
+  [['1', '7'], 'Open a group of buildings. With a group open, choose a building from it.'],
   [['T'], 'Make a villager in the main building. Click the building itself, or an army house, to see everyone it can train.'],
   [['U'], 'Rebuild the chosen house'],
+  [['R'], 'Auto mode on or off: the village runs itself. You can still give orders.'],
+  [['F'], 'Chosen soldiers hold their place'],
+  [['P'], 'Chosen soldiers walk to and fro: then click where to'],
   [['H'], 'Back to the village'],
+  [['Z'], 'Small map: the land around, or all of it'],
+  [['V'], 'Show water, happiness, streets or flood risk on the ground'],
+  [['O'], 'Court: the royal family, the officers and the palace'],
+  [['Y'], 'Rule: taxes, laws, feasts and quarters'],
+  [['J'], 'People: what they want and where they work'],
+  [['I'], 'Economy: goods and trade'],
+  [['N'], 'Other cities'],
+  [['K'], 'What your people learned'],
+  [['L'], 'All messages'],
   [['Space'], 'Pause'],
   [['M'], 'Sound on or off'],
   [['C'], 'Ages and learning'],
+  [['Q'], 'Play as the king, or go back above the village. A click on the king works too.'],
   [['Esc'], 'Cancel, or open this menu'],
+];
+const KING_KEYS: [string[], string][] = [
+  [['W', 'A', 'S', 'D'], 'Walk or ride. The mouse or the arrow keys turn the view.'],
+  [['Shift'], 'Run, or gallop'],
+  [['Left click', 'Space'], 'Strike or shoot. Hold it to go on.'],
+  [['Right click'], 'Hold up the shield. Not with the bow.'],
+  [['1', '4'], 'Sword, spear, bow or mace'],
+  [['R'], 'Mount or get off the horse, or call it'],
+  [['H'], 'Call the horse'],
+  [['F'], 'Soldiers follow the king, or stop following'],
+  [['E'], 'Manage a building, send people to work, take meat, or do a duty: see the line on the screen'],
+  [['Tab'], 'Free the mouse to build and give orders from the ground, and take it back'],
+  [['Wheel'], 'Move the view closer or further away'],
 ];
 
 function Controls() {
+  const row = ([keys, what]: [string[], string]) => <tr key={what}><th scope="row">{keys.map((k) => <kbd key={k}>{k}</kbd>)}</th><td>{what}</td></tr>;
   return (
     <>
       <h1>Controls</h1>
       <table>
         <tbody>
-          {KEYS.map(([keys, what]) => <tr key={what}><th scope="row">{keys.map((k) => <kbd key={k}>{k}</kbd>)}</th><td>{what}</td></tr>)}
+          {KEYS.map(row)}
         </tbody>
       </table>
+      <h2>As the king</h2>
+      <table><tbody>{KING_KEYS.map(row)}</tbody></table>
     </>
   );
 }
@@ -176,15 +212,17 @@ function MusicPage({ game }: { game: Choices }) {
   const { track, volumes, muted } = useHudFields('track', 'volumes', 'muted');
   return (
     <>
-      <h1>Music</h1>
+      <h1>Sound and music</h1>
+      <Switch on={!muted} onChange={() => game.toggleSound()}>All sound <kbd>M</kbd></Switch>
+      <Volume value={volumes.effects} onChange={(v) => game.setVolume('effects', v)}>Effects and nature</Volume>
+      <Volume value={volumes.music} onChange={(v) => game.setVolume('music', v)}>Music</Volume>
+      <h2>Tune</h2>
       <p>Clay flutes and rattles have been found in Indus cities, and pictures hint at drums and harps. The music uses these four sounds. The tunes are new and are made up as they play, because no Harappan melody has survived.</p>
       <div className="row" role="group" aria-label="Music">
         {(Object.keys(TRACKS) as TrackName[]).map((name) => (
           <button key={name} aria-pressed={track === name} onClick={() => game.setTrack(name)}>{TRACKS[name].name}</button>
         ))}
       </div>
-      <Volume value={volumes.music} onChange={(v) => game.setVolume('music', v)}>Volume</Volume>
-      {muted && <p className="short">All sound is off. <button className="small" onClick={() => game.toggleSound()}>Turn it on</button></p>}
     </>
   );
 }
@@ -223,12 +261,11 @@ function Indus({ onPage }: { onPage: () => void }) {
           <ul>
             {Object.entries(PHOTOS).map(([name, p]) => <li key={name}>{p.title}. <CreditLine credit={p} /></li>)}
           </ul>
-          <h2>Surfaces and symbols in the game</h2>
+          <h2>Surfaces in the game</h2>
           <p>The pictures below were made smaller and changed so that they repeat.</p>
           <ul>
             {TEXTURE_CREDITS.map((c) => <li key={c.page}>{c.title}. <CreditLine credit={c} /></li>)}
             <li>Coasts and rivers of the map: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>, public domain</li>
-            <li>Symbols: <a href={ICONS_PAGE} target="_blank" rel="noreferrer">Fluent Emoji</a> by Microsoft, MIT licence</li>
           </ul>
         </section>
       )}
@@ -240,12 +277,12 @@ function Developer() {
   const { name, about, links } = DEVELOPER;
   return (
     <>
-      <h1>About the developer</h1>
+      <h1>About</h1>
       {name && <h2>{name}</h2>}
       {about && <p>{about}</p>}
       {links.length > 0 && <ul>{links.map((l) => <li key={l.url}><a href={l.url} target="_blank" rel="noreferrer">{l.label}</a></li>)}</ul>}
       <h2>About this game</h2>
-      <p>Age of Ancients is a village-building game set in the Indus valley about 4,500 years ago. It runs in the browser and was made with TypeScript, React and Three.js. The models, sounds and music are created in code. Photographs come from Wikimedia Commons, surfaces from Poly Haven, coastlines from Natural Earth and most symbols from Fluent Emoji.</p>
+      <p>Age of Ancients is a village-building game set in the Indus valley about 4,500 years ago. It runs in the browser and was made with TypeScript, React and Three.js. The models, symbols, sounds and music are created in code. Photographs come from Wikimedia Commons, surfaces from Poly Haven, and coastlines from Natural Earth.</p>
     </>
   );
 }

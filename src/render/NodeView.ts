@@ -4,10 +4,11 @@ import { type NodeKind, NODES } from '../sim/defs';
 import type { ResourceNode } from '../sim/map';
 import type { World } from '../sim/world';
 import { DrawnWindow, type Window } from './CameraRig';
+import { makeRoom } from './patches';
 import type { Ground } from './scenery';
 import { photo } from './photoTextures';
 import { bushShapes, type PlantShape, treeShapes } from './plants';
-import { rock, tint } from './textures';
+import { cutWood, rock } from './textures';
 
 /** Only big shapes get the finer mesh: there are hundreds of trees on a map. */
 const blob = (r: number, x: number, y: number, z: number, squash = 1) =>
@@ -45,6 +46,64 @@ const SCALE: Record<NodeKind, readonly [number, number, number]> = {
 const FALL_SECONDS = 1.1;
 const LYING = Math.PI / 2 - 0.09;
 
+/** What an axe leaves: bark that spreads into roots, a sloping cut with the rings of the years, a splinter where it broke, and chips around it. */
+function stump(): THREE.BufferGeometry {
+  const position: number[] = [];
+  const uv: number[] = [];
+  const color: number[] = [];
+  const put = (p: readonly number[], u: number, v: number, shade: number) => {
+    position.push(p[0], p[1], p[2]);
+    uv.push(u, v);
+    color.push(shade, shade, shade);
+  };
+  const SIDES = 20;
+  const lines = [[-0.06, 1.75, 0.5], [0.02, 1.4, 0.72], [0.09, 1.06, 0.95], [0.22, 0.93, 1.05]];
+  const at = (i: number, row: number) => {
+    const a = (i / SIDES) * Math.PI * 2;
+    const [y, r] = lines[row];
+    // Five roots run out at the foot; higher up the trunk is only a little out of round.
+    const roots = Math.max(0, Math.sin(a * 5 + 0.7)) ** 2 * (row === 0 ? 0.95 : row === 1 ? 0.42 : row === 2 ? 0.12 : 0.04);
+    const wide = 0.125 * r * (0.9 + roots + Math.sin(a * 2 + 1) * 0.05);
+    const rim = row === 3 ? Math.cos(a - 0.6) * 0.035 + (i % SIDES === 3 ? 0.075 : i % SIDES === 4 ? 0.05 : 0) + (i % 3) * 0.006 : 0;
+    return [Math.cos(a) * wide, y + rim, Math.sin(a) * wide];
+  };
+  for (let i = 0; i < SIDES; i++) {
+    for (let row = 0; row < 3; row++) {
+      const corner = (k: number, r: number) => put(at(i + k, r), (((i % 5) + k) / 5) * 0.48 + 0.01, lines[r][0] * 2.4 + 0.2, lines[r][2]);
+      for (const [k, r] of [[0, row], [0, row + 1], [1, row], [1, row], [0, row + 1], [1, row + 1]]) corner(k, r);
+    }
+    // The cut, a little lower in the middle. The right half of the picture shows its rings.
+    const ring = (k: number) => {
+      const p = at(i + k, 3);
+      put(p, 0.75 + p[0] * 1.9, 0.5 + p[2] * 3.8, 1);
+    };
+    put([0.004, 0.2, 0], 0.75, 0.5, 0.95);
+    ring(1);
+    ring(0);
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4 + 0.5;
+    const r = 0.27 + (i % 4) * 0.07;
+    const s = 0.022 + (i % 3) * 0.011;
+    const [x, z] = [Math.cos(a) * r, Math.sin(a) * r];
+    const [c, d] = [Math.cos(a * 3) * s, Math.sin(a * 3) * s];
+    for (const [px, pz, h] of [[-c - d, -d + c, 0.012], [c - d, d + c, 0.03], [c + d, d - c, 0.014], [-c - d, -d + c, 0.012], [c + d, d - c, 0.014], [-c + d, -d - c, 0.026]]) put([x + px * 0.7, h, z + pz * 1.3], 0.72 + px, 0.6 + pz, 0.92 - (i % 3) * 0.12);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+interface Item {
+  node: ResourceNode;
+  look: string;
+  shapes: Float32Array;
+  stump: Float32Array | null;
+}
+
 /** Trees, bushes and rocks: one instanced mesh per shape. */
 export class NodeView {
   readonly group = new THREE.Group();
@@ -53,10 +112,14 @@ export class NodeView {
   /** By kind and variety. */
   private shapes = new Map<string, { mesh: THREE.InstancedMesh; leafy: boolean }[]>();
   private stumps: THREE.InstancedMesh;
-  /** Every node, with a matrix per shape. Only those in view are handed to the graphics card. */
-  private items = new Map<number, { node: ResourceNode; look: string; shapes: Float32Array; stump: Float32Array | null }>();
+  private built = 0;
+  /** Every node that was in view once, with a matrix per shape, sorted by square of land. Only those in view are handed to the graphics card. */
+  private items = new Map<number, Item>();
+  private plots = new Map<number, Item[]>();
   private drawn = new DrawnWindow();
   private stale = true;
+  private turn = -1;
+  private varieties = new Map<NodeKind, number>();
   /** How far each felled tree has tipped over, from 0 to 1. */
   private tipped = new Map<number, number>();
   private base = new THREE.Matrix4();
@@ -66,15 +129,12 @@ export class NodeView {
     private world: World,
     private ground: Ground,
   ) {
-    const { nodes } = world.map;
     for (const kind of KINDS) {
-      const all = nodes.filter((n) => n.kind === kind);
       const varieties = shapesOf(kind);
+      this.varieties.set(kind, varieties.length);
       varieties.forEach((shapes, v) => {
-        const mine = all.filter((n) => (n.id * 7 + n.x) % varieties.length === v);
-        const look = `${kind}${v}`;
-        this.shapes.set(look, shapes.map(({ geometry, material, leafy, shadow }) => {
-          const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, mine.length));
+        this.shapes.set(`${kind}${v}`, shapes.map(({ geometry, material, leafy, shadow }) => {
+          const mesh = new THREE.InstancedMesh(geometry, material, 64);
           mesh.castShadow = shadow !== 'none';
           if (shadow === 'only') {
             // The shadow is drawn before the picture, where nothing is left of it.
@@ -91,26 +151,35 @@ export class NodeView {
           this.group.add(mesh);
           return { mesh, leafy: !!leafy };
         }));
-        for (const node of mine) this.items.set(node.id, { node, look, shapes: new Float32Array(16 * shapes.length), stump: null });
       });
     }
-    this.stumps = new THREE.InstancedMesh(
-      mergeGeometries([
-        tint(new THREE.CylinderGeometry(0.12, 0.15, 0.2, 8).translate(0, 0.08, 0), '#6b4a30'),
-        tint(new THREE.CylinderGeometry(0.105, 0.105, 0.02, 8).translate(0, 0.185, 0), '#d9b583'),
-      ]),
-      new THREE.MeshLambertMaterial({ vertexColors: true }),
-      Math.max(1, nodes.filter((n) => n.kind === 'tree').length),
-    );
+    this.stumps = new THREE.InstancedMesh(stump(), new THREE.MeshLambertMaterial({ map: cutWood(), vertexColors: true }), 64);
+    this.stumps.castShadow = this.stumps.receiveShadow = true;
     this.stumps.frustumCulled = false;
     this.group.add(this.stumps);
-    for (const { node } of this.items.values()) {
+  }
+
+  /** The nodes of a square of land. The first time, their places are worked out. */
+  private plot(key: number, nodes: readonly ResourceNode[]): Item[] {
+    let list = this.plots.get(key);
+    if (list) return list;
+    list = nodes.map((node) => {
+      const look = `${node.kind}${(node.id * 7 + node.x) % this.varieties.get(node.kind)!}`;
+      const item: Item = { node, look, shapes: new Float32Array(16 * this.shapes.get(look)!.length), stump: null };
+      this.items.set(node.id, item);
       if (node.kind === 'tree' && node.fell <= 0) this.tipped.set(node.id, 1);
       this.place(node.id);
-    }
+      return item;
+    });
+    this.plots.set(key, list);
+    return list;
   }
 
   update(dt: number, window: Window) {
+    if (this.built !== this.world.buildings.size) {
+      this.built = this.world.buildings.size;
+      this.stale = true;
+    }
     for (const id of this.world.changedNodes) {
       const node = this.items.get(id)?.node;
       if (!node) continue;
@@ -126,23 +195,42 @@ export class NodeView {
       this.tipped.set(id, Math.min(1, t + dt / FALL_SECONDS));
       this.place(id);
     }
-    if (this.drawn.moved(window) || this.stale) this.fill();
+    // One plot outside the view each time, so that it is ready when the view moves on.
+    for (const [key, nodes] of this.world.plotsNear(window.x, window.z, window.r + 26)) {
+      if (this.plots.has(key)) continue;
+      const { stale } = this;
+      this.plot(key, nodes);
+      this.stale = stale;
+      break;
+    }
+    if (this.drawn.moved(window) || this.stale || this.turn !== this.world.fog.turn) this.fill();
   }
 
   /** Copies the nodes in view into the meshes. */
   private fill() {
-    this.stale = false;
+    const { fog } = this.world;
+    this.turn = fog.turn;
     const all = [this.stumps, ...[...this.shapes.values()].flat().map((s) => s.mesh)];
     for (const mesh of all) mesh.count = 0;
     // The nearest first, seen from the camera, so that what they hide need not be painted.
-    const near = [...this.items.values()].filter(({ node }) => this.drawn.holds(node.x, node.z));
-    near.sort((a, b) => b.node.z - b.node.x - (a.node.z - a.node.x));
-    for (const { look, shapes, stump } of near) {
+    const { x, z, r } = this.drawn.window;
+    const near: Item[] = [];
+    for (const [key, nodes] of this.world.plotsNear(x, z, r)) for (const item of this.plot(key, nodes)) if (this.drawn.holds(item.node.x, item.node.z) && fog.knows(item.node.x, item.node.z)) near.push(item);
+    this.stale = false;
+    const counts = new Map<string, number>();
+    for (const { look } of near) counts.set(look, (counts.get(look) ?? 0) + 1);
+    for (const [look, n] of counts) for (const { mesh } of this.shapes.get(look)!) makeRoom(mesh, n);
+    makeRoom(this.stumps, near.length);
+    if (this.drawn.window.look) near.sort((a, b) => Math.hypot(a.node.x - x, a.node.z - z) - Math.hypot(b.node.x - x, b.node.z - z));
+    else near.sort((a, b) => b.node.z - b.node.x - (a.node.z - a.node.x));
+    const covered = (n: ResourceNode) => n.amount <= 0 && [...this.world.buildings.values()].some((b) => n.x >= b.x && n.x < b.x + b.w && n.z >= b.z && n.z < b.z + b.d);
+    for (const { node, look, shapes, stump } of near) {
       this.shapes.get(look)!.forEach(({ mesh }, i) => {
         // The last cell of a matrix is 1, and 0 here for a shape that is gone.
         if (shapes[i * 16 + 15]) mesh.instanceMatrix.array.set(shapes.subarray(i * 16, i * 16 + 16), mesh.count++ * 16);
       });
-      if (stump) this.stumps.instanceMatrix.array.set(stump, this.stumps.count++ * 16);
+      // Whoever builds here digs out the old stump first.
+      if (stump && !covered(node)) this.stumps.instanceMatrix.array.set(stump, this.stumps.count++ * 16);
     }
     for (const mesh of all) {
       mesh.visible = mesh.count > 0;

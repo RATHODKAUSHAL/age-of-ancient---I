@@ -3,9 +3,8 @@ import type { Game } from '../Game';
 import { type Age, ageOf, AGES, DIFFICULTIES, FROM_AGE, HOUSE_AGE, LAST_AGE, TECH_LIST, type TechName, TECHS } from '../sim/ages';
 import { type BuildingKind, BUILDINGS, COPPER_TOOLS, type Cost, type HouseLevel, HOUSES, shortOf, YEAR } from '../sim/defs';
 import { AGE_PAGES, LOST, WON } from '../story/ages';
-import { Price } from './Hud';
-import { anyIconUrl } from './icons';
-import { Rings } from './Rings';
+import { Price } from './Price';
+import { learnIconUrl } from './icons';
 import { useHud, useHudFields } from './store';
 
 const newIn = (age: Age) => (Object.keys(FROM_AGE) as BuildingKind[]).filter((k) => ageOf(k) === age);
@@ -16,26 +15,18 @@ function useSteps() {
   const { people, happiness, traded, goal } = useHudFields('people', 'happiness', 'traded', 'goal');
   return [
     { name: 'People', tip: 'Build homes and make villagers.', have: people, need: goal.people, unit: '' },
-    { name: 'Happiness', tip: 'Click the face beside the village name to see what people want.', have: happiness, need: goal.happiness, unit: '%' },
+    { name: 'Happiness', tip: 'Open People to see what they want.', have: happiness, need: goal.happiness, unit: '%' },
     { name: 'Goods traded', tip: 'Sell at the market, barter with caravans and answer requests. Counted in gold.', have: traded, need: goal.traded, unit: '' },
   ];
 }
 
-/** In the badge: the age, and how close the next one is. */
-export function AgeButton() {
-  const { age, ripe, study, won, agesOpen } = useHudFields('age', 'ripe', 'study', 'won', 'agesOpen');
+/** The next age and how close it is, in percent. Nothing once the last one is reached. */
+export function useNextAge() {
+  const { age, ripe } = useHudFields('age', 'ripe');
   const steps = useSteps();
+  if (age >= LAST_AGE) return null;
   const far = steps.reduce((sum, s) => sum + Math.min(1, s.have / s.need), 0) / steps.length;
-  const ready = ripe && age < LAST_AGE;
-  return (
-    <button className={ready ? 'age-button ready' : 'age-button'} aria-expanded={agesOpen} title="Ages and learning" onClick={() => useHud.setState({ agesOpen: !agesOpen })}>
-      <img src={anyIconUrl(`learn-age${age}`)} alt="" />
-      <span>{ready ? `Become a ${AGES[(age + 1) as Age].name.toLowerCase()}!` : AGES[age].name}</span>
-      {study && <small>Learning {Math.floor(study.progress * 100)}%</small>}
-      <kbd>C</kbd>
-      {(won === null || age < LAST_AGE) && <i style={{ width: `${far * 100}%` }} />}
-    </button>
-  );
+  return { name: AGES[(age + 1) as Age].name, ready: ripe, far: Math.floor(far * 100) };
 }
 
 export function AgesWindow({ game }: { game: Game }) {
@@ -50,7 +41,7 @@ export function AgesWindow({ game }: { game: Game }) {
       <header><h2>Ages and learning</h2><button className="close" aria-label="Close" onClick={() => useHud.setState({ agesOpen: false })}>×</button></header>
       <ol className="age-line">
         {([1, 2, 3, 4] as Age[]).map((a) => (
-          <li key={a} className={a === age ? 'now' : a < age ? 'past' : ''} aria-current={a === age ? 'step' : undefined}><img src={anyIconUrl(`learn-age${a}`)} alt="" />{AGES[a].name}</li>
+          <li key={a} className={a === age ? 'now' : a < age ? 'past' : ''} aria-current={a === age ? 'step' : undefined}><img src={learnIconUrl(`age${a}`)} alt="" />{AGES[a].name}</li>
         ))}
       </ol>
       <div className="age-body">
@@ -110,7 +101,7 @@ function TechCard(props: { icon: string; name: string; about: string; cost: Cost
   const short = useHud((s) => shortOf(s.stock, cost).join());
   return (
     <button className={known ? 'tech known' : 'tech'} disabled={known || !!locked || busy || !!short} onClick={onClick}>
-      <img src={anyIconUrl(`learn-${icon}`)} alt="" />
+      <img src={learnIconUrl(icon)} alt="" />
       <span className="name">{name}</span>
       <small>{about}</small>
       {known ? <b>✓ Known</b> : progress !== null ? <b>{Math.floor(progress * 100)}%</b> : locked ? <b className="later">Needs: {locked}</b> : <span className="cost"><Price cost={cost} short={short} />{time && <small>{time} s</small>}</span>}
@@ -136,7 +127,7 @@ export function MomentPage({ game, onRestart, onLeave }: { game: Game; onRestart
         <ul className="brings">
           {newIn(age).map((k) => <li key={k}><img src={game.thumbnails[k]} alt="" />{BUILDINGS[k].name}</li>)}
           {house && <li><img src={game.thumbnails.house} alt="" />{HOUSES[house].name}</li>}
-          {TECH_LIST.filter(([, t]) => t.age === age).map(([k, t]) => <li key={k}><img src={anyIconUrl(`learn-${k}`)} alt="" />{t.name}</li>)}
+          {TECH_LIST.filter(([, t]) => t.age === age).map(([k, t]) => <li key={k}><img src={learnIconUrl(k)} alt="" />{t.name}</li>)}
         </ul>
         <p className="known"><b>What we know.</b> {page.known}</p>
         <div className="row"><button ref={button} className="main" onClick={() => game.closeMoment()}>Continue</button></div>
@@ -167,9 +158,8 @@ function Page({ title, age, children }: { title: string; age: Age; children: Rea
   return (
     <div className="overlay">
       <article className="page moment" role="dialog" aria-modal="true" aria-label={title}>
-        <img className="sign" src={anyIconUrl(`learn-age${age}`)} alt="" />
+        <img className="sign" src={learnIconUrl(`age${age}`)} alt="" />
         <h1>{title}</h1>
-        <Rings />
         {children}
       </article>
     </div>

@@ -17,6 +17,7 @@ export class Mountains {
 
   constructor(map: GameMap, ground: Ground) {
     const material = new THREE.MeshLambertMaterial({ map: photo('rock', 1) ?? rock(28, 16), vertexColors: true });
+    material.onBeforeCompile = ground.veil.cover;
     const chunks = new Map<string, { index: number[]; ids: Map<number, number>; points: [number, number][]; peaks: Set<Peak> }>();
     const wide = Math.ceil(map.size * FINE) + 1;
     const seen = new Set<number>();

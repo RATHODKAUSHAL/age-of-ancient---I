@@ -1,4 +1,5 @@
 import { ANIMALS, type AnimalKind, COPPER_TOOLS, FIGHTERS, HUNT_RATE, NEW_ANIMAL_EVERY, NEW_FISH_EVERY, PREDATORS } from './defs';
+import { KING_ID } from './king';
 import { isWalkable, tileAt } from './map';
 import { findPath, hasClearLine, type Point } from './pathfinding';
 import { createRng } from './rng';
@@ -27,10 +28,13 @@ export interface WildlifeState {
   arrivals: number;
   /** Missing in saves from before there was life in the river. */
   shoals?: number;
+  /** Herds beyond the valley that somebody came near to. */
+  woken?: number[];
 }
 
 const gap = (a: Point, b: Point) => Math.sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2);
 const ROAM = 5;
+const WAKE = 48;
 /** Hunters throw spears from here. */
 const THROW = 2.2;
 /** From the bank they reach further, with nets and long spears. */
@@ -46,11 +50,30 @@ export class Wildlife {
   readonly animals = new Map<number, Animal>();
   private arrivals = 0;
   private shoals = 0;
+  private woken = new Set<number>();
 
   constructor(private world: World) {}
 
   populate(): void {
-    for (const h of this.world.map.herds) this.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
+    for (const h of this.valley) this.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
+  }
+
+  /** The grazing grounds around the village. Those further away stay empty until somebody comes near. */
+  private get valley() {
+    return this.world.map.herds.slice(0, this.world.map.valleyHerds);
+  }
+
+  /** Animals of the wide country begin to live once people come near enough to see them. */
+  private wake(): void {
+    const { map, king } = this.world;
+    const units = king.stands ? [...this.world.units, king.state] : this.world.units;
+    for (let i = map.valleyHerds; i < map.herds.length; i++) {
+      const h = map.herds[i];
+      if (this.woken.has(i) || !units.some((u) => Math.abs(u.x - h.x) < WAKE && Math.abs(u.z - h.z) < WAKE)) continue;
+      this.woken.add(i);
+      const at = { x: h.x + 0.5, z: h.z + 0.5 };
+      if (isWalkable(ANIMALS[h.kind].swims ? this.world.waterMap : this.world.map, at.x, at.z)) this.add(h.kind, at);
+    }
   }
 
   add(kind: AnimalKind, at: Point): Animal {
@@ -66,11 +89,12 @@ export class Wildlife {
   }
 
   save(): WildlifeState {
-    return { animals: [...this.animals.values()], arrivals: this.arrivals, shoals: this.shoals };
+    return { animals: [...this.animals.values()], arrivals: this.arrivals, shoals: this.shoals, woken: [...this.woken] };
   }
 
   restore(state: WildlifeState): void {
     this.arrivals = state.arrivals;
+    this.woken = new Set(state.woken);
     for (const a of state.animals) {
       a.closest ??= Infinity;
       this.animals.set(a.id, a);
@@ -81,7 +105,7 @@ export class Wildlife {
       }
     }
     this.shoals = state.shoals ?? 0;
-    if (state.shoals === undefined) for (const h of this.world.map.herds) if (ANIMALS[h.kind].swims) this.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
+    if (state.shoals === undefined) for (const h of this.valley) if (ANIMALS[h.kind].swims) this.add(h.kind, { x: h.x + 0.5, z: h.z + 0.5 });
   }
 
   /** The ground a carcass covers, for villagers to stand around. */
@@ -101,6 +125,7 @@ export class Wildlife {
       else if (ANIMALS[a.kind].hunts && this.stalk(a)) continue;
       else if (!a.path.length && world.tick >= a.restUntil) this.roam(a);
     }
+    if (world.tick % TICKS_PER_SECOND === 0) this.wake();
     if (world.tick > 0 && world.tick % (NEW_ANIMAL_EVERY * TICKS_PER_SECOND) === 0) this.arrive(false);
     if (world.tick > 0 && world.tick % (NEW_FISH_EVERY * TICKS_PER_SECOND) === 0) this.arrive(true);
   }
@@ -219,8 +244,9 @@ export class Wildlife {
   private fightBack(a: Animal): void {
     const { world } = this;
     const def = ANIMALS[a.kind];
-    const u = world.getUnit(a.angry!);
-    if (!u || gap(a, u) > 9 || u.task.type !== 'hunt') {
+    const { king } = world;
+    const u = a.angry === KING_ID ? (king.stands ? king.state : undefined) : world.getUnit(a.angry!);
+    if (!u || gap(a, u) > (u.kind === 'king' ? 14 : 9) || (u.kind !== 'king' && u.task.type !== 'hunt')) {
       a.angry = null;
       return;
     }
@@ -228,7 +254,8 @@ export class Wildlife {
       world.follow(a, null);
       if (a.cooldown > 0) return;
       a.cooldown = Math.round(def.every * TICKS_PER_SECOND);
-      world.hurtUnit(u, def.damage);
+      if (u.kind === 'king') king.hurt(def.damage, a);
+      else world.hurtUnit(u, def.damage);
     } else if (a.swims) {
       if (a.path.length && (world.tick + a.id) % 10) return;
       a.pace = 1.1;
@@ -242,7 +269,7 @@ export class Wildlife {
   /** Now and then an animal wanders into an empty grazing ground. */
   private arrive(swims: boolean): void {
     const { world } = this;
-    const herds = world.map.herds.filter((h) => !!ANIMALS[h.kind].swims === swims);
+    const herds = this.valley.filter((h) => !!ANIMALS[h.kind].swims === swims);
     const count = swims ? this.shoals : this.arrivals;
     for (let i = 0; i < herds.length; i++) {
       const h = herds[(count + i) % herds.length];
@@ -285,6 +312,16 @@ export class Wildlife {
     return best;
   }
 
+  /** A blow from the king. Dangerous animals turn on him. */
+  wound(a: Animal, damage: number, by: number): void {
+    a.hp -= damage;
+    if (a.hp <= 0) {
+      a.dead = true;
+      a.angry = null;
+      this.world.follow(a, null);
+    } else if (ANIMALS[a.kind].damage) a.angry = by;
+  }
+
   /** Runs one hunter. True when it is busy hunting. */
   hunt(u: Unit): boolean {
     if (u.task.type !== 'hunt' || u.dropId !== null) return false;
@@ -311,7 +348,7 @@ export class Wildlife {
       }
       if (u.path.length || !world.atWork(u, Wildlife.footprint(a), false)) return true;
       u.focus = { x: a.x, z: a.z };
-      u.work += (HUNT_RATE * world.pace()) / TICKS_PER_SECOND;
+      u.work += (HUNT_RATE * world.pace(u)) / TICKS_PER_SECOND;
       if (u.work < 1) return true;
       u.work -= 1;
       world.load(u, catchOf(a.kind));

@@ -41,7 +41,7 @@ describe('building', () => {
     const b = build(world, world.units, kind);
     run(world, 60);
     expect(b.progress).toBe(1);
-    expect(isWalkable(world.map, b.x + 0.5, b.z + 0.5)).toBe(['canal', 'farm', 'garden', 'cottonField', 'road', 'drain', 'gate'].includes(kind));
+    expect(isWalkable(world.map, b.x + 0.5, b.z + 0.5)).toBe(['canal', 'farm', 'garden', 'cottonField', 'road', 'drain', 'gate', 'drillYard'].includes(kind));
   });
 
   it('refuses bad ground, overlaps and empty pockets', () => {
@@ -57,7 +57,8 @@ describe('building', () => {
     world.step();
     expect(world.buildings.size).toBe(count);
     expect(world.stock.wood).toBe(wood);
-    expect(world.placementProblem('farm', 10, 45)).toMatch(/river|way/);
+    world.fog.reveal({ x: 246, z: 281 }, 12);
+    expect(world.placementProblem('farm', 244, 279)).toMatch(/river|way/);
   });
 
   it('clears villagers off the plot, then builds', () => {
@@ -100,8 +101,9 @@ it('upgrades a house only when it has water', () => {
   const world = new World(5);
   rich(world);
   const place = { x: 0, z: 0 };
-  search: for (let z = 30; z < 70; z++) {
-    for (let x = 2; x < 20; x++) {
+  world.fog.reveal({ x: 245, z: 284 }, 60);
+  search: for (let z = 264; z < 304; z++) {
+    for (let x = 236; x < 254; x++) {
       if (!world.placementProblem('house', x, z) && !world.placementProblem('well', x + 4, z)) {
         Object.assign(place, { x, z });
         break search;

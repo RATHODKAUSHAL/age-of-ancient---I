@@ -1,13 +1,13 @@
 /** All balance numbers live here. Times are in seconds, rates in units per second. */
-export const RESOURCES = ['food', 'fish', 'meat', 'milk', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper', 'gold', 'cotton', 'cloth', 'beads', 'bangles', 'vessels', 'seals'] as const;
+export const RESOURCES = ['food', 'fish', 'meat', 'milk', 'dried', 'ghee', 'wood', 'stone', 'clay', 'bricks', 'pottery', 'copper', 'gold', 'cotton', 'cloth', 'beads', 'bangles', 'vessels', 'seals'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Stock = Record<Resource, number>;
 export type Cost = Partial<Stock>;
-/** What people eat. A price in food can be paid with any of these. Grain keeps, so meals start with the others. */
-export const FOODS = ['food', 'fish', 'meat', 'milk'] as const satisfies readonly Resource[];
+/** What people eat. A price in food can be paid with any of these. What keeps longest comes first, so meals start with the last. */
+export const FOODS = ['food', 'dried', 'ghee', 'fish', 'meat', 'milk'] as const satisfies readonly Resource[];
 export const isFood = (r: Resource) => (FOODS as readonly Resource[]).includes(r);
 export const RESOURCE_NAMES: Record<Resource, string> = {
-  food: 'grain and fruit', fish: 'fish', meat: 'meat', milk: 'milk', wood: 'wood', stone: 'stone', clay: 'clay', bricks: 'bricks', pottery: 'pottery', copper: 'copper', gold: 'gold',
+  food: 'grain and fruit', fish: 'fish', meat: 'meat', milk: 'milk', dried: 'dried fish and meat', ghee: 'ghee', wood: 'wood', stone: 'stone', clay: 'clay', bricks: 'bricks', pottery: 'pottery', copper: 'copper', gold: 'gold',
   cotton: 'cotton', cloth: 'cloth', beads: 'beads', bangles: 'shell bangles', vessels: 'copper pots', seals: 'seals',
 };
 /** Made by craftsmen. The list of goods shows them once there are some. */
@@ -71,7 +71,8 @@ export const NEW_FISH_EVERY = 20;
 
 export type BuildingKind = 'center' | 'bridge' | 'woodWall' | 'woodTower' | 'storehouse' | 'house' | 'farm' | 'garden' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
   | 'guardhouse' | 'tower' | 'wall' | 'gate' | 'market' | 'cattleShed' | 'temple' | 'windmill'
-  | 'cottonField' | 'weaver' | 'beadMaker' | 'shellCutter' | 'coppersmith' | 'sealCutter' | 'road' | 'drain' | 'canal' | 'dock';
+  | 'cottonField' | 'weaver' | 'beadMaker' | 'shellCutter' | 'coppersmith' | 'sealCutter' | 'road' | 'drain' | 'canal' | 'dock' | 'reservoir' | 'healer' | 'burialGround'
+  | 'dryingYard' | 'dairy' | 'palace' | 'camp' | 'drillYard' | 'armoury';
 export interface BuildingDef {
   name: string;
   w: number;
@@ -92,6 +93,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   house: { name: 'Small house', w: 3, d: 2, cost: { wood: 30, stone: 10 }, work: 12, about: 'Homes for 3. Can be rebuilt in mud brick, then as a courtyard house.' },
   farm: { name: 'Farm', w: 4, d: 4, cost: { wood: 20 }, work: 12, about: 'Gives 50 grain. One farmer ploughs with oxen, two sow. Needs moist ground: near the river or a canal. Flood soil makes it grow faster.' },
   canal: { name: 'Canal', w: 1, d: 1, cost: { wood: 1 }, work: 3, floodproof: true, about: 'Brings river water anywhere. Drag from the river to dry land: fields and homes within 4 steps get water. People can step across.' },
+  reservoir: { name: 'Reservoir', w: 6, d: 5, cost: { stone: 70, clay: 20 }, work: 55, strength: 500, floodproof: true, about: 'A stone-lined tank, as in Dholavira. It keeps rain and river water for the dry months: homes within 12 steps and fields within 6 have enough.' },
   garden: { name: 'Garden', w: 2, d: 2, cost: { wood: 10 }, work: 7, about: 'Flowers and fruit: 30 food, then it is planted again. Grows anywhere.' },
   cottonField: { name: 'Cotton field', w: 3, d: 3, cost: { wood: 15 }, work: 9, about: 'Gives 30 cotton for the weaver, then it is sown again. Needs moist ground: near the river or a canal.' },
   weaver: { name: 'Weaver', w: 3, d: 2, cost: { bricks: 15, wood: 30 }, work: 20, about: 'Up to 4 weavers turn 2 cotton into 1 cloth. Towns of 25 people and more want cloth.' },
@@ -101,19 +103,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   sealCutter: { name: 'Seal cutter', w: 2, d: 2, cost: { bricks: 20, wood: 15, copper: 5 }, work: 20, about: 'Carves seals. Each one makes a trade or a request pay a quarter more.' },
   road: { name: 'Street', w: 1, d: 1, cost: { bricks: 1 }, work: 1.5, floodproof: true, about: 'Everyone walks a third faster here. Drag to draw a line. Houses like to stand beside it.' },
   drain: { name: 'Street with drain', w: 1, d: 1, cost: { bricks: 2 }, work: 2.5, floodproof: true, about: 'A street with a covered drain, as in Mohenjo-daro. Keeps the town clean. Can replace a street.' },
+  dryingYard: { name: 'Drying yard', w: 3, d: 3, cost: { wood: 30 }, work: 14, about: 'Racks in the sun and salt from the river. Up to 3 people dry fish or meat, which then never spoils.' },
+  dairy: { name: 'Dairy', w: 3, d: 2, cost: { wood: 25, stone: 10 }, work: 16, about: 'Up to 2 people churn milk into butter and boil it down to ghee. It never spoils, and lamps burn it.' },
   storehouse: { name: 'Storehouse', w: 3, d: 3, cost: { wood: 60, stone: 10 }, work: 25, strength: 260, stores: RESOURCES, about: 'A second place to drop goods. Put it close to trees or rocks.' },
   brickyard: { name: 'Brickyard', w: 3, d: 3, cost: { wood: 40 }, work: 18, about: 'Up to 4 workers turn clay into bricks.' },
   kiln: { name: 'Potter\'s kiln', w: 3, d: 3, cost: { bricks: 20, wood: 30 }, work: 22, about: 'Up to 4 potters turn clay and firewood into pottery.' },
   tradingYard: { name: 'Trading yard', w: 4, d: 3, cost: { bricks: 25, wood: 50 }, work: 30, about: 'Caravans from distant lands come here to barter.' },
   dock: { name: 'Boat landing', w: 5, d: 3, cost: { wood: 70 }, work: 32, floodproof: true, about: 'Stands half in the water. Build fishing boats and trade ships here. Each worker sends out one fishing boat.' },
   well: { name: 'Well', w: 1, d: 1, cost: { stone: 15 }, work: 10, floodproof: true, about: 'Gives water to homes that are far from the river.' },
+  healer: { name: 'Healer\'s house', w: 3, d: 2, cost: { wood: 35, stone: 10 }, work: 18, about: 'Up to 2 healers go to whoever is ill and cure them with herbs. Clean water and drains keep people healthy in the first place.' },
+  burialGround: { name: 'Burial ground', w: 5, d: 4, cost: { wood: 10, stone: 15 }, work: 16, floodproof: true, about: 'The dead rest here with their pots, as at Harappa. With a place to say farewell, people grieve much less.' },
   granary: { name: 'Granary', w: 6, d: 5, cost: { bricks: 50, wood: 40 }, work: 50, stores: ['food'], floodproof: true, about: 'Baked brick, safe from floods. Takes in food. Your people eat a quarter less.' },
   greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, stone: 40, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
+  palace: { name: 'Palace', w: 9, d: 7, cost: { bricks: 90, wood: 80, stone: 40 }, work: 110, floodproof: true, strength: 1000, about: 'The house of the king and his family, on a high platform. Officers serve here. It grows room by room.' },
   market: { name: 'Market house', w: 4, d: 3, cost: { bricks: 20, wood: 40 }, work: 26, about: 'Sell your goods for gold, food or anything else, at any time. Villagers sent here keep selling for you.' },
   cattleShed: { name: 'Cattle shed', w: 4, d: 4, cost: { wood: 45, stone: 10 }, work: 22, about: 'Humped cattle live here. Up to 4 herders milk them, and the herd grows. One animal can be taken for meat.' },
   temple: { name: 'Temple', w: 5, d: 5, cost: { bricks: 80, wood: 60, gold: 20 }, work: 80, floodproof: true, strength: 500, about: 'A place to gather and give thanks. It lifts every heart: all villagers work a tenth faster.' },
   windmill: { name: 'Windmill', w: 2, d: 2, cost: { wood: 60, stone: 40, gold: 8 }, work: 35, floodproof: true, about: 'The wind lifts water. Fields within 12 steps grow a third faster.' },
   guardhouse: { name: 'Army house', w: 4, d: 3, cost: { food: 20, wood: 10 }, work: 20, floodproof: true, strength: 400, about: 'Trains soldiers, and is home to 10 of them.' },
+  camp: { name: 'Army camp', w: 10, d: 7, cost: { wood: 80, food: 30 }, work: 36, floodproof: true, strength: 400, about: 'Tents for 24 soldiers around an open ground. They live and train here, and march out by themselves when raiders come. New soldiers can be trained here too.' },
+  drillYard: { name: 'Training ground', w: 8, d: 6, cost: { wood: 40, stone: 10 }, work: 22, floodproof: true, strength: 200, about: 'Straw men, targets and room to fight in pairs. Soldiers from the camp learn more than twice as fast here.' },
+  armoury: { name: 'Armoury', w: 4, d: 3, cost: { bricks: 40, wood: 30, copper: 10 }, work: 30, floodproof: true, strength: 400, about: 'Better blades, shields and bows for the whole army are made here.' },
   tower: { name: 'Stone tower', w: 1, d: 1, cost: { stone: 25, wood: 10 }, work: 18, floodproof: true, strength: 320, about: 'Shoots arrows at raiders. Can replace a piece of wall.' },
   woodTower: { name: 'Wooden tower', w: 1, d: 1, cost: { wood: 30 }, work: 12, floodproof: true, strength: 160, about: 'Shoots arrows at raiders. Can replace a piece of wall.' },
   wall: { name: 'Stone wall', w: 1, d: 1, cost: { stone: 5 }, work: 4, floodproof: true, strength: 260, about: 'One block of wall. Click to add blocks one by one, or drag to draw a row.' },
@@ -121,16 +131,17 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   gate: { name: 'Gate', w: 1, d: 1, cost: { wood: 15 }, work: 8, floodproof: true, strength: 200, about: 'Your people and traders walk through. Raiders cannot.' },
 };
 export const BUILD_MENUS = {
-  homes: ['house', 'well', 'road', 'drain', 'center'],
-  food: ['farm', 'canal', 'garden', 'cattleShed', 'granary', 'windmill', 'cottonField'],
+  homes: ['house', 'well', 'healer', 'burialGround', 'center'],
+  food: ['farm', 'garden', 'cattleShed', 'granary', 'dryingYard', 'dairy', 'windmill', 'cottonField'],
   crafts: ['brickyard', 'kiln', 'storehouse', 'weaver', 'beadMaker', 'shellCutter', 'coppersmith', 'sealCutter'],
-  trade: ['market', 'tradingYard', 'dock', 'bridge'],
-  city: ['temple', 'greatBath'],
-  defence: ['guardhouse', 'woodWall', 'wall', 'woodTower', 'tower', 'gate'],
+  trade: ['market', 'tradingYard', 'dock'],
+  ways: ['road', 'drain', 'canal', 'reservoir', 'bridge'],
+  defence: ['guardhouse', 'camp', 'drillYard', 'armoury', 'woodWall', 'wall', 'woodTower', 'tower', 'gate'],
+  city: ['palace', 'temple', 'greatBath'],
 } satisfies Record<string, BuildingKind[]>;
 export type BuildMenuName = keyof typeof BUILD_MENUS;
 
-export const MENU_NAMES: Record<BuildMenuName, string> = { homes: 'Homes', food: 'Food', crafts: 'Crafts', trade: 'Trade', city: 'City', defence: 'Defence' };
+export const MENU_NAMES: Record<BuildMenuName, string> = { homes: 'Homes', food: 'Farming', crafts: 'Crafts', trade: 'Trade', ways: 'Roads and water', defence: 'Defence', city: 'Culture' };
 
 export type HouseLevel = 1 | 2 | 3 | 4;
 /** What it takes to reach each house level, and how many people live there. */
@@ -142,12 +153,14 @@ export const HOUSES: Record<HouseLevel, { name: string; homes: number; cost: Cos
 };
 export const COPPER_TOOLS = { cost: { copper: 40, wood: 40 } as Cost, bonus: 1.3 };
 export const VILLAGER = { cost: { food: 10 } as Cost, time: 0.8, queue: 20 };
-export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0, gold: 0, fish: 0, meat: 0, milk: 0, cotton: 0, cloth: 0, beads: 0, bangles: 0, vessels: 0, seals: 0 };
+export const START: Stock = { food: 120, wood: 120, stone: 30, clay: 0, bricks: 0, pottery: 0, copper: 0, gold: 0, fish: 0, meat: 0, milk: 0, dried: 0, ghee: 0, cotton: 0, cloth: 0, beads: 0, bangles: 0, vessels: 0, seals: 0 };
 
 /** People who can live in buildings other than houses. */
-export const HOMES: Partial<Record<BuildingKind, number>> = { center: 8, guardhouse: 10 };
+export const HOMES: Partial<Record<BuildingKind, number>> = { center: 8, guardhouse: 10, camp: 24 };
 export const isWall = (kind: BuildingKind) => kind === 'wall' || kind === 'woodWall';
 export const isStreet = (kind: BuildingKind) => kind === 'road' || kind === 'drain';
+/** Open ground that people walk across, though it is a building. */
+export const isYard = (kind: BuildingKind) => kind === 'drillYard';
 /** Part of the ground: nobody has to walk around it, and raiders leave it alone. */
 export const isLow = (kind: BuildingKind) => isStreet(kind) || kind === 'canal';
 /** Drawn as a line, one tile after the other. */
@@ -165,7 +178,10 @@ export const HARVEST_RATE = 1;
 export const FERTILE_BONUS = 1.6;
 export const WORKPLACE_SLOTS = 4;
 /** What workshops make. Time is for one worker and one batch. */
-export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; time: number; doing: string }>> = {
+export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; time: number; doing: string;
+  /** What else will do in place of the usual goods. */
+  or?: Cost;
+  slots?: number }>> = {
   brickyard: { uses: { clay: 2 }, makes: { bricks: 2 }, time: 3, doing: 'Making bricks' },
   kiln: { uses: { clay: 2, wood: 1 }, makes: { pottery: 1 }, time: 4, doing: 'Making pottery' },
   weaver: { uses: { cotton: 2 }, makes: { cloth: 1 }, time: 4, doing: 'Weaving cloth' },
@@ -173,6 +189,8 @@ export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; ti
   shellCutter: { uses: { stone: 1 }, makes: { bangles: 1 }, time: 6, doing: 'Cutting bangles' },
   coppersmith: { uses: { copper: 3, wood: 1 }, makes: { vessels: 1 }, time: 6, doing: 'Beating copper' },
   sealCutter: { uses: { stone: 1 }, makes: { seals: 1 }, time: 10, doing: 'Carving seals' },
+  dryingYard: { uses: { fish: 3 }, or: { meat: 3 }, makes: { dried: 3 }, time: 4, doing: 'Drying fish and meat', slots: 3 },
+  dairy: { uses: { milk: 4 }, makes: { ghee: 3 }, time: 5, doing: 'Making ghee', slots: 2 },
   // The time is for a herd of HERD.usual animals.
   cattleShed: { uses: {}, makes: { milk: 2 }, time: 5, doing: 'Milking' },
 };
@@ -180,7 +198,7 @@ export const RECIPES: Partial<Record<BuildingKind, { uses: Cost; makes: Cost; ti
 export const HERD = { first: 2, usual: 4, most: 6, calf: 40, meat: 30 };
 export const MARKET = {
   /** What one of each is worth in gold. */
-  worth: { food: 0.1, fish: 0.15, meat: 0.2, milk: 0.15, wood: 0.1, stone: 0.12, clay: 0.06, bricks: 0.2, pottery: 1, copper: 0.5, gold: 1, cotton: 0.15, cloth: 1.2, beads: 2, bangles: 1.5, vessels: 3, seals: 2.2 } as Stock,
+  worth: { food: 0.1, fish: 0.15, meat: 0.2, milk: 0.15, dried: 0.2, ghee: 0.45, wood: 0.1, stone: 0.12, clay: 0.06, bricks: 0.2, pottery: 1, copper: 0.5, gold: 1, cotton: 0.15, cloth: 1.2, beads: 2, bangles: 1.5, vessels: 3, seals: 2.2 } as Stock,
   /** The buyers keep this share. */
   fee: 0.15,
   /** Selling goods worth this much gold at once brings the price down by a tenth. It recovers with time. */
@@ -239,6 +257,9 @@ export const TRADERS: { name: string; offers: { give: Cost; get: Cost }[] }[] = 
 
 /** Fields and homes this close to a canal with water in it have enough of it. */
 export const CANAL_REACH = 4;
+
+/** Reservoirs. `reach` is for homes and `fields` for fields, in tiles; the rest is what fills or empties a tank in a second. */
+export const RESERVOIR = { reach: 12, fields: 6, bank: 12, rain: 0.02, stream: 0.006, flood: 0.03, sun: 0.0007, user: 0.0004 };
 
 export type BoatKind = 'fishing' | 'ship';
 /** `most` is for one landing. */
@@ -306,9 +327,9 @@ export const WATER_REACH = 10;
 
 export type GuardKind = 'swordsman' | 'spearman' | 'horseman' | 'archer' | 'slinger';
 export type RaiderKind = 'bandit' | 'bowman' | 'brute';
-export type FighterKind = 'villager' | GuardKind | RaiderKind;
+export type FighterKind = 'villager' | 'king' | GuardKind | RaiderKind;
 export interface FighterDef {
-  article: 'A' | 'An';
+  article: 'A' | 'An' | 'The';
   name: string;
   plural: string;
   hp: number;
@@ -330,6 +351,7 @@ export interface FighterDef {
 export const BONUS = 2;
 export const FIGHTERS: Record<FighterKind, FighterDef> = {
   villager: { article: 'A', name: 'Villager', plural: 'villagers', hp: 30, damage: 3, range: 1.2, every: 1.2, pace: 1, sight: 0, siege: 0 },
+  king: { article: 'The', name: 'King', plural: 'kings', hp: 220, damage: 16, range: 1.9, every: 0.5, pace: 1.15, sight: 0, siege: 0 },
   swordsman: { article: 'A', name: 'Swordsman', plural: 'swordsmen', hp: 60, damage: 8, range: 1.3, every: 1.1, strong: 'bandit', pace: 1.1, sight: 0, siege: 0, cost: { food: 10, wood: 10 }, time: 5 },
   horseman: { article: 'A', name: 'Horseman', plural: 'horsemen', hp: 95, damage: 10, range: 1.6, every: 1.2, strong: 'bowman', pace: 1.8, sight: 0, siege: 0, cost: { food: 20, wood: 20 }, time: 10 },
   spearman: { article: 'A', name: 'Spearman', plural: 'spearmen', hp: 70, damage: 8, range: 1.5, every: 1.2, strong: 'brute', pace: 1.05, sight: 0, siege: 0, cost: { food: 10, wood: 15 }, time: 6 },
@@ -339,6 +361,14 @@ export const FIGHTERS: Record<FighterKind, FighterDef> = {
   bowman: { article: 'A', name: 'Raider bowman', plural: 'raider bowmen', hp: 35, damage: 6, range: 6, every: 1.6, strong: 'spearman', pace: 1, sight: 8, siege: 0.4 },
   brute: { article: 'A', name: 'Brute', plural: 'brutes', hp: 110, damage: 10, range: 1.3, every: 1.5, strong: 'archer', pace: 0.8, sight: 3.5, siege: 2.5 },
 };
+export type KingWeapon = 'sword' | 'spear' | 'bow' | 'mace';
+/** What the king can fight with. `arc` is how far to each side a blow reaches, as an angle. */
+export const KING_WEAPONS: Record<KingWeapon, { name: string; about: string; damage: number; range: number; every: number; arc: number; sweeps?: boolean; shoots?: boolean }> = {
+  sword: { name: 'Sword', about: 'Quick, and strikes everyone in front', damage: 16, range: 1.9, every: 0.5, arc: 1.15, sweeps: true },
+  spear: { name: 'Spear', about: 'Long reach, good from the saddle', damage: 22, range: 2.9, every: 0.7, arc: 0.6 },
+  bow: { name: 'Bow', about: 'Strikes from far away', damage: 20, range: 17, every: 0.9, arc: 0.2, shoots: true },
+  mace: { name: 'Mace', about: 'Slow and very heavy', damage: 38, range: 1.8, every: 1, arc: 0.8 },
+};
 export const GUARD_KINDS: GuardKind[] = ['swordsman', 'spearman', 'horseman', 'archer', 'slinger'];
 export const GUARDS = { queue: 20 };
 export const TOWERS: Partial<Record<BuildingKind, { range: number; damage: number; every: number }>> = {
@@ -347,6 +377,8 @@ export const TOWERS: Partial<Record<BuildingKind, { range: number; damage: numbe
 };
 export const RAIDS = { first: 380, between: 190, warning: 30, stay: 125, loot: 25, lootTime: 4 };
 
+/** The simulation goes on in steps of this length. */
+export const TICKS_PER_SECOND = 20;
 /** One year, with the flood near its end. */
 export const YEAR = 240;
 export const FLOOD = { warning: 170, rise: 195, peak: 205, fall: 218, end: 230, damage: 50 };

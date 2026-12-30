@@ -56,10 +56,11 @@ describe('new goods', () => {
 
   it('shells need water nearby, and cotton moist ground', () => {
     const w = new World(2600, 2);
-    const far = { x: 5, z: 5 };
-    for (let x = 1; x < 60; x++) if (!w.placementProblem('house', x, 5)) { far.x = x; break; }
-    expect(w.placementProblem('shellCutter', far.x, 5)).toMatch(/water/);
-    expect(w.placementProblem('cottonField', far.x, 5)).toBeTruthy();
+    w.fog.start(true);
+    const far = { x: 239, z: 239 };
+    for (let x = 235; x < 294; x++) if (!w.placementProblem('house', x, 239)) { far.x = x; break; }
+    expect(w.placementProblem('shellCutter', far.x, 239)).toMatch(/water/);
+    expect(w.placementProblem('cottonField', far.x, 239)).toBeTruthy();
     expect(findPlace(w, 'shellCutter')).toBeTruthy();
   });
 });

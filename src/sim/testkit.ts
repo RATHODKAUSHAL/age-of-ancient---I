@@ -1,8 +1,8 @@
 /** Helpers shared by the tests. Not part of the game. */
 import { expect } from 'vitest';
 import { type BuildingKind, BUILDINGS, larder, type NodeKind } from './defs';
-import { isWalkable } from './map';
-import { type Building, type Unit, World } from './world';
+import { isWalkable, type ResourceNode } from './map';
+import { type Building, type Unit, World, type WorldSave } from './world';
 
 export function run(world: World, seconds: number, each?: () => void) {
   for (let i = 0; i < seconds * 20; i++) {
@@ -111,4 +111,27 @@ export function expectGreatBath(seed: number) {
     if (!done) playerTurn(world);
   });
   expect(done, JSON.stringify({ stock: world.stock, people: world.units.length })).toBeGreaterThan(300);
+}
+
+/** What a village looked like when the map was `size` tiles wide: every node was stored, and each place counted from another corner. */
+export function asBefore(world: World, size: number): WorldSave {
+  const by = (world.map.size - size) / 2;
+  const old = JSON.parse(JSON.stringify({ ...world.save(), nodes: [...world.nodes.values()] }, (key, v) => {
+    if (typeof v !== 'number') return v;
+    if (['x', 'z', 'prevX', 'prevZ'].includes(key)) return v - by;
+    if (key === 'spot' && v >= 0) return (Math.floor(v / world.map.size) - by) * size + (v % world.map.size) - by;
+    return v;
+  })) as WorldSave;
+  const inside = (p: { x: number; z: number }) => p.x >= 0 && p.z >= 0 && p.x < size && p.z < size;
+  // The numbers of nodes were others then.
+  old.nodes = (old.nodes as ResourceNode[]).filter(inside).map((n) => ({ ...n, id: n.id + 5000 }));
+  for (const u of old.units) if (u.task.type === 'gather') u.task.id += 5000;
+  old.wildlife!.animals = old.wildlife!.animals.filter((a) => inside(a.home));
+  delete old.wildlife!.woken;
+  old.peaks = old.peaks!.filter(inside);
+  if (size === 96) {
+    delete old.size;
+    delete old.peaks;
+  } else old.size = size;
+  return old;
 }

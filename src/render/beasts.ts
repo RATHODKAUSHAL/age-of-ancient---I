@@ -23,6 +23,8 @@ export interface Beast {
   reach: number;
   /** How far the neck goes down to graze or eat. */
   graze: number;
+  /** Two bones for the ears, after those of the legs. */
+  ears?: boolean;
 }
 
 interface Plan {
@@ -371,37 +373,50 @@ export function horse(): Beast {
   };
 }
 
-/** Humped cattle, the zebu of the seals: a dewlap under the neck, a hump over the shoulders and tall horns. */
-export function ox(coat = '#5d5048', horns = '#e8dcc2'): Beast {
+/** Humped cattle, the zebu of the seals: a dewlap under the neck, a hump over the shoulders and tall horns. White parts take the colour of each animal's coat. */
+export function ox(coat = '#ffffff', horns = '#c9b896'): Beast {
   const plan: Plan = {
     hips: [0.72, -0.34], middle: [0.72, 0], neck: [0.8, 0.32], head: [0.92, 0.6], tail: [0.82, -0.52], tail2: [0.5, -0.57],
-    front: [[0.11, 0.62, 0.26, 0.095], [0.115, 0.42, 0.24, 0.056], [0.115, 0.2, 0.26, 0.037], [0.115, 0.045, 0.26, 0.042]],
-    hind: [[0.115, 0.66, -0.36, 0.125], [0.13, 0.46, -0.28, 0.066], [0.125, 0.25, -0.41, 0.038], [0.125, 0.045, -0.37, 0.042]],
+    front: [[0.11, 0.62, 0.26, 0.1], [0.115, 0.42, 0.24, 0.056], [0.115, 0.2, 0.26, 0.037], [0.115, 0.045, 0.26, 0.042]],
+    hind: [[0.115, 0.66, -0.36, 0.13], [0.13, 0.46, -0.28, 0.068], [0.125, 0.25, -0.41, 0.038], [0.125, 0.045, -0.37, 0.042]],
     leg: coat, foot: '#211812', paw: [1.05, 1, 1.2],
   };
+  const bones = skeleton(plan);
+  for (const s of [-1, 1]) bones.push({ parent: 3, at: [s * 0.075, 0.965, 0.585] });
   return {
-    bones: skeleton(plan), height: 1.25, length: 0.95, step: 1.15, reach: 0.38, graze: 1.0,
+    bones, height: 1.25, length: 0.95, step: 1.15, reach: 0.38, graze: 1.0, ears: true,
     parts: [{
       map: fur(),
       geometry: join([
         sculpt([
-          { bone: 0, a: [0, 0.74, -0.36], ra: 0.17, color: coat },
-          { bone: 0, a: [0, 0.71, -0.28], b: [0, 0.69, 0], ra: 0.175, rb: 0.19, color: coat },
-          { bone: 1, a: [0, 0.69, 0], b: [0, 0.72, 0.26], ra: 0.19, rb: 0.17, color: coat },
-          { bone: 1, a: [0, 0.93, 0.2], b: [0, 0.86, 0.1], ra: 0.095, rb: 0.075, size: [0.75, 1, 1.05], color: '#463b35' },
+          { bone: 0, a: [0, 0.74, -0.36], ra: 0.165, color: coat },
+          { bone: 0, a: [0, 0.71, -0.28], b: [0, 0.68, 0], ra: 0.17, rb: 0.195, color: coat },
+          { bone: 1, a: [0, 0.68, 0], b: [0, 0.72, 0.26], ra: 0.195, rb: 0.165, color: coat },
+          // The bones of the hips and the shoulders show under the hide, and the backbone between them.
+          ...both((s): Blob[] => [
+            { bone: 0, a: [s * 0.1, 0.865, -0.3], b: [s * 0.075, 0.85, -0.45], ra: 0.042, rb: 0.035, color: coat },
+            { bone: 1, a: [s * 0.1, 0.8, 0.2], b: [s * 0.125, 0.62, 0.27], ra: 0.06, rb: 0.07, color: coat },
+          ]),
+          { bone: 0, a: [0, 0.895, -0.42], b: [0, 0.885, 0], ra: 0.026, color: coat },
+          { bone: 1, a: [0, 0.94, 0.2], b: [0, 0.86, 0.09], ra: 0.1, rb: 0.075, size: [0.72, 1.05, 1.05], color: coat },
           { bone: 2, a: [0, 0.78, 0.32], b: [0, 0.92, 0.56], ra: 0.13, rb: 0.085, size: [0.8, 1, 1], color: coat },
-          { bone: 2, a: [0, 0.6, 0.34], b: [0, 0.74, 0.52], ra: 0.07, rb: 0.045, size: [0.4, 1.35, 1], color: coat },
-          { bone: 4, a: [0, 0.84, -0.51], b: [0, 0.5, -0.57], ra: 0.026, rb: 0.018, color: coat },
-          { bone: 5, a: [0, 0.5, -0.57], b: [0, 0.32, -0.57], ra: 0.024, rb: 0.036, color: '#1b1411' },
+          { bone: 2, a: [0, 0.57, 0.33], b: [0, 0.74, 0.53], ra: 0.075, rb: 0.045, size: [0.34, 1.4, 1], color: coat },
+          { bone: 4, a: [0, 0.84, -0.51], b: [0, 0.5, -0.57], ra: 0.026, rb: 0.016, color: coat },
+          { bone: 5, a: [0, 0.5, -0.57], b: [0, 0.3, -0.57], ra: 0.022, rb: 0.04, color: '#1b1411' },
           ...legs(plan),
-        ], { cell: 0.036, soft: 0.06, uv: simple }),
+        ], { cell: 0.036, soft: 0.055, uv: simple }),
         sculpt([
           { bone: 3, a: [0, 0.97, 0.62], b: [0, 0.8, 0.82], ra: 0.08, rb: 0.052, size: [0.95, 1, 1], color: coat },
           { bone: 3, a: [0, 0.785, 0.835], ra: 0.052, size: [1.05, 0.85, 0.8], color: '#2a201c' },
-          ...both((s): Blob[] => [{ bone: 3, a: [s * 0.08, 0.96, 0.58], b: [s * 0.19, 0.9, 0.56], ra: 0.034, rb: 0.018, size: [1, 1, 0.6], color: coat }]),
+          // Long ears that hang a little: wide in the middle and pointed at the end.
+          ...both((s): Blob[] => [
+            { bone: s < 0 ? 18 : 19, a: [s * 0.075, 0.965, 0.585], b: [s * 0.15, 0.925, 0.565], ra: 0.024, rb: 0.042, size: [1, 1, 0.5], color: coat },
+            { bone: s < 0 ? 18 : 19, a: [s * 0.15, 0.925, 0.565], b: [s * 0.235, 0.87, 0.555], ra: 0.042, rb: 0.012, size: [1, 1, 0.5], color: coat },
+          ]),
         ], { cell: 0.021, soft: 0.03, uv: simple }),
+        ...[-1, 1].map((s) => ball('#0d0806', 0.011, s * 0.026, 0.8, 0.874, 3, [1, 0.8, 0.5])),
         ...eyes('#2c1a10', 0.013, 0.064, 0.925, 0.69),
-        ...[-1, 1].map((s) => horn([[s * 0.045, 1.02, 0.6], [s * 0.13, 1.12, 0.58], [s * 0.16, 1.27, 0.6], [s * 0.1, 1.4, 0.64]], 0.026, horns)),
+        ...[-1, 1].map((s) => horn([[s * 0.045, 1.02, 0.6], [s * 0.13, 1.12, 0.58], [s * 0.16, 1.27, 0.6], [s * 0.1, 1.4, 0.64]], 0.028, horns)),
       ]),
     }],
   };

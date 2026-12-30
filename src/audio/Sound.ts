@@ -2,7 +2,7 @@ import type { AnimalKind } from '../sim/defs';
 import { type Setting, readSetting, writeSetting } from '../storage';
 import { Music, TRACKS, TRACK_SETTING, type TrackName } from './Music';
 
-export type Effect = 'chop' | 'pick' | 'dig' | 'rustle' | 'hammer' | 'throw' | 'clash' | 'fall' | 'click' | 'place' | 'good' | 'bad' | 'info' | 'horn' | 'traders' | 'coins' | 'thunder';
+export type Effect = 'chop' | 'pick' | 'dig' | 'rustle' | 'hammer' | 'throw' | 'clash' | 'fall' | 'click' | 'place' | 'good' | 'bad' | 'info' | 'horn' | 'traders' | 'coins' | 'thunder' | 'drum' | 'clap' | 'splash' | 'fire';
 
 /** Where a sound comes from: -1 left to 1 right, and 0 far to 1 near. */
 export interface Place {
@@ -12,7 +12,7 @@ export interface Place {
 const HERE: Place = { pan: 0, near: 1 };
 const KEY: Setting = 'sound';
 /** Seconds that must pass before the same sound may play again, so a crowd does not turn into noise. */
-const GAP: Partial<Record<Effect, number>> = { chop: 0.09, pick: 0.09, dig: 0.12, rustle: 0.15, hammer: 0.09, throw: 0.1, clash: 0.08 };
+const GAP: Partial<Record<Effect, number>> = { chop: 0.09, pick: 0.09, dig: 0.12, rustle: 0.15, hammer: 0.09, throw: 0.1, clash: 0.08, drum: 0.1, clap: 0.12, splash: 0.2, fire: 0.18 };
 
 export type Channel = 'effects' | 'music';
 const DEFAULT_VOLUME: Record<Channel, number> = { effects: 0.8, music: 0.5 };
@@ -40,7 +40,8 @@ export class Sound {
   wake() {
     if (this.muted) return;
     if (this.context) {
-      if (this.context.state === 'suspended') void this.context.resume();
+      // It is refused when the sound is closed before the browser has let it start.
+      if (this.context.state === 'suspended') this.context.resume().catch(() => {});
       return;
     }
     const c = new AudioContext();
@@ -211,6 +212,21 @@ export class Sound {
       case 'thunder':
         this.burst('lowpass', 420, 0.5, 0.9, place, 0.5);
         this.burst('lowpass', 190, 2.6, 1.6, place, 0.7, 60);
+        break;
+      case 'drum':
+        this.tone('sine', 175 * wobble, 78, 0.22, 0.75, place);
+        this.burst('lowpass', 700, 0.05, 0.3, place);
+        break;
+      case 'clap':
+        this.burst('bandpass', 1500 * wobble, 0.05, 0.3, place);
+        break;
+      case 'splash':
+        this.burst('bandpass', 1300 * wobble, 0.35, 0.4, place, 0, 500);
+        break;
+      case 'fire':
+        // Crackling wood over a deep rush of flames.
+        this.burst('lowpass', 420, 0.45, 0.3, place);
+        for (let i = 0; i < 3; i++) this.burst('highpass', 2200 + Math.random() * 2000, 0.02, 0.4, place, Math.random() * 0.4);
         break;
       case 'traders':
         for (let i = 0; i < 7; i++) this.tone('sine', 1500 + (i % 3) * 420, 1480 + (i % 3) * 420, 0.3, 0.11, place, i * 0.12);

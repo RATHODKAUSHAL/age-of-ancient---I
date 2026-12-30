@@ -46,13 +46,13 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'Lay out a farm',
-    text: 'Open Food in the bar at the bottom, pick Farm and place it on the green plain by the water. One farmer ploughs with oxen, the others sow. Each harvest gives 50 grain. Later, dig a canal from the river and you can farm anywhere.',
+    text: 'Press Build at the bottom, open Farming, pick Farm and place it on the green plain by the water. One farmer ploughs with oxen, the others sow. Each harvest gives 50 grain. Later, dig a canal from the river and you can farm anywhere.',
     build: 'farm',
     done: ({ world }) => [...world.buildings.values()].some((b) => b.kind === 'farm'),
   },
   {
     title: 'Build a small house',
-    text: 'More people need more homes. Open Homes in the bar at the bottom. A house costs 30 wood and 10 stone. Right-click grey rocks to get stone.',
+    text: 'More people need more homes. Press Build at the bottom and open Homes. A house costs 30 wood and 10 stone. Right-click grey rocks to get stone.',
     build: 'house',
     // The village begins with two.
     done: ({ world }) => [...world.buildings.values()].filter((b) => b.kind === 'house' && b.progress >= 1).length > 2,
@@ -65,12 +65,12 @@ export const LESSONS: Lesson[] = [
   },
   {
     title: 'Look ahead',
-    text: 'With enough people, happiness and trade, your village becomes a town, then a city. Each age brings new buildings and things to learn. Click the bar under the village name, or press C.',
+    text: 'With enough people, happiness and trade, your village becomes a town, then a city. Each age brings new buildings and things to learn. Press Research at the bottom, or C.',
     done: (s) => s.agesOpen,
   },
   {
     title: 'You are ready',
-    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. The face beside your village name shows how happy people are; click it to see what they want. At a market house you sell goods for gold, and from a boat landing or trading yard you send ships and carts to partners far away. Rocks with yellow veins hold gold too. Your goals are listed here from now on.',
+    text: 'The river floods once a year: it harms huts on low ground but feeds the farms. Raiders come later, so build an army house and walls in time. The face beside your village name shows how happy people are; People at the bottom tells what they want. At a market house you sell goods for gold, and from a boat landing or trading yard you send ships and carts to partners far away. Rocks with yellow veins hold gold too. Other cities grow beyond the unknown land: follow the tracks to find them. Economy shows your goods, and Map the other cities. Your goals are listed here from now on.',
   },
 ];
 

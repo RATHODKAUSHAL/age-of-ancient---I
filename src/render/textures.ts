@@ -85,6 +85,44 @@ export const bark = () => paint(64, 128, (c) => {
   });
 });
 
+/** Left half: bark. Right half: a cut trunk with its rings and the cracks of drying. */
+export const cutWood = () => paint(256, 256, (c) => {
+  fill(c, '#6f5238');
+  scatter(c, 420, 51, (x, y, a, b) => {
+    c.fillStyle = a > 0.5 ? `rgb(36 22 13 / ${0.3 + b * 0.4})` : `rgb(170 134 98 / ${0.15 + b * 0.35})`;
+    c.fillRect(x, y, 1 + b * 3, 14 + a * 34);
+  });
+  c.save();
+  c.beginPath();
+  c.rect(128, 0, 128, 256);
+  c.clip();
+  c.fillStyle = '#b98f61';
+  c.fillRect(128, 0, 128, 256);
+  // Drawn twice as high as wide, like the half of the picture it fills.
+  c.translate(192, 128);
+  c.scale(1, 2);
+  for (let i = 0; i < 17; i++) {
+    const r = 64 - i * 3.7 - (i % 3) * 0.7;
+    c.fillStyle = i < 2 ? '#8b6440' : i % 2 ? '#a87c4e' : `hsl(${31 + (i % 3) * 2} 40% ${58 - i * 0.9}%)`;
+    c.beginPath();
+    for (let k = 0; k <= 40; k++) {
+      const a = (k / 40) * Math.PI * 2;
+      const out = Math.max(0.5, r * (1 + Math.sin(a * 3 + 1) * 0.035 + Math.sin(a * 7 + i * 0.4) * 0.012));
+      c.lineTo(Math.cos(a) * out + i * 0.25, Math.sin(a) * out);
+    }
+    c.fill();
+  }
+  c.strokeStyle = 'rgb(52 30 16 / 0.75)';
+  for (const [a, from, to] of [[0.5, 4, 46], [2.3, 8, 38], [3.9, 2, 52], [5.2, 14, 40], [1.4, 20, 44]]) {
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(Math.cos(a) * from, Math.sin(a) * from);
+    c.lineTo(Math.cos(a + 0.05) * (from + to) / 2, Math.sin(a + 0.05) * (from + to) / 2);
+    c.lineTo(Math.cos(a) * to, Math.sin(a) * to);
+    c.stroke();
+  }
+  c.restore();
+});
 export const leaves = () => paint(128, 128, (c) => {
   fill(c, '#8b9a4e');
   scatter(c, 520, 61, (x, y, a, b) => {
@@ -139,7 +177,8 @@ export const clods = () => paint(256, 256, (c) => {
 });
 
 /** A face, painted flat and laid on the front of the head. The left edge stays plain, for the rest of the body. */
-export const face = (who: 'man' | 'woman') => paint(256, 256, (c) => {
+const face = (c: Draw, who: 'man' | 'woman', look: number) => {
+  const [brow, lip, nose, cheek] = [[1, 1, 1, 1], [1.35, 1.25, 1.4, 0.7], [0.8, 0.85, 0.85, 1.9], [0.9, 0.75, 1.3, 1.2]][look];
   fill(c, '#f6ece4');
   scatter(c, 240, 91, (x, y, a, b) => {
     c.fillStyle = a > 0.5 ? `rgb(255 255 255 / ${b * 0.16})` : `rgb(120 60 40 / ${b * 0.09})`;
@@ -154,7 +193,7 @@ export const face = (who: 'man' | 'woman') => paint(256, 256, (c) => {
   const M = 128;
   for (const s of [-1, 1]) {
     soft(M + s * 24, 121, 15, 9, 'rgb(90 40 26 / 0.13)');
-    soft(M + s * 32, 152, 15, 11, 'rgb(205 80 60 / 0.07)');
+    soft(M + s * 32, 152, 15, 11, `rgb(205 80 60 / ${0.07 * cheek})`);
     c.fillStyle = '#fffdf8';
     dot(c, M + s * 23.5, 122, 10, 5.6);
     c.fillStyle = '#3a2013';
@@ -175,17 +214,21 @@ export const face = (who: 'man' | 'woman') => paint(256, 256, (c) => {
       c.lineTo(M + s * 40, 117);
       c.stroke();
     }
-    c.strokeStyle = '#1c100b';
-    c.lineWidth = who === 'woman' ? 3 : 5;
+    c.strokeStyle = look === 3 ? '#8d857c' : '#1c100b';
+    c.lineWidth = (who === 'woman' ? 3 : 5) * brow;
     c.lineCap = 'round';
     c.beginPath();
     c.moveTo(M + s * 11, 107);
     c.quadraticCurveTo(M + s * 25, who === 'woman' ? 98 : 101, M + s * 38, 109);
     c.stroke();
-    soft(M + s * 6.5, 153, 3, 2.4, 'rgb(70 25 15 / 0.25)');
+    soft(M + s * 6.5 * nose, 153, 3, 2.4, 'rgb(70 25 15 / 0.25)');
   }
   soft(M, 158, 9, 4, 'rgb(90 40 25 / 0.12)');
-  c.fillStyle = who === 'woman' ? '#b23a30' : '#a8584a';
+  c.save();
+  c.translate(M, 181);
+  c.scale(0.94 + lip * 0.06, lip);
+  c.translate(-M, -181);
+  c.fillStyle = who === 'woman' ? ['#b23a30', '#a83a44', '#b8503a', '#a05a4c'][look] : '#a8584a';
   c.beginPath();
   c.moveTo(M - 14, 181);
   c.quadraticCurveTo(M - 5, 174, M, 177.5);
@@ -198,6 +241,38 @@ export const face = (who: 'man' | 'woman') => paint(256, 256, (c) => {
   c.moveTo(M - 13, 181);
   c.quadraticCurveTo(M, 184, M + 13, 181);
   c.stroke();
+  c.restore();
+  // Shade under the lip and beside the nose rounds the face.
+  soft(M, 197, 13, 4, 'rgb(90 40 25 / 0.09)');
+  for (const s of [-1, 1]) soft(M + s * 13, 140, 4, 15, 'rgb(110 50 30 / 0.05)');
+  if (look === 3) {
+    c.strokeStyle = 'rgb(80 36 22 / 0.3)';
+    c.lineWidth = 1.8;
+    const line = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number) => {
+      c.beginPath();
+      c.moveTo(x0, y0);
+      c.quadraticCurveTo(x1, y1, x2, y2);
+      c.stroke();
+    };
+    for (const y of [76, 85, 94]) line(M - 30, y, M, y - 5, M + 30, y);
+    for (const s of [-1, 1]) {
+      line(M + s * 13, 150, M + s * 26, 162, M + s * 23, 184);
+      line(M + s * 16, 133, M + s * 25, 138, M + s * 34, 132);
+      for (const d of [-5, 0, 5]) line(M + s * 38, 123 + d * 0.4, M + s * 43, 123 + d, M + s * 47, 123 + d * 1.7);
+    }
+  } else if (who === 'woman' && look !== 1) {
+    c.fillStyle = '#b3201c';
+    dot(c, M, 99, 3.4);
+  }
+};
+/** Four faces in one picture, two by two. The last is an old one. */
+export const faces = (who: 'man' | 'woman') => paint(512, 512, (c) => {
+  for (let i = 0; i < 4; i++) {
+    const one = document.createElement('canvas');
+    one.width = one.height = 256;
+    face(one.getContext('2d')!, who, i);
+    c.drawImage(one, (i % 2) * 256, i < 2 ? 256 : 0);
+  }
 });
 
 export const hair = () => paint(64, 64, (c) => {
@@ -258,14 +333,24 @@ export const weave = () => paint(64, 64, (c) => {
 });
 
 /** Short hairs in lighter and darker tones of the coat, tinted by the animal's own colours. */
-export const fur = () => paint(128, 128, (c) => {
-  fill(c, '#ece4d8');
-  scatter(c, 900, 111, (x, y, a, b) => {
-    c.fillStyle = a > 0.5 ? `rgb(255 255 255 / ${0.2 + b * 0.35})` : `rgb(60 38 20 / ${0.1 + b * 0.25})`;
-    c.fillRect(x, y, 1.4, 4 + b * 6);
+export const fur = () => paint(256, 256, (c) => {
+  fill(c, '#e6ddd0');
+  // Broad soft changes of tone, then short hairs that lie along the body.
+  scatter(c, 26, 109, (x, y, a, b) => {
+    c.fillStyle = a > 0.5 ? `rgb(255 250 240 / ${0.05 + b * 0.09})` : `rgb(92 66 44 / ${0.04 + b * 0.08})`;
+    c.beginPath();
+    c.ellipse(x, y, 18 + a * 26, 12 + b * 16, a * 3, 0, Math.PI * 2);
+    c.fill();
+  });
+  scatter(c, 3600, 111, (x, y, a, b) => {
+    c.strokeStyle = a > 0.5 ? `rgb(255 252 245 / ${0.12 + b * 0.26})` : `rgb(58 38 22 / ${0.08 + b * 0.22})`;
+    c.lineWidth = 0.8 + b * 0.5;
+    c.beginPath();
+    c.moveTo(x, y);
+    c.quadraticCurveTo(x + 4, y + 1 + a * 2, x + 7 + b * 5, y + 3 + a * 3);
+    c.stroke();
   });
 });
-
 export const elephantHide = () => paint(128, 128, (c) => {
   fill(c, '#ddd8d2');
   scatter(c, 150, 131, (x, y, a, b) => {
@@ -278,13 +363,30 @@ export const elephantHide = () => paint(128, 128, (c) => {
   });
 });
 
+/** Gives every triangle its own corners. */
+export function unshared(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (!g.index) return g;
+  const index = g.index.array;
+  const out = new THREE.BufferGeometry();
+  for (const [name, { array, itemSize }] of Object.entries(g.attributes) as [string, THREE.BufferAttribute][]) {
+    const to = new Float32Array(index.length * itemSize);
+    for (let i = 0, n = 0; i < index.length; i++) for (let k = 0, from = index[i] * itemSize; k < itemSize; k++) to[n++] = array[from + k];
+    out.setAttribute(name, new THREE.BufferAttribute(to, itemSize));
+  }
+  return out;
+}
+
 /** Give a whole shape one colour, so differently coloured shapes can be merged into one mesh. */
 export function tint(geometry: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
-  const flat = geometry.index ? geometry.toNonIndexed() : geometry;
+  const flat = unshared(geometry);
   const { r, g, b } = new THREE.Color(color);
   const count = flat.attributes.position.count;
   const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) colors.set([r, g, b], i * 3);
+  for (let i = 0; i < colors.length; i += 3) {
+    colors[i] = r;
+    colors[i + 1] = g;
+    colors[i + 2] = b;
+  }
   flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return flat;
 }

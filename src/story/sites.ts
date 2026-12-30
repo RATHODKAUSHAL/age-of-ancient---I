@@ -4,8 +4,12 @@ import type { PhotoName } from './photos';
 
 export interface Objective {
   text: string;
-  met: (w: World) => boolean;
+  /** How far the village has come, and how far it must get. */
+  have: (w: World) => number;
+  need: number;
 }
+
+export type Challenge = 'gentle' | 'medium' | 'hard';
 
 export interface Site {
   name: string;
@@ -17,6 +21,8 @@ export interface Site {
   /** On which side of its pin the name stands on the map. */
   label: 'left' | 'right';
   modern: string;
+  /** How kind the land is to a new player. */
+  challenge: Challenge;
   intro: string[];
   history: string[];
   /** What the game took from the place, and what it made up. */
@@ -32,7 +38,7 @@ const homes = (w: World, level: number) => count(w, (b) => b.kind === 'house' &&
 
 export const SITES: Record<SiteId, Site> = {
   mehrgarh: {
-    name: 'Mehrgarh', line: 'Before the cities', age: 'From about 7000 BCE', lon: 67.61, lat: 29.38, label: 'left', modern: 'Balochistan, Pakistan',
+    name: 'Mehrgarh', line: 'Before the cities', age: 'From about 7000 BCE', lon: 67.61, lat: 29.38, label: 'left', modern: 'Balochistan, Pakistan', challenge: 'hard',
     intro: [
       'Long before the great cities, families settled on this plain below the Bolan Pass. They were among the first farmers of South Asia.',
       'The river is narrow, the hills are close and the land is dry. Keep to the green strip by the water.',
@@ -48,15 +54,16 @@ export const SITES: Record<SiteId, Site> = {
       'Mud brick, barley, goats, cattle and the river are true to the place. Pottery and copper came later than the first houses. The shape of the land, the gold and the raiders are made up.',
     ],
     objectives: [
-      { text: 'Raise 4 mud-brick houses', met: (w) => homes(w, 2) >= 4 },
-      { text: 'Keep a cattle shed with 5 animals', met: (w) => count(w, (b) => (b.herd ?? 0) >= 5) >= 1 },
-      { text: 'Grow to 16 people', met: (w) => w.units.length >= 16 },
+      { text: 'Raise 4 mud-brick houses', have: (w) => homes(w, 2), need: 4 },
+      { text: 'Keep a cattle shed with 5 animals', have: (w) => count(w, (b) => (b.herd ?? 0) >= 5), need: 1 },
+      { text: 'Grow to 16 people', have: (w) => w.units.length, need: 16 },
     ],
     hint: 'Start with a farm by the river. There is only a little moist ground.',
+    photo: 'harvest',
     sources: [{ title: 'Wikipedia: Mehrgarh', url: 'https://en.wikipedia.org/wiki/Mehrgarh' }],
   },
   harappa: {
-    name: 'Harappa', line: 'The city that gave its name', age: 'About 3300 to 1300 BCE', lon: 72.87, lat: 30.63, label: 'right', modern: 'Punjab, Pakistan',
+    name: 'Harappa', line: 'The city that gave its name', age: 'About 3300 to 1300 BCE', lon: 72.87, lat: 30.63, label: 'right', modern: 'Punjab, Pakistan', challenge: 'gentle',
     intro: [
       'A village beside the Ravi grew into one of the largest cities of its time. The whole civilisation is named after it.',
       'Woods and good soil surround you. Fill the round granary and make the city rich.',
@@ -68,16 +75,16 @@ export const SITES: Record<SiteId, Site> = {
     ],
     game: ['The river, the bricks and the crafts are true to the place. The round granary and the exact plan of your town are made up.'],
     objectives: [
-      { text: 'Build a granary', met: (w) => w.has('granary') },
-      { text: 'Raise 3 courtyard houses', met: (w) => homes(w, 3) >= 3 },
-      { text: 'Store 300 bricks', met: (w) => w.stock.bricks >= 300 },
+      { text: 'Build a granary', have: (w) => Number(w.has('granary')), need: 1 },
+      { text: 'Raise 3 courtyard houses', have: (w) => homes(w, 3), need: 3 },
+      { text: 'Store 300 bricks', have: (w) => w.stock.bricks, need: 300 },
     ],
     hint: 'Clay lies on the river bank. A brickyard close to it saves long walks.',
     photo: 'ruins',
     sources: [{ title: 'Harappa.com: Daya Ram Sahni', url: 'https://www.harappa.com/content/daya-ram-sahni-1917' }, { title: 'World History Encyclopedia: Harappa', url: 'https://www.worldhistory.org/article/695/harappa-an-overview-of-harappan-architecture-and-t/' }],
   },
   mohenjodaro: {
-    name: 'Mohenjo-daro', line: 'City of wells', age: 'About 2500 to 1900 BCE', lon: 68.14, lat: 27.33, label: 'left', modern: 'Sindh, Pakistan',
+    name: 'Mohenjo-daro', line: 'City of wells', age: 'About 2500 to 1900 BCE', lon: 68.14, lat: 27.33, label: 'left', modern: 'Sindh, Pakistan', challenge: 'medium',
     intro: [
       'The broad Indus brings rich mud every year, and floods with it. Build high, build in brick, and dig wells.',
       'Crown your city with the Great Bath.',
@@ -90,16 +97,16 @@ export const SITES: Record<SiteId, Site> = {
     ],
     game: ['The flood, the wells, the bricks and the bath are true to the place. How often the flood comes, and how long building takes, is made up.'],
     objectives: [
-      { text: 'Dig 3 wells', met: (w) => count(w, (b) => b.kind === 'well') >= 3 },
-      { text: 'Build the Great Bath', met: (w) => w.has('greatBath') },
-      { text: 'Lay 30 tiles of street with a drain', met: (w) => count(w, (b) => b.kind === 'drain') >= 30 },
+      { text: 'Dig 3 wells', have: (w) => count(w, (b) => b.kind === 'well'), need: 3 },
+      { text: 'Build the Great Bath', have: (w) => Number(w.has('greatBath')), need: 1 },
+      { text: 'Lay 30 tiles of street with a drain', have: (w) => count(w, (b) => b.kind === 'drain'), need: 30 },
     ],
     hint: 'Only fields belong on the low ground by the river. Houses there are damaged every year.',
     photo: 'bath',
     sources: [{ title: 'National Geographic: Mohenjo-daro', url: 'https://www.nationalgeographic.com/history/article/mohenjo-daro' }, { title: 'Wikipedia: Great Bath', url: 'https://en.wikipedia.org/wiki/Great_Bath,_Mohenjo-daro' }],
   },
   dholavira: {
-    name: 'Dholavira', line: 'The city that saved every drop', age: 'About 3000 to 1500 BCE', lon: 70.21, lat: 23.89, label: 'left', modern: 'Khadir island, Gujarat, India',
+    name: 'Dholavira', line: 'The city that saved every drop', age: 'About 3000 to 1500 BCE', lon: 70.21, lat: 23.89, label: 'left', modern: 'Khadir island, Gujarat, India', challenge: 'hard',
     intro: [
       'An island in the white salt desert, between two streams that swell in the rains and shrink again.',
       'Water and good soil are scarce here, stone is not. Plan with care.',
@@ -111,18 +118,18 @@ export const SITES: Record<SiteId, Site> = {
       'Beside the north gate of the citadel lay ten large signs that had once been fixed to a wooden board. It is one of the longest texts in Indus writing. Nobody can read it.',
       'UNESCO made Dholavira a World Heritage Site on 27 July 2021.',
     ],
-    game: ['The island, the two streams, the salt and the stone walls are true to the place. You cannot build reservoirs yet: wells do their work.'],
+    game: ['The island, the two streams, the salt and the stone walls are true to the place. Build reservoirs beside the streams: they fill with the rains and carry your city through the summer.'],
     objectives: [
-      { text: 'Build 4 stone towers', met: (w) => count(w, (b) => b.kind === 'tower') >= 4 },
-      { text: 'Raise 30 blocks of stone wall', met: (w) => count(w, (b) => b.kind === 'wall') >= 30 },
-      { text: 'Dig 4 wells', met: (w) => count(w, (b) => b.kind === 'well') >= 4 },
+      { text: 'Build 4 stone towers', have: (w) => count(w, (b) => b.kind === 'tower'), need: 4 },
+      { text: 'Raise 30 blocks of stone wall', have: (w) => count(w, (b) => b.kind === 'wall'), need: 30 },
+      { text: 'Fill 2 reservoirs with water', have: (w) => count(w, (b) => b.kind === 'reservoir' && (b.water ?? 0) >= 0.5), need: 2 },
     ],
-    hint: 'A windmill makes the few fields you have grow faster.',
+    hint: 'Reservoirs beside a stream fill by themselves and water the fields around them.',
     photo: 'dholavira',
     sources: [{ title: 'UNESCO: Dholavira, a Harappan city', url: 'https://whc.unesco.org/en/list/1645' }, { title: 'Harappa.com: the sign board', url: 'https://www.harappa.com/blog/dholavira-and-its-mysterious-sign-board' }],
   },
   lothal: {
-    name: 'Lothal', line: 'Harbour of beads', age: 'About 2400 to 1600 BCE', lon: 72.25, lat: 22.52, label: 'right', modern: 'Gujarat, India',
+    name: 'Lothal', line: 'Harbour of beads', age: 'About 2400 to 1600 BCE', lon: 72.25, lat: 22.52, label: 'right', modern: 'Gujarat, India', challenge: 'medium',
     intro: [
       'The sea begins where the fields end. Ships carry beads and cotton away and bring back news of distant lands.',
       'Fish well, make goods and sell them.',
@@ -133,18 +140,18 @@ export const SITES: Record<SiteId, Site> = {
       'Next to the basin a warehouse stood on a high base of mud brick, joined to it by a long wharf.',
       'In a workshop in the lower town, craftsmen made beads of carnelian and agate that were traded far away. A round seal of the kind used in the Persian Gulf shows that foreign goods or traders came here.',
     ],
-    game: ['The coast, the beads and the trade are true to the place. The sea was close, but perhaps not as close as here. There are no ships to sail yet.'],
+    game: ['The coast, the beads and the trade are true to the place. The sea was close, but perhaps not as close as here. Build a boat landing, and your own ships sail to Magan and the Gulf.'],
     objectives: [
-      { text: 'Store 20 beads', met: (w) => w.stock.beads >= 20 },
-      { text: 'Sell goods worth 100 gold', met: (w) => w.sold >= 100 },
-      { text: 'Make 5 trades with caravans', met: (w) => w.trades >= 5 },
+      { text: 'Store 20 beads', have: (w) => w.stock.beads, need: 20 },
+      { text: 'Sell goods worth 100 gold', have: (w) => w.sold, need: 100 },
+      { text: 'Make 5 trades with caravans', have: (w) => w.trades, need: 5 },
     ],
     hint: 'A bead maker needs stone and wood. Put sellers in the market and they trade by themselves.',
     photo: 'dock',
     sources: [{ title: 'Penn Museum: shipping and maritime trade of the Indus people', url: 'https://penn.museum/sites/expedition/shipping-and-maritime-trade-of-the-indus-people' }, { title: 'Wikipedia: Lothal', url: 'https://en.wikipedia.org/wiki/Lothal' }],
   },
   goladhoro: {
-    name: 'Gola Dhoro', line: 'Workshop behind walls', age: 'About 2500 to 1700 BCE', lon: 70.62, lat: 23.03, label: 'right', modern: 'Bagasra, Gujarat, India',
+    name: 'Gola Dhoro', line: 'Workshop behind walls', age: 'About 2500 to 1700 BCE', lon: 70.62, lat: 23.03, label: 'right', modern: 'Bagasra, Gujarat, India', challenge: 'medium',
     intro: [
       'A tiny town on the Gulf of Kutch, hardly larger than two football fields, with a strong wall and skilled hands inside.',
       'Protect your workshops and let the traders come.',
@@ -156,16 +163,16 @@ export const SITES: Record<SiteId, Site> = {
     ],
     game: ['The gulf, the wall and the crafts are true to the place. In the game the shells lie close to the workshop; in truth people gathered them along the coast.'],
     objectives: [
-      { text: 'Store 30 shell bangles', met: (w) => w.stock.bangles >= 30 },
-      { text: 'Raise 24 blocks of wall and a gate', met: (w) => count(w, (b) => b.kind === 'wall' || b.kind === 'woodWall') >= 24 && w.has('gate') },
-      { text: 'Beat a raid without losing goods', met: (w) => w.raids.state.beaten >= 1 },
+      { text: 'Store 30 shell bangles', have: (w) => w.stock.bangles, need: 30 },
+      { text: 'Raise 24 blocks of wall and a gate', have: (w) => Math.min(24, count(w, (b) => b.kind === 'wall' || b.kind === 'woodWall')) + Number(w.has('gate')), need: 25 },
+      { text: 'Beat a raid without losing goods', have: (w) => w.raids.state.beaten, need: 1 },
     ],
     hint: 'Close the ring around your town before the first raiders come.',
     photo: 'seal',
     sources: [{ title: 'Harappa.com: Gola Dhoro (Bagasra)', url: 'https://www.harappa.com/content/gola-dhoro-bagasra-1' }],
   },
   balakot: {
-    name: 'Balakot', line: 'Shells and sea wind', age: 'About 3100 to 1900 BCE', lon: 66.73, lat: 25.47, label: 'left', modern: 'Sonmiani Bay, Balochistan, Pakistan',
+    name: 'Balakot', line: 'Shells and sea wind', age: 'About 3100 to 1900 BCE', lon: 66.73, lat: 25.47, label: 'left', modern: 'Sonmiani Bay, Balochistan, Pakistan', challenge: 'hard',
     intro: [
       'Bare hills behind you, the Arabian Sea before you. Fishermen and shell cutters live here.',
       'Let the sea feed you, for the soil is poor.',
@@ -177,16 +184,16 @@ export const SITES: Record<SiteId, Site> = {
     ],
     game: ['The bay, the fishing and the dry hills are true to the place. Farming here was surely harder than in the game.'],
     objectives: [
-      { text: 'Store 80 fish', met: (w) => w.stock.fish >= 80 },
-      { text: 'Store 15 shell bangles', met: (w) => w.stock.bangles >= 15 },
-      { text: 'Collect 60 gold', met: (w) => w.stock.gold >= 60 },
+      { text: 'Store 80 fish', have: (w) => w.stock.fish, need: 80 },
+      { text: 'Store 15 shell bangles', have: (w) => w.stock.bangles, need: 15 },
+      { text: 'Collect 60 gold', have: (w) => w.stock.gold, need: 60 },
     ],
     hint: 'Send villagers to the fish near the shore. New shoals keep coming.',
     photo: 'bangles',
     sources: [{ title: 'Penn Museum: shell working at ancient Balakot', url: 'https://www.penn.museum/sites/expedition/shell-working-at-ancient-balakot-pakistan/' }],
   },
   banawali: {
-    name: 'Banawali', line: 'The clay plough', age: 'About 2700 to 1700 BCE', lon: 75.39, lat: 29.6, label: 'right', modern: 'Haryana, India',
+    name: 'Banawali', line: 'The clay plough', age: 'About 2700 to 1700 BCE', lon: 75.39, lat: 29.6, label: 'right', modern: 'Haryana, India', challenge: 'gentle',
     intro: [
       'Wide fields along a gentle river that is dry today. A clay model of a plough was found here.',
       'Plough, harvest and look for gold.',
@@ -199,9 +206,9 @@ export const SITES: Record<SiteId, Site> = {
     ],
     game: ['The plough, the crops, the walls and the goldsmith are true to the place. Gold was not dug here. It came from far away, but the game puts it into the hills.'],
     objectives: [
-      { text: 'Plant 4 farms', met: (w) => count(w, (b) => b.kind === 'farm') >= 4 },
-      { text: 'Collect 80 gold', met: (w) => w.stock.gold >= 80 },
-      { text: 'Build a great house', met: (w) => homes(w, 4) >= 1 },
+      { text: 'Plant 4 farms', have: (w) => count(w, (b) => b.kind === 'farm'), need: 4 },
+      { text: 'Collect 80 gold', have: (w) => w.stock.gold, need: 80 },
+      { text: 'Build a great house', have: (w) => homes(w, 4), need: 1 },
     ],
     hint: 'Three farmers on one field: one ploughs with the oxen and two sow.',
     photo: 'cart',

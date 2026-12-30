@@ -1,9 +1,12 @@
 import {
   BONUS, BUILDINGS, FIGHTERS, type GuardKind, GUARDS, RAIDS, type RaiderKind, RESOURCES, type Resource, TOWERS,
-  isLow, RESOURCE_NAMES,
+  type Cost, isLow, isYard, RESOURCE_NAMES,
 } from './defs';
-import { type GameMap, tileAt } from './map';
+import { isBarracks } from './army';
+import type { KingState } from './king';
+import { type GameMap, tileAt, VALLEY_SIZE, VALLEY_START } from './map';
 import { findPath, type Point } from './pathfinding';
+import type { Rival } from './rivals';
 import { createRng } from './rng';
 import { type Building, distanceTo, isField, REACH, type Rect, TICKS_PER_SECOND, type Unit, type Walker, type World } from './world';
 
@@ -24,6 +27,8 @@ export interface Raider extends Walker {
   spot: number;
   working: boolean;
   focus: Point | null;
+  /** The city that sent them. Bandits belong to none. */
+  city?: number;
 }
 
 export interface RaidState {
@@ -54,6 +59,9 @@ const WATCH = 9;
 const LEASH = 15;
 const MAX_TRIES = 6;
 
+/** Whoever holds a position strikes only at what comes within reach. */
+const holdReach = (u: Unit) => Math.max(1.4, FIGHTERS[u.kind].range);
+
 /** Raids on the village, and everyone who fights in them. */
 export class Raids {
   state: RaidState = {
@@ -66,6 +74,7 @@ export class Raids {
   step(): void {
     if (this.shots.length > 200) this.shots.length = 0;
     this.schedule();
+    if (this.world.tick % TICKS_PER_SECOND === 7) this.shelter();
     this.shootFromTowers();
     for (const r of [...this.state.raiders]) if (r.hp > 0) this.act(r);
   }
@@ -89,33 +98,42 @@ export class Raids {
   private schedule(): void {
     const { state, world } = this;
     if (!state.on || state.next === null) return;
-    if (!state.from && world.tick >= state.next - RAIDS.warning * TICKS_PER_SECOND) {
+    if (!state.from && world.tick >= state.next - RAIDS.warning * (world.court.has('gudhapurusha') ? 2 : 1) * TICKS_PER_SECOND) {
       state.from = this.chooseEntry();
       if (!state.from) {
         state.next = world.tick + this.pause;
         return;
       }
-      world.notify(`Raiders are gathering in the ${state.from.side}.`, 'bad');
+      world.notify(`Raiders are gathering in the ${state.from.side}.`, 'bad', state.from);
     }
     if (state.from && world.tick >= state.next) this.arrive(state.from);
   }
 
-  /** A spot on the edge of the map from which the open country can be reached. */
+  /** Whether a place is more than a small pocket between rocks. */
+  private isOpen(tile: number): boolean {
+    const { size, region } = this.world.foeMap;
+    const seen = new Set([tile]);
+    for (const i of seen) {
+      if (seen.size > 400) return true;
+      for (const n of [i % size ? i - 1 : -1, (i + 1) % size ? i + 1 : -1, i - size, i + size]) if (region[n] === region[tile]) seen.add(n);
+    }
+    return false;
+  }
+
+  /** A spot on the edge of the valley from which the open country can be reached. */
   private chooseEntry(): RaidState['from'] {
     const { world, state } = this;
     const { size, region } = world.foeMap;
-    const area = new Map<number, number>();
-    for (const r of region) if (r) area.set(r, (area.get(r) ?? 0) + 1);
     const rng = createRng(world.seed * 17 + state.count + 1);
     const sides = ['north', 'south', 'west'];
     const side = sides[Math.floor(rng() * sides.length)];
-    const wanted = Math.floor((side === 'west' ? 0.2 + rng() * 0.6 : 0.1 + rng() * 0.3) * size);
+    const wanted = Math.floor((side === 'west' ? 0.2 + rng() * 0.6 : 0.1 + rng() * 0.3) * VALLEY_SIZE);
     let best: RaidState['from'] = null;
     let bestDist = Infinity;
-    for (let i = 0; i < size; i++) {
-      const [x, z] = side === 'west' ? [0, i] : [i, side === 'north' ? 0 : size - 1];
-      const label = region[z * size + x];
-      if (!label || area.get(label)! < 400 || Math.abs(i - wanted) >= bestDist) continue;
+    const last = VALLEY_SIZE - 1;
+    for (let i = 0; i <= last; i++) {
+      const [x, z] = (side === 'west' ? [0, i] : [i, side === 'north' ? 0 : last]).map((n) => n + VALLEY_START);
+      if (!region[z * size + x] || Math.abs(i - wanted) >= bestDist || !this.isOpen(z * size + x)) continue;
       bestDist = Math.abs(i - wanted);
       best = { x: x + 0.5, z: z + 0.5, side };
     }
@@ -141,6 +159,59 @@ export class Raids {
     state.next = world.tick + this.pause;
     state.endsAt = world.tick + RAIDS.stay * TICKS_PER_SECOND;
     state.stolen = false;
+    this.remember(from.side, party);
+  }
+
+  /** The people remember who came, and from where. */
+  private remember(side: string, party: RaiderKind[]): void {
+    const { mind } = this.world;
+    mind.raids++;
+    mind.sides[side] = (mind.sides[side] ?? 0) + 1;
+    for (const kind of party) mind.foes[kind] = (mind.foes[kind] ?? 0) + 1;
+  }
+
+  /** Open ground near a place, from which the whole country can be reached. */
+  openNear(p: Point): Point | null {
+    const { foeMap } = this.world;
+    for (let ring = 0; ring < 14; ring++) {
+      for (let dz = -ring; dz <= ring; dz++) {
+        for (let dx = -ring; dx <= ring; dx += Math.abs(dz) === ring || !ring ? 1 : ring * 2) {
+          const tile = tileAt(foeMap, p.x + dx, p.z + dz);
+          if (tile >= 0 && foeMap.region[tile] && this.isOpen(tile)) return this.world.center(tile);
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Warriors of another city attack. */
+  assault(c: Rival, men: number, from: Point): void {
+    const { world, state } = this;
+    const party = Array.from({ length: men }, (_, i): RaiderKind => (c.age > 2 && i % 4 === 3 ? 'brute' : i % 3 === 1 ? 'bowman' : 'bandit'));
+    const spots = world.spotsAround(from, men, world.foeMap);
+    if (!state.raiders.length) state.stolen = false;
+    party.slice(0, spots.length).forEach((kind, i) => (this.addRaider(kind, spots[i], from).city = c.id));
+    this.remember(c.name, party);
+    world.notify(`Warriors from ${c.name} attack!`, 'bad', from);
+  }
+
+  /** People without weapons who have seen a raid run from the next one, and go back to work when it is over. */
+  private shelter(): void {
+    const { world } = this;
+    if (!world.mind.lessons.includes('shelter')) return;
+    const { raiders } = this.state;
+    for (const u of world.units) {
+      if (isGuard(u) || u.task.type === 'attack') continue;
+      const near = raiders.length ? this.nearestRaider(u, u.after ? 13 : 7) : null;
+      if (near && !u.after && u.task.type !== 'move' && u.task.type !== 'idle') {
+        const { task } = u;
+        world.runHome(u);
+        u.after = task;
+      } else if (!near && u.after && u.task.type === 'idle') {
+        world.setTask(u, u.after);
+        delete u.after;
+      }
+    }
   }
 
   addRaider(kind: RaiderKind, at: Point, exit: Point = at): Raider {
@@ -155,8 +226,9 @@ export class Raids {
     return raider;
   }
 
-  private remove(r: Raider): void {
+  private remove(r: Raider, away = false): void {
     const { state, world } = this;
+    if (away && r.city) world.rivals.escaped(r.city, r.carry ? ({ [r.carry.resource]: r.carry.amount } as Cost) : {}, r.exit);
     state.raiders.splice(state.raiders.indexOf(r), 1);
     if (state.raiders.length) return;
     if (state.stolen) world.notify('The raiders got away with some of your goods.', 'bad');
@@ -199,8 +271,8 @@ export class Raids {
     else this.escort(r);
   }
 
-  private nearestDefender(r: Raider, sight: number): Unit | null {
-    let best: Unit | null = null;
+  private nearestDefender(r: Raider, sight: number): Unit | KingState | null {
+    let best: Unit | KingState | null = null;
     let bestDist = sight;
     for (const u of this.world.units) {
       if (!isGuard(u) && u.task.type !== 'attack') continue;
@@ -210,10 +282,12 @@ export class Raids {
         bestDist = d;
       }
     }
+    const { king } = this.world;
+    if (king.stands && gap(r, king.state) < bestDist) best = king.state;
     return best;
   }
 
-  private fight(r: Raider, enemy: Unit): void {
+  private fight(r: Raider, enemy: Unit | KingState): void {
     const { world } = this;
     const f = FIGHTERS[r.kind];
     if (gap(r, enemy) <= f.range) {
@@ -223,7 +297,8 @@ export class Raids {
       if (r.cooldown > 0) return;
       r.cooldown = Math.round(f.every * TICKS_PER_SECOND);
       if (f.range > 2) this.shots.push({ from: { x: r.x, z: r.z }, to: { x: enemy.x, z: enemy.z }, high: false });
-      world.hurtUnit(enemy, f.damage * (f.strong === enemy.kind ? BONUS : 1));
+      if (enemy.kind === 'king') world.king.hurt(f.damage, r);
+      else world.hurtUnit(enemy, f.damage * (f.strong === enemy.kind ? BONUS : 1));
       return;
     }
     if (r.path.length && (world.tick + r.id) % 10) return;
@@ -259,17 +334,18 @@ export class Raids {
     if (++r.looting < RAIDS.lootTime * TICKS_PER_SECOND) return;
     const resource = RESOURCES.reduce((a, b) => (world.stock[b] > world.stock[a] ? b : a));
     // They never take more than a fifth of a pile, so one raid cannot ruin a village.
-    const amount = Math.min(RAIDS.loot, Math.ceil(world.stock[resource] / 5));
+    const amount = Math.ceil(Math.min(RAIDS.loot, Math.ceil(world.stock[resource] / 5)) * world.court.storage);
     if (amount > 0) {
       world.stock[resource] -= amount;
+      world.mind.losses++;
       r.carry = { resource, amount };
-      world.notify(`A bandit is running off with ${amount} ${RESOURCE_NAMES[resource]}!`, 'bad');
+      world.notify(`A bandit is running off with ${amount} ${RESOURCE_NAMES[resource]}!`, 'bad', r);
     }
     r.goal = 'flee';
   }
 
   private wreck(r: Raider): void {
-    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && !isLow(o.kind) && o.kind !== 'bridge' && !this.world.isLastCenter(o));
+    const b = this.nearestBuilding(r, (o) => !isField(o.kind) && !isLow(o.kind) && !isYard(o.kind) && o.kind !== 'bridge' && !this.world.isLastCenter(o));
     if (!b) r.goal = 'flee';
     else if (this.approach(r, b)) this.smash(r, b);
   }
@@ -290,13 +366,13 @@ export class Raids {
     const { world } = this;
     if (gap(r, r.exit) < 1) {
       if (r.carry) this.state.stolen = true;
-      this.remove(r);
+      this.remove(r, true);
       return;
     }
     if (r.path.length) return;
     const path = findPath(world.foeMap, r, r.exit);
     if (path && ++r.tries <= MAX_TRIES) world.follow(r, path);
-    else if (path) this.remove(r); // Hopelessly jammed: let them slip away.
+    else if (path) this.remove(r, true); // Hopelessly jammed: let them slip away.
     else this.breakIn(r);
   }
 
@@ -328,7 +404,7 @@ export class Raids {
   private breakIn(r: Raider): void {
     const { world } = this;
     const barriers = [...world.buildings.values()]
-      .filter((b) => b.solid && !isField(b.kind) && !isLow(b.kind) && b.kind !== 'bridge' && !world.isLastCenter(b))
+      .filter((b) => b.solid && !isField(b.kind) && !isLow(b.kind) && !isYard(b.kind) && b.kind !== 'bridge' && !world.isLastCenter(b))
       .sort((a, b) => distanceTo(a, r.x, r.z) - distanceTo(b, r.x, r.z) || a.id - b.id);
     for (const b of barriers) {
       if (world.pickSpot(r, b, false, r, world.foeMap) < 0) continue;
@@ -376,13 +452,13 @@ export class Raids {
     return best;
   }
 
-  private hurt(r: Raider, damage: number): void {
+  hurt(r: Raider, damage: number): void {
     r.hp -= damage;
     if (r.hp > 0) return;
     const { world } = this;
     if (r.carry) {
       world.stock[r.carry.resource] += r.carry.amount;
-      world.notify(`Recovered ${r.carry.amount} ${r.carry.resource} from a bandit.`, 'good');
+      world.notify(`Recovered ${r.carry.amount} ${r.carry.resource} from a bandit.`, 'good', r);
     }
     this.remove(r);
   }
@@ -413,16 +489,19 @@ export class Raids {
     if (u.hp < full && world.tick % (2 * TICKS_PER_SECOND) === 0) u.hp = Math.min(full, u.hp + 1);
 
     if (u.task.type !== 'attack') {
-      if (!isGuard(u) || u.task.type !== 'idle' || u.cooldown > 0) return false;
-      const near = this.nearestRaider(u.post, WATCH);
+      const walks = !!u.patrol && u.task.type === 'move';
+      if (!isGuard(u) || (u.task.type !== 'idle' && !walks) || u.cooldown > 0) return false;
+      if (u.patrol) u.post = { x: u.x, z: u.z };
+      const near = u.hold ? this.nearestRaider(u, holdReach(u)) : this.nearestRaider(u.post, WATCH);
       if (!near) return false;
       world.setTask(u, { type: 'attack', id: near.id, auto: true });
     }
     const task = u.task as Extract<Unit['task'], { type: 'attack' }>;
     let target = this.state.raiders.find((r) => r.id === task.id);
+    if (u.hold && target && gap(u, target) > holdReach(u)) target = undefined;
     const tooFar = task.auto && gap(u, u.post) > LEASH;
     if (!target && isGuard(u) && !tooFar) {
-      target = this.nearestRaider(u, WATCH) ?? undefined;
+      target = this.nearestRaider(u, u.hold ? holdReach(u) : WATCH) ?? undefined;
       if (target) world.setTask(u, { type: 'attack', id: target.id, auto: true });
     }
     if (!target || tooFar) {
@@ -437,7 +516,8 @@ export class Raids {
       if (u.cooldown > 0) return true;
       u.cooldown = Math.round(f.every * TICKS_PER_SECOND);
       if (f.range > 2) this.shots.push({ from: { x: u.x, z: u.z }, to: { x: target.x, z: target.z }, high: false });
-      this.hurt(target, f.damage * (f.strong === target.kind ? BONUS : 1));
+      this.hurt(target, f.damage * (f.strong === target.kind ? BONUS : 1) * world.army.might(u));
+      world.army.fought(u);
       return true;
     }
     if (u.path.length && (world.tick + u.id) % 10) return true;
@@ -462,19 +542,25 @@ export class Raids {
     world.follow(u, findPath(world.map, u, u.post));
   }
 
+  /** What a new soldier costs. */
+  wages(kind: GuardKind): Cost {
+    const { cost } = FIGHTERS[kind];
+    return this.world.court.law('levy') ? Object.fromEntries(Object.entries(cost!).map(([r, n]) => [r, Math.ceil(n / 2)])) : cost!;
+  }
+
   draft(b: Building, kind: GuardKind): void {
-    if (b.kind !== 'guardhouse' || b.progress < 1 || b.queue >= GUARDS.queue || !FIGHTERS[kind]?.cost) return;
-    if (!this.world.pay(FIGHTERS[kind].cost!)) return;
+    if (!isBarracks(b.kind) || b.progress < 1 || b.queue >= GUARDS.queue || !FIGHTERS[kind]?.cost) return;
+    if (!this.world.pay(this.wages(kind))) return;
     b.drafts.push(kind);
     b.queue++;
   }
 }
 
 /** Points of damage a building takes before it falls. */
-export const strengthOf = (b: Building) => BUILDINGS[b.kind].strength ?? 130;
+export const strengthOf = (b: Pick<Building, 'kind'>) => BUILDINGS[b.kind].strength ?? 130;
 
 /** Gates and farms never stop your own people. */
-export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || isLow(b.kind) || b.kind === 'gate' || b.kind === 'bridge';
+export const isOpen = (b: Pick<Building, 'kind'>) => isField(b.kind) || isLow(b.kind) || isYard(b.kind) || b.kind === 'gate' || b.kind === 'bridge';
 
 /** The map as raiders see it: the same, except that gates are shut. */
 export const closedCopy = (map: GameMap): GameMap => ({ ...map, blocked: map.blocked.slice(), region: map.region.slice() });

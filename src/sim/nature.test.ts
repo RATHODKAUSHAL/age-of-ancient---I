@@ -149,7 +149,7 @@ it('keeps an older village, in a landscape that has grown back', () => {
   const old = JSON.parse(JSON.stringify(world.save())) as WorldSave;
   // The shape saves had before rocks and roaming animals.
   delete old.wildlife;
-  old.nodes = Object.fromEntries((old.nodes as { id: number; amount: number }[]).map((n) => [n.id, n.amount]));
+  old.nodes = Object.fromEntries([...world.nodes.values()].map((n) => [n.id, n.amount]));
   delete (old.stock as Partial<WorldSave['stock']>).stone;
   for (const b of old.buildings) delete (b as Partial<typeof b>).crop;
   const loaded = World.load(old);

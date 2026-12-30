@@ -1,15 +1,22 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FIGHTERS, type FighterKind, type GuardKind, type RaiderKind, type Resource } from '../sim/defs';
+import { type BuildingKind, FIGHTERS, type FighterKind, type GuardKind, type KingWeapon, type RaiderKind, type Resource } from '../sim/defs';
+import { BLOW } from '../sim/king';
 import type { Task, Unit, Walker } from '../sim/world';
+import { rankOf } from '../sim/army';
+import type { Office } from '../sim/courtdefs';
+import { TICKS_PER_SECOND } from '../sim/defs';
 import { noise } from '../sim/rng';
+import { LIFE, type Life } from '../sim/people';
 import { horse, type Beast } from './beasts';
 import { type Gait, moveBeast } from './AnimalView';
-import { join, onBone, Rig, simpler, turnTo } from './creature';
-import { armour, beard, blouse, dhoti, HAND, hood, longHair, man, manJewels, shawl, shield, shortHair, SKELETON, skirt, tunic, turban, veil, woman, womanJewels } from './people';
+import { join, type Nature, onBone, Rig, simpler, turnTo } from './creature';
+import { armour, B, beard, blouse, cape, crown, dhoti, diadem, HAND, hood, longHair, man, manJewels, plume, shawl, shield, shortHair, SKELETON, skirt, tunic, turban, veil, woman, womanJewels } from './people';
+import { CRAFTS, type Deed, HOW, type Mover, Poser, swingOf } from './poses';
+import { dice, PROPS, wheel } from './props';
 import type { Ground } from './scenery';
-import { bark, bricks, cloth, face, hair, rock, tint, weave } from './textures';
-import { DISTANT, type Window } from './CameraRig';
+import { bark, bricks, cloth, faces, hair, rock, tint, paint, weave } from './textures';
+import { atLens, behind, DISTANT, type Window } from './CameraRig';
 
 const lump = (r: number, x: number, y: number, z: number, squash = 1) => new THREE.IcosahedronGeometry(r, 1).scale(1, squash, 1).translate(x, y, z);
 /** A flat basket heaped with small things. */
@@ -26,7 +33,7 @@ const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => T
       ...[-1, 1].map((s) => tint(new THREE.CircleGeometry(0.085, 9).rotateY((s * Math.PI) / 2).translate(s * 0.4, y, z), '#ffd9a0')),
     ])),
   },
-  stone: { map: () => rock(36, 6), shape: () => tint(mergeGeometries([lump(0.17, -0.06, 0.05, 0, 0.8), lump(0.13, 0.15, 0.02, 0.05, 0.8), lump(0.1, 0.03, 0.17, 0.03)]), '#ffffff') },
+  stone: { map: () => rock(36, 6), shape: () => tint(mergeGeometries(([[0.17, -0.06, 0.05, 0, 0.4], [0.13, 0.15, 0.03, 0.05, 1.3], [0.11, 0.03, 0.17, 0.03, 2.2]] as const).map(([r, x, y, z, turn]) => new THREE.IcosahedronGeometry(r, 0).scale(1.05, 0.78, 0.9).rotateY(turn).translate(x, y, z))), '#cdb399') },
   clay: {
     shape: () => mergeGeometries([
       tint(new THREE.CylinderGeometry(0.25, 0.2, 0.05, 12).translate(0, -0.05, 0), '#b98d52'),
@@ -86,6 +93,19 @@ const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => T
       tint(new THREE.CircleGeometry(0.115, 12).rotateX(-Math.PI / 2).translate(0, 0.24, 0), '#fffaf0'),
     ]),
   },
+  dried: {
+    map: weave,
+    shape: () => mergeGeometries([
+      tint(new THREE.CylinderGeometry(0.25, 0.18, 0.1, 12).translate(0, -0.02, 0), '#ffe2b0'),
+      ...[-0.13, -0.045, 0.045, 0.13].map((x, i) => tint(new THREE.SphereGeometry(0.05, 7, 5).scale(1, 0.45, 3.4).rotateY(0.12 * (i - 1.5)).translate(x, 0.06 + (i % 2) * 0.035, 0), i % 2 ? '#c08a4e' : '#a8713c')),
+    ]),
+  },
+  ghee: {
+    shape: () => mergeGeometries([
+      tint(new THREE.LatheGeometry([[0.001, -0.06], [0.11, -0.04], [0.17, 0.06], [0.14, 0.17], [0.09, 0.21], [0.11, 0.24]].map(([x, y]) => new THREE.Vector2(x, y)), 14), '#a8492c'),
+      tint(new THREE.CircleGeometry(0.1, 12).rotateX(-Math.PI / 2).translate(0, 0.225, 0), '#f0c24a'),
+    ]),
+  },
   gold: {
     shape: () => mergeGeometries([
       tint(new THREE.CylinderGeometry(0.22, 0.16, 0.1, 12).translate(0, -0.02, 0), '#b98d52'),
@@ -119,16 +139,50 @@ type Figure = Walker & Pick<Unit, 'id' | 'hp' | 'working' | 'focus' | 'carry'> &
   task?: Task;
   ploughing?: boolean;
   dropId?: number | null;
+  /** How far above the ground they stand, on a tower. */
+  lift?: number;
+  /** Where somebody who stands still looks, as an angle. */
+  gaze?: number;
+  /** Your own people have a life of their own. Others only look as if. */
+  life?: Life;
+  old?: boolean;
+  /** The age of a child. */
+  years?: number;
+  /** The rest is only for the king. `heading` is where he looks, and `blow` how far a blow has come, from 0 to 1. */
+  weapon?: KingWeapon;
+  mounted?: boolean;
+  heading?: number;
+  blow?: number;
+  guard?: boolean;
+  fast?: boolean;
+  /** Water in a jar on the way to a fire. */
+  pail?: boolean;
+  /** Seconds of training. */
+  drill?: number;
+  office?: Office;
+  /** Of the house of the king. */
+  royal?: boolean;
+  woman?: boolean;
 };
 
 /** Half the villagers are women. It only changes how they look. */
-export const isWoman = (u: { id: number; kind: FighterKind }) => u.kind === 'villager' && u.id % 2 === 0;
+export const isWoman = (u: { id: number; kind: FighterKind; woman?: boolean }) => u.kind === 'villager' && (u.woman ?? u.id % 2 === 0);
 const isMan = (u: Figure) => !isWoman(u);
-const isVillageMan = (u: Figure) => u.kind === 'villager' && u.id % 2 === 1;
+const isVillageMan = (u: Figure) => u.kind === 'villager' && !isWoman(u);
 const isRaider = (u: Figure) => u.kind === 'bandit' || u.kind === 'bowman' || u.kind === 'brute';
 const isArmed = (u: Figure) => u.kind !== 'villager';
-const isGuard = (u: Figure) => isArmed(u) && !isRaider(u);
-const isVeiled = (u: Figure) => isWoman(u) && u.id % 6 === 0;
+const isKing = (u: Figure) => u.kind === 'king';
+const rides = (u: Figure) => u.kind === 'horseman' || !!u.mounted;
+const hasShield = (u: Figure) => (isKing(u) && u.weapon !== 'bow') || u.kind === 'swordsman' || u.kind === 'spearman' || u.kind === 'horseman';
+const isGuard = (u: Figure) => isArmed(u) && !isRaider(u) && !isKing(u);
+const isVeiled = (u: Figure) => isWoman(u) && u.years === undefined && (u.id % 6 === 0 || !!u.office || !!u.royal);
+/** Whoever holds an office wears its colour. */
+const OFFICE_CLOTH: Record<Office, THREE.Color> = Object.fromEntries(Object.entries({
+  mantrin: '#e8dcc0', gramika: '#a8743c', purohita: '#e58a2a', senapati: '#c23b2e', samaharta: '#3f7f5a', sannidhata: '#d6a632', pradeshta: '#5b4a8c', duta: '#2f8f95', gudhapurusha: '#5a5048', lipikara: '#3a6f9c', shilpin: '#b0486a', karmakara: '#8a5a34',
+}).map(([o, c]) => [o, new THREE.Color(c)])) as Record<Office, THREE.Color>;
+const ROYAL_RED = new THREE.Color('#b3261e');
+const ROYAL_GOLD = new THREE.Color('#e8b23c');
+const PLUMES = [new THREE.Color('#e9dcc4'), new THREE.Color('#ffc53a')];
 
 const palette = (...colors: string[]) => colors.map((c) => new THREE.Color(c));
 const SKIN = palette('#b27a52', '#96603d', '#c08a60', '#a56c48');
@@ -136,7 +190,8 @@ const SKIRTS = palette('#c4472f', '#2f7f88', '#d08a2a', '#8c3a5e', '#4f7f3f');
 const BLOUSES = palette('#e8b84c', '#d9573c', '#3e8f86', '#e9dcc4', '#b7476a');
 const SHAWLS = palette('#b23a2a', '#3a6f8c', '#a8742c', '#6d4a7c');
 const COTTON = palette('#fbf6ea', '#efe0c0', '#f7eed8');
-const UNIFORM: Record<GuardKind | RaiderKind, THREE.Color> = {
+const UNIFORM: Record<GuardKind | RaiderKind | 'king', THREE.Color> = {
+  king: new THREE.Color('#efe3c8'),
   swordsman: new THREE.Color('#c23b2e'),
   spearman: new THREE.Color('#3f86a0'),
   horseman: new THREE.Color('#e0a02e'),
@@ -148,9 +203,9 @@ const UNIFORM: Record<GuardKind | RaiderKind, THREE.Color> = {
 };
 const pick = (colors: THREE.Color[], id: number, salt: number) => colors[Math.floor(noise(id, salt, 17) * colors.length)];
 const uniform = (u: Figure) => (u.kind === 'villager' ? WHITE : UNIFORM[u.kind]);
-const SIZE: Partial<Record<FighterKind, number>> = { brute: 1.28, spearman: 1.05, swordsman: 1.05 };
+const SIZE: Partial<Record<FighterKind, number>> = { king: 1.1, brute: 1.28, spearman: 1.05, swordsman: 1.05 };
 
-type ToolKind = 'sickle' | 'axe' | 'pick' | 'shovel' | 'hoe' | 'hammer' | 'basket' | 'spear' | 'bow' | 'sling' | 'knife' | 'club' | 'sword';
+type ToolKind = 'brick' | 'stick' | 'saw' | 'drillbow' | 'mallet' | 'chisel' | 'tongs' | 'peg' | 'stalks' | 'sickle' | 'axe' | 'pick' | 'shovel' | 'hoe' | 'hammer' | 'basket' | 'spear' | 'bow' | 'sling' | 'knife' | 'club' | 'sword' | 'jar' | 'lamp' | 'drum';
 const WOOD = '#7b5532';
 const COPPER = '#d08a4c';
 const FLINT = '#6f6a66';
@@ -159,10 +214,35 @@ const box = (color: string, w: number, h: number, d: number, x: number, y: numbe
   tint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color);
 const pole = (length: number, z: number, r = 0.016) => tint(new THREE.CylinderGeometry(r * 0.85, r, length, 7).rotateX(Math.PI / 2).translate(0, 0, z), WOOD);
 const TOOLS: Record<ToolKind, () => THREE.BufferGeometry> = {
-  axe: () => join([pole(0.56, 0.17), box(COPPER, 0.024, 0.13, 0.1, 0, -0.08, 0.4), box(COPPER, 0.034, 0.06, 0.07, 0, 0, 0.4), box('#f0c088', 0.01, 0.15, 0.03, 0, -0.14, 0.4).scale(1, 1, 1)]),
-  pick: () => join([pole(0.56, 0.17), tint(new THREE.ConeGeometry(0.03, 0.22, 5).rotateZ(Math.PI).translate(0, -0.12, 0.42), FLINT), tint(new THREE.ConeGeometry(0.03, 0.16, 5).translate(0, 0.09, 0.42), FLINT)]),
-  shovel: () => join([pole(0.66, 0.2), box(COPPER, 0.13, 0.016, 0.17, 0, -0.01, 0.58)]),
-  hoe: () => join([pole(0.74, 0.24), box(COPPER, 0.13, 0.15, 0.018, 0, -0.08, 0.6)]),
+  jar: () => join([
+    tint(new THREE.LatheGeometry([[0.001, -0.1], [0.07, -0.08], [0.115, 0], [0.09, 0.08], [0.05, 0.11], [0.07, 0.14]].map(([x, y]) => new THREE.Vector2(x, y)), 12), '#c0643c'),
+    tint(new THREE.CircleGeometry(0.055, 10).rotateX(-Math.PI / 2).translate(0, 0.12, 0), '#6f9aa2'),
+  ]).rotateX(Math.PI / 2).translate(0.1, 0, 0.05),
+  lamp: () => join([
+    tint(new THREE.LatheGeometry([[0.001, -0.02], [0.04, -0.012], [0.062, 0.015]].map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0.04, 0, 0.05), '#a8562f'),
+    tint(new THREE.SphereGeometry(0.019, 8, 6).scale(1, 2.3, 1).translate(0.04, 0.055, 0.075), '#ffcf5a'), tint(new THREE.SphereGeometry(0.01, 6, 5).scale(1, 2.2, 1).translate(0.04, 0.04, 0.077), '#fff3c4'),
+  ]),
+  // It hangs before the belly, and belongs to the hips and not to a hand.
+  drum: () => join([
+    tint(new THREE.CylinderGeometry(0.095, 0.095, 0.15, 12, 1, true).translate(0, 0.075, 0), '#8a3a26'), tint(new THREE.CylinderGeometry(0.08, 0.095, 0.1, 12, 1, true).translate(0, 0.2, 0), '#8a3a26'), tint(new THREE.CylinderGeometry(0.095, 0.08, 0.1, 12, 1, true).translate(0, -0.05, 0), '#8a3a26'),
+    ...[-0.1, 0.25].map((y) => tint(new THREE.CylinderGeometry(0.079, 0.079, 0.008, 12).translate(0, y, 0), '#ead9b8')), ...[-0.03, 0.18].map((y) => tint(new THREE.TorusGeometry(0.093, 0.007, 5, 14).rotateX(Math.PI / 2).translate(0, y, 0), '#e0b24a')),
+  ]).translate(0, -0.075, 0).rotateZ(Math.PI / 2).translate(0, 0.56, 0.2),
+  brick: () => box('#a5623c', 0.12, 0.075, 0.23, 0.05, -0.03, 0.02),
+  stick: () => join([pole(0.92, 0.08, 0.017), tint(new THREE.SphereGeometry(0.026, 8, 6).translate(0, 0, -0.38), WOOD)]),
+  saw: () => join([pole(0.12, 0, 0.018), box(COPPER, 0.006, 0.07, 0.3, 0, -0.015, 0.2)]),
+  drillbow: () => join([tint(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, -0.03), new THREE.Vector3(0, 0.06, 0.22), new THREE.Vector3(0, 0, 0.42)), 10, 0.011, 5), WOOD), box('#efe6d0', 0.005, 0.005, 0.44, 0, 0, 0.2)]),
+  mallet: () => join([pole(0.2, 0.05, 0.013), tint(new THREE.CylinderGeometry(0.028, 0.03, 0.09, 8).translate(0, -0.005, 0.15), '#8a6540')]),
+  chisel: () => join([tint(new THREE.CylinderGeometry(0.009, 0.004, 0.17, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.02), COPPER)]),
+  tongs: () => join([box('#8f6a45', 0.012, 0.012, 0.32, -0.012, 0, 0.12), box('#8f6a45', 0.012, 0.012, 0.32, 0.012, 0, 0.12)]),
+  peg: () => pole(0.42, -0.08, 0.022),
+  stalks: () => join(Array.from({ length: 7 }, (_, i) => join([
+    tint(new THREE.CylinderGeometry(0.004, 0.005, 0.46, 3).rotateX(Math.PI / 2 + (i - 3) * 0.05).translate((i % 3 - 1) * 0.012, (i % 2) * 0.012, 0.04), '#b9a04a'),
+    tint(new THREE.ConeGeometry(0.016, 0.09, 4).rotateX(Math.PI / 2 + (i - 3) * 0.05).translate((i % 3 - 1) * 0.02, (i - 3) * -0.012, 0.3), '#e2b548'),
+  ]))),
+  axe: () => join([pole(0.72, 0.09, 0.018), box(COPPER, 0.024, 0.13, 0.1, 0, -0.08, 0.4), box(COPPER, 0.034, 0.06, 0.07, 0, 0, 0.4), box('#f0c088', 0.01, 0.15, 0.03, 0, -0.14, 0.4).scale(1, 1, 1)]),
+  pick: () => join([pole(0.8, 0.05, 0.018), tint(new THREE.ConeGeometry(0.03, 0.22, 5).rotateZ(Math.PI).translate(0, -0.12, 0.42), FLINT), tint(new THREE.ConeGeometry(0.03, 0.16, 5).translate(0, 0.09, 0.42), FLINT)]),
+  shovel: () => join([pole(0.94, 0.06, 0.018), box(COPPER, 0.13, 0.016, 0.17, 0, -0.01, 0.58)]),
+  hoe: () => join([pole(0.98, 0.13, 0.018), box(COPPER, 0.13, 0.15, 0.018, 0, -0.08, 0.6)]),
   hammer: () => join([pole(0.36, 0.1), tint(new THREE.CylinderGeometry(0.042, 0.048, 0.14, 8).translate(0, -0.01, 0.27), FLINT)]),
   basket: () => join([
     tint(new THREE.CylinderGeometry(0.12, 0.08, 0.11, 12, 1, true).translate(0.02, -0.09, 0.06), '#c89a58'),
@@ -180,44 +260,79 @@ const TOOLS: Record<ToolKind, () => THREE.BufferGeometry> = {
     tint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, -0.36, -0.1], [0, -0.22, 0.02], [0, 0, 0.0], [0, 0.22, 0.02], [0, 0.36, -0.1]].map((p) => new THREE.Vector3(...p as [number, number, number]))), 16, 0.013, 6), WOOD),
     box('#efe6d0', 0.005, 0.71, 0.005, 0, 0, -0.1),
     tint(new THREE.CylinderGeometry(0.005, 0.005, 0.44, 4).rotateX(Math.PI / 2).translate(0, 0.01, 0.06), '#5a3d24'),
-  ]),
+  ]).rotateX(Math.PI / 2),
   sling: () => join([box('#cdb48a', 0.012, 0.3, 0.012, 0, -0.16, 0.02), tint(new THREE.SphereGeometry(0.035, 8, 6).translate(0, -0.33, 0.02), '#a89f98')]),
   knife: () => join([pole(0.1, 0, 0.014), tint(new THREE.ConeGeometry(0.024, 0.24, 4).scale(0.35, 1, 1).rotateX(Math.PI / 2).translate(0, 0, 0.17), '#cfc9bd')]),
   sickle: () => join([pole(0.14, 0, 0.016), tint(new THREE.TorusGeometry(0.13, 0.012, 4, 12, Math.PI * 1.1).scale(1, 1, 0.5).rotateX(Math.PI / 2).rotateY(1.2).translate(-0.06, 0, 0.18), COPPER)]),
   club: () => join([pole(0.5, 0.15, 0.024), tint(new THREE.CylinderGeometry(0.075, 0.045, 0.28, 9).rotateX(Math.PI / 2).translate(0, 0, 0.5), '#4a3322'), ...[0, 1, 2, 3].map((i) => tint(new THREE.ConeGeometry(0.014, 0.05, 4).translate(0, 0.09, 0).rotateZ(i * 1.57).translate(0, 0, 0.54), '#cfc9bd'))]),
 };
+/** Held in the left hand. */
+const LEFT = new Set<ToolKind>(['bow', 'chisel', 'tongs', 'peg', 'stalks']);
 const ARMS: Partial<Record<FighterKind, ToolKind>> = {
   swordsman: 'sword', spearman: 'spear', horseman: 'sword', archer: 'bow', slinger: 'sling', bandit: 'knife', bowman: 'bow', brute: 'club',
 };
 
-/** The tool that goes with the job. Loads are carried home with empty hands. */
-export function toolOf(u: Figure, stage?: string): ToolKind | null {
-  const own = ARMS[u.kind];
+const DEEDS: Partial<Record<FighterKind, Deed>> = { swordsman: 'slash', spearman: 'stab', horseman: 'slash', archer: 'shoot', slinger: 'sling', bandit: 'slash', bowman: 'shoot', brute: 'smash' };
+const KING_ARMS: Record<KingWeapon, readonly [ToolKind, Deed]> = { sword: ['sword', 'slash'], spear: ['spear', 'stab'], bow: ['bow', 'shoot'], mace: ['club', 'smash'] };
+const armOf = (u: Figure) => (u.weapon ? KING_ARMS[u.weapon][0] : ARMS[u.kind]);
+const GATHER = { tree: 'chop', stone: 'pick', copper: 'pick', gold: 'pick', clay: 'dig', bush: 'gather' } as const;
+/** What each piece of work needs in the right hand, and in the left. */
+const NEEDS: Partial<Record<Deed, readonly [ToolKind | null, (ToolKind | null)?]>> = {
+  chop: ['axe'], pick: ['pick'], dig: ['shovel'], hoe: ['hoe'], hammer: ['hammer', 'peg'], lay: ['brick'], reap: ['sickle', 'stalks'], gather: ['basket'], sow: ['basket'],
+  drill: ['drillbow'], saw: ['saw'], forge: ['hammer', 'tongs'], carve: ['mallet', 'chisel'], stab: ['spear'], gut: ['knife'], dip: ['jar'], pour: ['jar'], drum: ['drum'], lamp: ['lamp'],
+};
+/** What work somebody is on, whether they are at it already or still on their way. */
+function deedOf(u: Figure, stage?: string, place?: BuildingKind, feast?: string): Deed | null {
+  const own = u.weapon ? KING_ARMS[u.weapon][1] : DEEDS[u.kind];
   if (own) return own;
-  if (!u.task || u.dropId != null) return null;
+  if (!u.task || u.dropId != null || u.ploughing) return null;
   switch (u.task.type) {
-    case 'gather':
-      return ({ tree: 'axe', stone: 'pick', copper: 'pick', gold: 'pick', clay: 'shovel', bush: 'basket' } as const)[u.task.kind];
-    case 'farm':
-      if (u.ploughing) return null;
-      return stage === 'ripe' ? 'sickle' : stage === 'sow' ? 'basket' : 'hoe';
-    case 'build':
-    case 'craft':
-      return 'hammer';
+    case 'gather': return GATHER[u.task.kind as keyof typeof GATHER] ?? 'gather';
+    case 'farm': return stage === 'ripe' ? 'reap' : stage === 'sow' ? 'sow' : 'hoe';
+    case 'build': return u.id % 5 < 2 ? 'hammer' : 'lay';
+    case 'craft': return CRAFTS[place!] ?? 'grind';
     case 'hunt':
-    case 'attack':
-      return 'spear';
-    default:
-      return null;
+    case 'attack': return 'stab';
+    case 'douse': return u.pail ? 'pour' : 'dip';
+    // Everybody has a lamp in the night of lamps. Else there are drums, dancers, and people who clap.
+    case 'feast': return feast === 'lamps' ? 'lamp' : u.id % 9 === 3 ? 'drum' : u.id % 5 < 2 ? 'clap' : 'dance';
+    default: return null;
   }
 }
+const isOld = (u: Figure) => u.kind === 'villager' && (u.life ? !!u.old : u.id % 9 === 4);
+const isGrown = (u: Figure) => u.years === undefined;
+/** Children are as tall as their years. */
+const growth = (u: Figure) => (u.years === undefined ? 1 : 0.42 + 0.46 * Math.min(1, u.years / LIFE.grown));
 
+const CLOAK = new THREE.Color('#c2331f');
 const HEALTHY = new THREE.Color('#8fcf5a');
 const HURT = new THREE.Color('#e8542f');
 const WHITE = new THREE.Color('#ffffff');
+/** Brighter than white: it has to lift the dark of the hair. */
+const GREY = new THREE.Color(5.2, 6.4, 7.4);
+const ONE = new THREE.Vector3(1, 1, 1);
 const CYCLE = Math.PI * 2;
-/** How far the legs swing. A long skirt allows only short steps. */
-const swingOf = (u: Figure) => (isWoman(u) ? 0.42 : 0.56);
+/** A sprig of herbs on a dark coin: somebody needs a healer. */
+const herbSign = () => paint(64, 64, (c) => {
+  c.fillStyle = '#232a1c';
+  c.strokeStyle = '#b9cf7a';
+  c.lineWidth = 4;
+  c.beginPath();
+  c.arc(32, 32, 28, 0, CYCLE);
+  c.fill();
+  c.stroke();
+  c.lineWidth = 3;
+  c.beginPath();
+  c.moveTo(32, 51);
+  c.quadraticCurveTo(30, 32, 33, 14);
+  c.stroke();
+  c.fillStyle = '#b9cf7a';
+  for (const [x, y, turn] of [[24, 38, -0.7], [41, 34, 0.7], [25, 26, -0.7], [40, 22, 0.7]]) {
+    c.beginPath();
+    c.ellipse(x, y, 4.5, 9, turn, 0, CYCLE);
+    c.fill();
+  }
+});
 /** Ground covered by two steps, for each unit of swing. */
 const STRIDE = 1.9;
 /** How high a rider sits above the ground, compared to someone standing. */
@@ -241,60 +356,111 @@ interface Look {
   /** 0 resting, 1 working. */
   labour: number;
   time: number;
+  load: number;
+  low: number;
+  wipe: number;
+  talk: number;
+  sit: number;
+  greet: number;
+  drink: number;
+  /** The one they talk to. */
+  friend: number;
+  /** How much higher the ground is under the right foot than under the left. */
+  slope: number;
+  /** Seconds of rest left, and seconds spent standing about. */
+  rest: number;
+  still: number;
+  jolt: number;
+  /** The deed that goes on, and the tools for it. They change only between two strokes. */
+  deed: Deed | null;
   horse?: Gait;
+  guard: number;
+  run: number;
+  blow: number;
 }
+
+/** Who and what somebody has beside them. */
+interface Company {
+  friend?: Figure;
+  passing?: Figure;
+  well?: { x: number; z: number };
+  fire?: { x: number; z: number };
+}
+/** Nothing to do with their hands. The officers of the court stand and talk. */
+const rests = (u: Figure) => u.task?.type === 'idle' || u.task?.type === 'serve';
 
 /** Draws every person with one instanced mesh per garment, all bent by the same bones, so crowds stay cheap. */
 export class UnitView {
   readonly group = new THREE.Group();
   /** Called at each stroke of a tool, for sound. */
-  onStroke: ((u: Figure, tool: ToolKind | null) => void) | null = null;
+  onStroke: ((u: Figure, tool: ToolKind | null, deed?: Deed | null) => void) | null = null;
   /** What is happening on the field someone works on: it decides the tool. */
   stageOf: ((field: number) => string | undefined) | null = null;
+  /** The kind of a workshop. */
+  placeOf: ((id: number) => BuildingKind | undefined) | null = null;
   private rig: Rig;
+  private poser: Poser;
+  private props = new Map<Deed | 'wheel' | 'dice', THREE.InstancedMesh>();
+  /** Which feast is held. */
+  feast: string | undefined;
+  private mover: Mover = { id: 0, kind: 'villager', woman: false, old: false, carry: null, ploughing: false, deed: null, tool: null, shield: false, mounted: false, guard: 0, run: 0 };
   private parts: Part[] = [];
   private horses: { rig: Rig; beast: Beast; meshes: THREE.InstancedMesh[] } | null = null;
   private rings: THREE.InstancedMesh;
   private loads = new Map<Resource, THREE.InstancedMesh>();
   private bars: THREE.InstancedMesh;
+  /** Over the heads of the ill. */
+  private signs: THREE.InstancedMesh;
   private tools = new Map<ToolKind, THREE.InstancedMesh>();
   private scale = new THREE.Vector3();
+  private over = new THREE.Vector3();
   private barColor = new THREE.Color();
   private looks = new Map<number, Look>();
   private matrix = new THREE.Matrix4();
+  private spin = new THREE.Matrix4();
 
   constructor(
     private capacity: number,
     private ground: Ground,
-    riders: boolean,
+    private riders: boolean,
   ) {
     this.rig = new Rig(SKELETON, capacity);
+    this.poser = new Poser(this.rig);
     const lambert = (map: THREE.Texture | null, twoSided = false) => new THREE.MeshLambertMaterial({ map, vertexColors: true, side: twoSided ? THREE.DoubleSide : THREE.FrontSide });
-    const add = (shape: () => THREE.BufferGeometry, material: THREE.Material, who: Part['who'], color?: Part['color'], shadow = true) => {
-      const mesh = this.rig.part(shape(), material, shadow, simpler(shape));
+    const add = (shape: () => THREE.BufferGeometry, material: THREE.Material, who: Part['who'], color?: Part['color'], shadow = true, nature?: Nature) => {
+      const mesh = this.rig.part(shape(), material, shadow, simpler(shape), nature);
       mesh.receiveShadow = true;
       if (color) mesh.setColorAt(0, WHITE);
       this.group.add(mesh);
       this.parts.push({ mesh, who, color });
     };
     const tone = (u: Figure) => pick(SKIN, u.id, 0);
-    add(man, lambert(face('man')), isMan, tone);
-    add(woman, lambert(face('woman')), isWoman, tone);
-    add(dhoti, lambert(cloth('stripes')), isVillageMan, (u) => pick(COTTON, u.id, 1));
-    add(shawl, lambert(cloth('trefoil')), isVillageMan, (u) => pick(SHAWLS, u.id, 2));
-    add(shortHair, lambert(hair()), isVillageMan);
-    add(beard, lambert(hair()), (u) => isMan(u) && u.id % 3 !== 0, undefined, false);
-    add(manJewels, lambert(null), isVillageMan, undefined, false);
-    add(blouse, lambert(cloth('plain')), isWoman, (u) => pick(BLOUSES, u.id, 4));
-    add(skirt, lambert(cloth('hem'), true), isWoman, (u) => pick(SKIRTS, u.id, 1));
-    add(longHair, lambert(hair()), isWoman);
-    add(veil, lambert(cloth('trefoil')), isVeiled, (u) => pick(SHAWLS, u.id, 2));
-    add(womanJewels, lambert(null), isWoman, undefined, false);
-    add(tunic, lambert(cloth('plain')), isArmed, uniform);
+    add(man, lambert(faces('man')), isMan, tone, true, 'skin');
+    add(woman, lambert(faces('woman')), isWoman, tone, true, 'skin');
+    add(dhoti, lambert(cloth('stripes')), isVillageMan, (u) => (u.royal ? ROYAL_GOLD : pick(COTTON, u.id, 1)), true, 'cloth');
+    add(shawl, lambert(cloth('trefoil')), (u) => isVillageMan(u) && isGrown(u), (u) => (u.royal ? ROYAL_RED : u.office ? OFFICE_CLOTH[u.office] : pick(SHAWLS, u.id, 2)), true, 'cloth');
+    const locks = (u: Figure) => (isOld(u) ? GREY : WHITE);
+    add(shortHair, lambert(hair()), isVillageMan, locks);
+    add(beard, lambert(hair()), (u) => isMan(u) && isGrown(u) && (u.id % 3 !== 0 || isOld(u)), locks, false);
+    add(manJewels, lambert(null), (u) => isVillageMan(u) && isGrown(u), undefined, false);
+    add(blouse, lambert(cloth('plain')), isWoman, (u) => (u.royal ? ROYAL_GOLD : pick(BLOUSES, u.id, 4)));
+    add(skirt, lambert(cloth('hem'), true), isWoman, (u) => (u.royal ? ROYAL_RED : pick(SKIRTS, u.id, 1)), true, 'cloth');
+    add(longHair, lambert(hair()), isWoman, locks, true, 'cloth');
+    add(veil, lambert(cloth('trefoil')), isVeiled, (u) => (u.royal ? ROYAL_GOLD : u.office ? OFFICE_CLOTH[u.office] : pick(SHAWLS, u.id, 2)), true, 'cloth');
+    add(womanJewels, lambert(null), (u) => isWoman(u) && isGrown(u), undefined, false);
+    add(tunic, lambert(cloth('plain')), isArmed, uniform, true, 'cloth');
     add(armour, lambert(null, true), isArmed);
-    if (riders) add(turban, lambert(cloth('plain')), isGuard, uniform);
+    if (riders) {
+      add(turban, lambert(cloth('plain')), (u) => isGuard(u) || (!!u.office && isVillageMan(u)), (u) => (u.office ? OFFICE_CLOTH[u.office] : uniform(u)));
+      const gold = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#8a6a34' });
+      add(diadem, gold, (u) => !!u.royal, undefined, false);
+      add(plume, lambert(null), (u) => isGuard(u) && rankOf(u.drill) >= 2, (u) => PLUMES[rankOf(u.drill) - 2]);
+    }
     else add(hood, lambert(cloth('plain')), isRaider, uniform);
-    if (riders) add(shield, lambert(null, true), (u) => u.kind === 'swordsman' || u.kind === 'spearman' || u.kind === 'horseman');
+    if (riders) add(shield, lambert(null, true), hasShield);
+    if (riders) add(shortHair, lambert(hair()), isKing);
+    if (riders) add(cape, lambert(cloth('trefoil'), true), (u) => isKing(u) || (!!u.royal && isMan(u) && isGrown(u)), () => CLOAK, true, 'cloth');
+    if (riders) add(crown, new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#8a6a34' }), isKing);
     if (riders) {
       const beast = horse();
       const plain = simpler(horse);
@@ -307,8 +473,9 @@ export class UnitView {
       }) };
     }
     for (const kind of Object.keys(TOOLS) as ToolKind[]) {
-      const left = kind === 'bow';
-      const mesh = this.rig.part(onBone(TOOLS[kind]().translate(left ? -HAND[0] : HAND[0], HAND[1], HAND[2]), left ? 12 : 11), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+      const left = LEFT.has(kind);
+      const shape = kind === 'drum' ? onBone(TOOLS.drum(), B.hips) : onBone(TOOLS[kind]().translate(left ? -HAND[0] : HAND[0], HAND[1], HAND[2]), B.held[left ? 1 : 0]);
+      const mesh = this.rig.part(shape, kind === 'lamp' ? new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
       this.group.add(mesh);
       this.tools.set(kind, mesh);
     }
@@ -329,9 +496,16 @@ export class UnitView {
       mesh.castShadow = true;
       this.loads.set(resource, mesh);
     }
+    for (const [deed, shape] of [...Object.entries(PROPS), ['wheel', wheel], ['dice', dice]] as [Deed | 'wheel' | 'dice', () => THREE.BufferGeometry][]) {
+      const mesh = overlay(shape(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.props.set(deed, mesh);
+    }
     this.bars = overlay(new THREE.PlaneGeometry(0.7, 0.08), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true }));
     this.bars.renderOrder = 4;
     this.bars.setColorAt(0, HEALTHY);
+    this.signs = overlay(new THREE.PlaneGeometry(0.34, 0.34), new THREE.MeshBasicMaterial({ map: herbSign(), depthTest: false, transparent: true }));
+    this.signs.renderOrder = 4;
   }
 
   position(id: number): Look | undefined {
@@ -346,7 +520,7 @@ export class UnitView {
   /** `alpha` is how far we are between the previous tick and the current one. */
   update(units: readonly Figure[], selected: Set<number>, alpha: number, dt: number, camera: THREE.Camera, window: Window) {
     const distant = window.zoom > DISTANT;
-    const overlays = [this.rings, ...this.loads.values(), this.bars];
+    const overlays = [this.rings, ...this.loads.values(), ...this.props.values(), this.bars, this.signs];
     for (const mesh of overlays) mesh.count = 0;
     this.rig.begin(distant);
     this.horses?.rig.begin(distant);
@@ -354,10 +528,11 @@ export class UnitView {
       const alive = new Set(units.map((u) => u.id));
       for (const id of this.looks.keys()) if (!alive.has(id)) this.looks.delete(id);
     }
+    this.meet(units, dt);
     for (const u of units.slice(0, this.capacity)) {
       let look = this.looks.get(u.id);
       if (!look) {
-        look = { x: u.x, y: 0, z: u.z, facing: 0.6, stride: u.id * 1.7, effort: 0, labour: 0, time: u.id * 3.1 };
+        look = { x: u.x, y: 0, z: u.z, facing: 0.6, stride: u.id * 1.7, effort: 0, labour: 0, time: u.id * 3.1, load: 0, low: 0, wipe: 0, talk: 0, sit: 0, greet: 0, drink: 0, friend: -1, slope: 0, rest: 0, still: 0, jolt: 0, deed: null, guard: 0, run: 0, blow: 0 };
         this.looks.set(u.id, look);
       }
       const x = u.prevX + (u.x - u.prevX) * alpha;
@@ -365,12 +540,20 @@ export class UnitView {
       const moved = Math.min(0.5, Math.hypot(x - look.x, z - look.z));
       look.x = x;
       look.z = z;
-      look.y = this.ground.footingAt(x, z);
-      const tool = toolOf(u, u.task?.type === 'farm' ? this.stageOf?.(u.task.id) : undefined);
-      this.live(u, look, moved, dt, tool);
-      if (Math.hypot(x - window.x, z - window.z) > window.r) continue;
-      this.draw(u, look, tool, selected.has(u.id), camera);
+      look.y = this.ground.footingAt(x, z) + (u.lift ?? 0);
+      const id = u.task && 'id' in u.task ? u.task.id : -1;
+      const deed = deedOf(u, u.task?.type === 'farm' ? this.stageOf?.(id) : undefined, u.task?.type === 'craft' ? this.placeOf?.(id) : undefined, this.feast);
+      // Nobody changes tools in the middle of a stroke.
+      if (deed !== look.deed && (look.labour < 0.15 || !deed || !look.deed || HOW[deed].low !== HOW[look.deed].low)) look.deed = deed;
+      this.live(u, look, moved, dt);
+      if (Math.hypot(x - window.x, z - window.z) > window.r || behind(window, x, z) || (u.kind !== 'king' && atLens(window, x, z))) continue;
+      if (!distant && look.effort < 0.5 && !u.lift) {
+        const [dx, dz] = [Math.cos(look.facing) * 0.09, -Math.sin(look.facing) * 0.09];
+        look.slope = THREE.MathUtils.clamp(this.ground.footingAt(x - dx, z - dz) - this.ground.footingAt(x + dx, z + dz), -0.12, 0.12);
+      }
+      this.draw(u, look, selected.has(u.id), camera);
     }
+    this.drawSteed(alpha, dt, window);
     this.rig.end();
     this.horses?.rig.end();
     for (const mesh of overlays) {
@@ -381,35 +564,182 @@ export class UnitView {
     }
   }
 
-  private live(u: Figure, look: Look, moved: number, dt: number, tool: ToolKind | null) {
-    const walking = u.path.length > 0;
-    const ahead = walking ? u.path[0] : u.working ? u.focus : null;
+  /** Whether there is water to drink at this place. */
+  atWell: ((x: number, z: number) => { x: number; z: number } | undefined) | null = null;
+  /** The evening fire, for whoever stands near it. */
+  atFire: ((x: number, z: number) => { x: number; z: number } | undefined) | null = null;
+  private company = 0;
+  private met = new Map<number, Company>();
+
+  /** Who stands beside whom. People change slowly, so four times a second is enough. */
+  private meet(units: readonly Figure[], dt: number) {
+    this.company -= dt;
+    if (this.company > 0) return;
+    this.company = 0.25;
+    this.met.clear();
+    const people = units.filter((u) => u.kind === 'villager');
+    const cells = new Map<string, Figure[]>();
+    const cell = (x: number, z: number) => `${Math.floor(x / 2)},${Math.floor(z / 2)}`;
+    for (const u of people) {
+      const key = cell(u.x, u.z);
+      cells.get(key)?.push(u) ?? cells.set(key, [u]);
+    }
+    for (const u of people) {
+      if (u.path.length || u.working || u.carry || u.gaze !== undefined || !rests(u)) continue;
+      const found: Company = { well: this.atWell?.(u.x, u.z), fire: this.atFire?.(u.x, u.z) };
+      let near = 2;
+      let close = 1.7;
+      for (let dx = -2; dx <= 2; dx += 2) for (let dz = -2; dz <= 2; dz += 2) for (const o of cells.get(cell(u.x + dx, u.z + dz)) ?? []) {
+        if (o === u) continue;
+        const d = Math.hypot(o.x - u.x, o.z - u.z);
+        if (!o.path.length && !o.working && rests(o)) { if (d < near) [near, found.friend] = [d, o]; }
+        else if (o.path.length && d < close) [close, found.passing] = [d, o];
+      }
+      this.met.set(u.id, found);
+    }
+  }
+
+  private live(u: Figure, look: Look, moved: number, dt: number) {
+    const striking = u.blow !== undefined;
+    const walking = u.path.length > 0 && !(striking && !rides(u));
+    const faced = look.facing;
+    const { deed } = look;
+    const how = deed ? HOW[deed] : null;
+    let ahead = walking ? u.path[0] : u.working ? u.focus : null;
+    // Craftsmen sit with their backs to the workshop, their work in front of them.
+    if (ahead && !walking && how?.low) ahead = { x: 2 * u.x - ahead.x, z: 2 * u.z - ahead.z };
     look.time += dt;
+    const ease = (now: number, to: number, speed: number) => now + (to - now) * (1 - Math.exp(-dt * speed));
+    look.rest = Math.max(0, look.rest - dt);
     if (ahead && dt) {
-      look.facing = turnTo(look.facing, Math.atan2(ahead.x - u.x, ahead.z - u.z), 1 - Math.exp(-dt * 10));
+      look.facing = turnTo(look.facing, Math.atan2(ahead.x - u.x, ahead.z - u.z), 1 - Math.exp(-dt * (walking ? 9 : 6)));
       const beat = Math.floor((look.stride - Math.PI / 2) / CYCLE);
       // Feet move with the ground covered, so they never slide.
-      look.stride += walking ? (moved / (STRIDE * swingOf(u))) * CYCLE : dt * 7;
-      // The tool lands as the arm swings lowest.
-      if (!walking && Math.floor((look.stride - Math.PI / 2) / CYCLE) > beat) this.onStroke?.(u, tool);
+      if (walking) look.stride += (moved / (STRIDE * growth(u) * (1 + look.run * 0.75) * swingOf({ woman: isWoman(u), old: isOld(u), id: u.id }, look.load))) * CYCLE;
+      else if (!look.rest) look.stride += dt * CYCLE * (how?.pace ?? 1) * (0.9 + noise(u.id, 5, 374) * 0.2);
+      // The tool lands between two strokes.
+      const next = Math.floor((look.stride - Math.PI / 2) / CYCLE);
+      if (!walking && next > beat) {
+        if (deed !== 'dance' && deed !== 'lamp') this.onStroke?.(u, deed && NEEDS[deed] ? (NEEDS[deed]![0] ?? null) : armOf(u) ?? null, deed);
+        // Heavy work makes tired: now and then somebody stops and wipes the sweat away.
+        if (how?.heavy && u.kind === 'villager' && noise(next, u.id, 375) < 0.1) look.rest = 2.4;
+      }
     }
-    look.effort += ((walking ? 1 : 0) - look.effort) * (1 - Math.exp(-dt * 9));
-    look.labour += ((u.working && !walking ? 1 : 0) - look.labour) * (1 - Math.exp(-dt * 8));
-    if (u.kind === 'horseman') {
+    if (!ahead && u.gaze !== undefined) look.facing = turnTo(look.facing, u.gaze, 1 - Math.exp(-dt * 1.6));
+    if (striking) {
+      // The blow follows the simulation exactly, so that it lands when it hurts.
+      const p = u.blow!;
+      const t = p < BLOW.lands ? 0.42 + 0.58 * (p / BLOW.lands) : 1 + 0.2 * ((p - BLOW.lands) / (1 - BLOW.lands));
+      look.stride = Math.PI / 2 + CYCLE * t;
+      if (look.blow < BLOW.lands && p >= BLOW.lands) this.onStroke?.(u, armOf(u) ?? null);
+      look.blow = p;
+    } else look.blow = 0;
+    const busy = (u.working && !walking) || striking;
+    const met = !walking && !busy ? this.met.get(u.id) : undefined;
+    look.still = walking || busy ? 0 : look.still + dt;
+    // First a drink, if there is a well; then a talk; later they sit down.
+    const thirst = !!met?.well && look.still > 0.4 && look.still < 6;
+    const talks = !!met?.friend && !thirst;
+    const greets = !!met?.passing && !talks && !thirst && look.sit < 0.3;
+    // Around the fire everybody looks into the flames.
+    const facing = thirst ? met!.well : met?.fire ? met.fire : talks ? met!.friend : greets ? met!.passing : undefined;
+    if (facing && dt) look.facing = turnTo(look.facing, Math.atan2(facing.x - u.x, facing.z - u.z), 1 - Math.exp(-dt * 3));
+    if (u.heading !== undefined) look.facing = turnTo(faced, u.heading, 1 - Math.exp(-dt * 16));
+    look.guard = ease(look.guard, u.guard ? 1 : 0, 12);
+    look.run = ease(look.run, u.fast && walking ? 1 : 0, 6);
+    look.effort = ease(look.effort, walking ? 1 : 0, walking ? 7 : 9);
+    look.labour = ease(look.labour, busy ? 1 : 0, striking ? 22 : busy ? 5 : 7);
+    look.wipe = ease(look.wipe, look.rest > 0.35 && busy ? 1 : 0, 6);
+    look.drink = ease(look.drink, thirst ? 1 : 0, 4);
+    look.talk = ease(look.talk, talks ? 1 : 0, 3);
+    look.greet = ease(look.greet, greets ? 1 : 0, 5);
+    look.sit = ease(look.sit, met && !thirst && !u.office && (met.fire ? look.still > 1 + noise(u.id, 7, 376) * 5 && noise(u.id, 8, 376) < 0.85 : look.still > 16 + noise(u.id, 7, 376) * 30 && noise(u.id, 8, 376) < 0.6) ? 1 : 0, walking ? 12 : 3);
+    // While they sit at work, what they brought stands beside them.
+    look.load = ease(look.load, (u.carry && !(busy && how?.low)) || (u.pail && !busy) ? 1 : 0, 7);
+    look.friend = talks && met!.friend!.id > u.id ? met!.friend!.id : -1;
+    look.low = ease(look.low, busy && how?.low ? 1 : 0, walking ? 12 : 4);
+    if (!rides(u)) delete look.horse;
+    else {
       look.horse ??= { phase: u.id * 0.3, effort: 0, run: 0, graze: 0, crouch: 0, strike: 0, fallen: 0, time: u.id * 2.7 };
       const h = look.horse;
       h.time += dt;
-      h.phase += moved / 2.5;
+      const trots = isKing(u) && look.run < 0.98 ? 0.25 + look.run * 0.75 : 1;
+      h.phase += moved / (isKing(u) ? 2.1 + look.run * 2.6 : 2.5);
       h.effort = look.effort;
-      h.run = look.effort;
+      h.run = look.effort * trots;
       h.graze += ((!walking && !u.working && Math.sin(h.time * 0.2 + u.id) > 0.55 ? 0.8 : 0) - h.graze) * (1 - Math.exp(-dt * 2));
     }
   }
 
-  private draw(u: Figure, look: Look, tool: ToolKind | null, chosen: boolean, camera: THREE.Camera) {
-    const size = (SIZE[u.kind] ?? 1) * (isWoman(u) ? 0.95 : 1);
-    this.scale.setScalar(size);
-    this.pose(u, look, tool);
+  /** What is in the right hand and in the left. */
+  private toolsOf(u: Figure, look: Look): readonly (ToolKind | null | undefined)[] {
+    const own = armOf(u);
+    if (own) return [own];
+    const { deed } = look;
+    if (u.carry || u.ploughing) return [];
+    if (!deed) return isOld(u) || u.office === 'mantrin' || u.office === 'gramika' || u.office === 'pradeshta' ? ['stick'] : [];
+    const [right, left] = NEEDS[deed] ?? [];
+    const t = (((look.stride - Math.PI / 2) / CYCLE) % 1 + 1) % 1;
+    // The brick stays on the wall, and the hand comes back for the next one.
+    const held = deed !== 'lay' || (look.labour > 0.5 && !look.rest && (t > 0.5 || t < 0.08));
+    return [held && (look.labour > 0.4 || !(HOW[deed].low || deed === 'dip' || deed === 'pour')) ? right : null, look.labour > 0.4 && !look.rest ? left : null];
+  }
+
+  /** A horse without a rider, that waits or comes when it is called. */
+  steed: (Pick<Walker, 'x' | 'z' | 'prevX' | 'prevZ' | 'path'> & { facing: number }) | null = null;
+  private steedLook: (Gait & { facing: number }) | null = null;
+
+  private drawSteed(alpha: number, dt: number, window: Window) {
+    const { steed: s, horses } = this;
+    if (!s || !horses) return;
+    const h = (this.steedLook ??= { phase: 0, effort: 0, run: 0, graze: 0, crouch: 0, strike: 0, fallen: 0, time: 3, facing: s.facing });
+    const x = s.prevX + (s.x - s.prevX) * alpha;
+    const z = s.prevZ + (s.z - s.prevZ) * alpha;
+    const moves = s.path.length > 0;
+    h.time += dt;
+    if (dt) h.phase += (Math.min(1, Math.hypot(s.x - s.prevX, s.z - s.prevZ)) * TICKS_PER_SECOND * dt) / 3.2;
+    h.effort += ((moves ? 1 : 0) - h.effort) * (1 - Math.exp(-dt * 8));
+    h.run = h.effort * 0.8;
+    h.graze += ((!moves && Math.sin(h.time * 0.21) > -0.1 ? 0.9 : 0) - h.graze) * (1 - Math.exp(-dt * 2));
+    h.facing = turnTo(h.facing, s.facing, 1 - Math.exp(-dt * 8));
+    if (Math.hypot(x - window.x, z - window.z) > window.r) return;
+    const { rig, beast, meshes } = horses;
+    moveBeast(rig.angles, rig.root, beast, h);
+    this.matrix.makeRotationY(h.facing).setPosition(x, this.ground.footingAt(x, z), z);
+    const row = rig.pose();
+    for (const mesh of meshes) rig.show(mesh, row, this.matrix);
+  }
+
+  private draw(u: Figure, look: Look, chosen: boolean, camera: THREE.Camera) {
+    const tools = this.toolsOf(u, look);
+    const size = (SIZE[u.kind] ?? 1) * (isWoman(u) && isGrown(u) ? 0.95 : 1) * growth(u);
+    const build = noise(u.id, 1, 377);
+    this.scale.set(size * (0.92 + build * 0.2), size * (0.95 + noise(u.id, 2, 377) * 0.09), size * (0.92 + build * 0.2));
+    // Small bodies are rounder, with larger heads.
+    if (!isGrown(u)) {
+      this.scale.x *= 1.32 - growth(u) * 0.32;
+      this.scale.z *= 1.32 - growth(u) * 0.32;
+    }
+    const { own } = this.rig;
+    own[0] = isOld(u) ? 3 : Math.floor(noise(u.id, 3, 377) * 2.999);
+    own[1] = (look.time + build * 5) % (2.6 + build * 2.4) < 0.14 ? 1 : 0;
+    own[2] = look.time % 1000;
+    own[3] = look.effort;
+    const { mover } = this;
+    mover.id = u.id;
+    mover.kind = u.kind;
+    mover.woman = isWoman(u);
+    mover.old = isOld(u);
+    mover.carry = u.carry?.resource ?? null;
+    mover.ploughing = !!u.ploughing;
+    mover.deed = look.deed;
+    mover.tool = tools[0] ?? null;
+    mover.shield = this.riders && hasShield(u);
+    mover.mounted = rides(u);
+    mover.guard = look.guard;
+    mover.run = look.horse ? 0 : look.run;
+    look.jolt = look.horse ? look.horse.phase * CYCLE + 1.2 : 0;
+    this.poser.pose(mover, look);
     let rise = 0;
     if (look.horse && this.horses) {
       const { rig, beast, meshes } = this.horses;
@@ -420,20 +750,44 @@ export class UnitView {
       for (const mesh of meshes) rig.show(mesh, row, this.matrix);
     }
     const row = this.rig.pose();
-    this.matrix.makeRotationY(look.facing).scale(this.scale).setPosition(look.x, look.y + rise, look.z);
+    // Dancers turn with the drums.
+    const whirl = look.deed === 'dance' ? Math.sin(look.time * 1.1 + u.id) * 1.1 * look.labour : 0;
+    this.matrix.makeRotationY(look.facing + whirl).scale(this.scale).setPosition(look.x, look.y + rise, look.z);
     for (const { mesh, who, color } of this.parts) if (who(u)) this.rig.show(mesh, row, this.matrix, color?.(u));
-    if (tool) this.rig.show(this.tools.get(tool)!, row, this.matrix);
+    for (const tool of tools) if (tool) this.rig.show(this.tools.get(tool)!, row, this.matrix);
+    if (look.low > 0.25 && look.deed) {
+      const prop = this.props.get(look.deed);
+      prop?.setMatrixAt(prop.count++, this.matrix);
+      if (look.deed === 'throw') {
+        const disc = this.props.get('wheel')!;
+        disc.setMatrixAt(disc.count++, this.spin.makeRotationY(look.time * 9).setPosition(0, 0.15, 0.36).premultiply(this.matrix));
+      }
+    }
 
     const full = FIGHTERS[u.kind].hp;
-    if (u.hp < full) {
+    if (u.hp < full && !isKing(u)) {
       const left = Math.max(0.05, u.hp / full);
-      this.matrix.compose(this.scale.set(look.x, look.y + rise + 1.32 * size, look.z), camera.quaternion, new THREE.Vector3(left, 1, 1));
+      this.matrix.compose(this.over.set(look.x, look.y + rise + 1.32 * size, look.z), camera.quaternion, new THREE.Vector3(left, 1, 1));
       this.bars.setColorAt(this.bars.count, this.barColor.lerpColors(HURT, HEALTHY, left));
       this.bars.setMatrixAt(this.bars.count++, this.matrix);
     }
-    if (u.carry) {
-      const load = this.loads.get(u.carry.resource)!;
-      this.matrix.makeRotationY(look.facing).setPosition(look.x, look.y + this.rig.root.y + 1.14 * size, look.z);
+    if (u.life?.ill) {
+      this.matrix.compose(this.over.set(look.x, look.y + rise + 1.5 * size, look.z), camera.quaternion, ONE);
+      this.signs.setMatrixAt(this.signs.count++, this.matrix);
+    }
+    // Two who sit and talk have a board between them.
+    const other = look.friend >= 0 && look.sit > 0.9 ? this.looks.get(look.friend) : undefined;
+    if (other && other.sit > 0.9 && u.id % 3 && isGrown(u) && Math.hypot(other.x - look.x, other.z - look.z) > 0.75) {
+      const board = this.props.get('dice')!;
+      board.setMatrixAt(board.count++, this.spin.makeRotationY(look.facing).setPosition((look.x + other.x) / 2, (look.y + other.y) / 2, (look.z + other.z) / 2));
+    }
+    const load = u.carry ? this.loads.get(u.carry.resource)! : u.pail && look.labour < 0.4 ? this.loads.get('pottery')! : null;
+    if (load) {
+      const down = look.low;
+      const [side, ahead] = [0.55 * down, 0.05 * down];
+      this.matrix.makeRotationY(look.facing).setPosition(
+        look.x + Math.cos(look.facing) * -side + Math.sin(look.facing) * ahead, look.y + (this.rig.root.y + 1.14 * this.scale.y) * (1 - down) + 0.08 * down, look.z + Math.sin(look.facing) * side + Math.cos(look.facing) * ahead,
+      );
       load.setMatrixAt(load.count++, this.matrix);
     }
     if (chosen) {
@@ -441,162 +795,6 @@ export class UnitView {
       this.matrix.makeScale(r, 1, r).setPosition(look.x, Math.max(look.y, this.ground.waterLevel) + 0.04, look.z);
       this.rings.setMatrixAt(this.rings.count++, this.matrix);
     }
-  }
-
-  /** Bends every joint for what this person is doing. A negative turn around x swings a limb forward. */
-  private pose(u: Figure, look: Look, tool: ToolKind | null) {
-    const { angles: a, root } = this.rig;
-    a.fill(0);
-    const set = (bone: number, x: number, y = 0, z = 0) => {
-      a[bone * 3] += x;
-      a[bone * 3 + 1] += y;
-      a[bone * 3 + 2] += z;
-    };
-    const e = look.effort;
-    const l = look.labour;
-    const s = Math.sin(look.stride);
-    const c = Math.cos(look.stride);
-    const idle = (1 - e) * (1 - l);
-    const breath = Math.sin(look.time * 1.9);
-    const mounted = u.kind === 'horseman';
-    root.set(0, 0, 0);
-    let bend = 0.07 * e + breath * 0.012;
-
-    if (mounted) {
-      const h = look.horse!;
-      const jolt = Math.sin(h.phase * CYCLE + 1.2) * e;
-      set(7, -1.15, 0, -0.62);
-      set(9, -1.15, 0, 0.62);
-      set(8, 1.25);
-      set(10, 1.25);
-      bend += 0.16 * e + jolt * 0.06;
-      set(3, 0.1 * jolt, 0, -0.12);
-      set(4, -0.9);
-      set(5, -0.5, 0, 0.1);
-      set(6, -0.75);
-    } else {
-      // Legs: the thigh leads, the knee folds as the foot comes forward.
-      const swing = swingOf(u);
-      const stand = Math.sin(look.time * 0.35 + u.id) * 0.04 * idle;
-      set(7, -swing * s * e, 0, -0.03);
-      set(9, swing * s * e, 0, 0.03);
-      set(8, (0.12 + 1.05 * Math.max(0, c) ** 1.3 + 0.12 * Math.max(0, s)) * e + 0.02);
-      set(10, (0.12 + 1.05 * Math.max(0, -c) ** 1.3 + 0.12 * Math.max(0, -s)) * e + 0.02);
-      root.y = -0.03 * e * s * s;
-      set(0, 0, -s * 0.16 * e, stand + c * 0.035 * e);
-      set(1, 0, s * 0.26 * e, -stand * 1.4 - c * 0.03 * e);
-      // Arms swing against the legs.
-      set(3, 0.6 * s * e + breath * 0.02 * idle, 0, -0.07);
-      set(5, -0.6 * s * e - breath * 0.02 * idle, 0, 0.07);
-      set(4, -(0.28 + 0.3 * Math.max(0, -s)) * e - 0.16);
-      set(6, -(0.28 + 0.3 * Math.max(0, s)) * e - 0.16);
-    }
-
-    // What the tool does, as an angle to the ground: 0 points ahead, negative points up.
-    let aim = tool === 'spear' ? -1.42 : tool === 'sword' ? 0.75 : tool === 'club' || tool === 'knife' ? 0.5 : 0.35;
-    const still = 1 - l;
-    const arm = (upper: number, bone: number, x: number, y = 0, z = 0) => {
-      const o = (upper + bone) * 3;
-      a[o] = a[o] * still + x * l;
-      a[o + 1] = a[o + 1] * still + y * l;
-      a[o + 2] = a[o + 2] * still + z * l;
-    };
-    if (u.ploughing) {
-      // Both hands on the plough, leaning into it.
-      for (const upper of [3, 5]) {
-        a[upper * 3] = -0.62 + 0.05 * s * e;
-        a[upper * 3 + 2] = upper === 3 ? 0.08 : -0.08;
-        a[(upper + 1) * 3] = -0.55;
-      }
-      bend = 0.24;
-    } else if (l > 0.01) {
-      if (tool === 'bow') {
-        // Draw, hold, loose.
-        const pull = Math.max(0, s);
-        arm(5, 0, -1.5, -0.25, 0.12);
-        arm(5, 1, -0.06);
-        arm(3, 0, -1.35, 0.35, -0.35);
-        arm(3, 1, -0.5 - pull * 1.45);
-        set(1, 0, -0.45 * l);
-        set(2, 0, 0.42 * l);
-      } else if (tool === 'spear') {
-        arm(3, 0, -0.55 - s * 0.7, 0, -0.1);
-        arm(3, 1, -0.95 + s * 0.75);
-        arm(5, 0, -0.95 - s * 0.25, 0.25);
-        arm(5, 1, -0.7);
-        aim = aim * still + 0.06 * l;
-        bend += (0.14 + s * 0.12) * l;
-        if (!mounted) { set(9, -0.35 * l); set(7, 0.3 * l); set(10, 0.3 * l); }
-      } else if (tool === 'sword' || tool === 'club' || tool === 'knife') {
-        arm(3, 0, -1.45 + s * 0.95, 0, -0.25 + s * 0.35);
-        arm(3, 1, -0.75 + s * 0.55);
-        arm(5, 0, -0.75, 0.35);
-        arm(5, 1, -1.25);
-        aim = aim * still + (-1.15 + s * 1.55) * l;
-        set(1, 0, s * 0.3 * l);
-        bend += (0.1 + s * 0.12) * l;
-        if (!mounted) { set(9, -0.32 * l); set(7, 0.26 * l); set(10, 0.32 * l); }
-      } else if (tool === 'sickle') {
-        // Bent low: one hand holds the stalks, the other cuts them.
-        arm(3, 0, -0.95 + s * 0.3, 0.35 * s, -0.1);
-        arm(3, 1, -0.45 + s * 0.2);
-        arm(5, 0, -1.05, 0.25);
-        arm(5, 1, -0.35);
-        aim = 0;
-        bend += (0.72 + s * 0.07) * l;
-        set(7, -0.35 * l);
-        set(9, -0.2 * l);
-        set(8, 0.5 * l);
-        set(10, 0.4 * l);
-        root.y -= 0.045 * l;
-      } else if (tool === 'basket') {
-        const reachOut = Math.sin(look.stride * 0.5);
-        arm(3, 0, -0.55, 0, -0.1);
-        arm(3, 1, -0.75);
-        arm(5, 0, -1.1 + reachOut * 0.35, 0, -0.1);
-        arm(5, 1, -0.55 - Math.max(0, reachOut) * 0.7);
-        aim = 0;
-        bend += 0.3 * l;
-      } else {
-        // Both hands on the tool, over the head and down.
-        const deep = tool === 'hammer' ? 0.62 : 1;
-        arm(3, 0, -1.55 + s * 0.95 * deep, 0.12, 0.1);
-        arm(3, 1, -0.55 + s * 0.35);
-        arm(5, 0, -1.4 + s * 0.85 * deep, tool === 'hammer' ? 0.2 : -0.5, -0.1);
-        arm(5, 1, -0.6 + s * 0.35);
-        aim = aim * still + (-0.75 + s * 1.15 * deep) * l;
-        bend += (0.26 + s * 0.26 * deep) * l;
-        set(8, 0.24 * l);
-        set(10, 0.24 * l);
-        set(7, -0.2 * l);
-        set(9, -0.2 * l);
-        root.y -= 0.012 * l;
-      }
-    } else if (u.carry) {
-      // Loads ride on the head, steadied by one hand, or by two when they are wide.
-      const wide = u.carry.resource === 'wood' || u.carry.resource === 'bricks' || u.carry.resource === 'stone';
-      a[5 * 3] = -2.85;
-      a[5 * 3 + 1] = 0;
-      a[5 * 3 + 2] = 0.12;
-      a[6 * 3] = -0.45;
-      if (wide) {
-        a[3 * 3] = -2.85;
-        a[3 * 3 + 2] = -0.12;
-        a[4 * 3] = -0.45;
-      }
-      bend = 0;
-    } else if (idle > 0.5 && u.kind === 'villager') {
-      // Shift about, look around, rest a hand on the hip.
-      const rest = Math.max(0, Math.sin(look.time * 0.23 + u.id * 2)) ** 3 * idle;
-      set(5, 0.35 * rest, 0, 0.55 * rest);
-      set(6, -1.6 * rest);
-    }
-    set(1, bend);
-    const glance = Math.sin(look.time * 0.4 + u.id) * Math.sin(look.time * 0.93) * 0.6 * idle * (u.carry ? 0.2 : 1);
-    set(2, -bend * 0.6 + (l ? 0.1 * l : 0), glance);
-    a[11 * 3] = aim - (bend + a[9] + a[12]);
-    if (tool === 'spear' && e > 0.1) a[11 * 3] += 0.12 * s * e;
-    a[12 * 3] = -(bend + a[15] + a[18]) + (tool === 'bow' ? 0.9 * still : 0);
   }
 }
 export type { ToolKind };

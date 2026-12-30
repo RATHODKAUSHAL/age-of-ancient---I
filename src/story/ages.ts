@@ -26,5 +26,5 @@ export const WON = {
 export const LOST = {
   title: 'The village is empty',
   tale: ['The last family has packed its pots and gone up the river. Grass will cover the bricks.'],
-  tip: 'People go when happiness stays very low for a while. Keep food in store, and click the face beside the village name to see what they want. On Easy, nobody ever leaves.',
+  tip: 'People go when happiness stays very low for a while. Keep food in store, and open People to see what they want. On Easy, nobody ever leaves.',
 };

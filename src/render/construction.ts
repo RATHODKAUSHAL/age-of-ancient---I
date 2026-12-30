@@ -19,12 +19,24 @@ export const hasFrame = (kind: BuildingKind) => grows(kind) === 'up' && !isLine(
 /** Many small things in one mesh, of which only some are shown. */
 class Pieces {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
-  private ends = [0];
+  private ends: number[];
 
-  constructor(list: THREE.BufferGeometry[], material: THREE.Material) {
-    for (const g of list) this.ends.push(this.ends.at(-1)! + g.attributes.position.count);
-    this.mesh = new THREE.Mesh(mergeGeometries(list), material);
-    for (const g of list) g.dispose();
+  /** All sites of one size look alike, so the shape is made once, under the name `key`. */
+  private static made = new Map<string, { shape: THREE.BufferGeometry; ends: number[] }>();
+
+  constructor(key: string, make: () => THREE.BufferGeometry[], material: THREE.Material) {
+    let known = Pieces.made.get(key);
+    if (!known) {
+      const list = make();
+      const ends = [0];
+      for (const g of list) ends.push(ends.at(-1)! + g.attributes.position.count);
+      Pieces.made.set(key, known = { shape: mergeGeometries(list), ends });
+    }
+    this.ends = known.ends;
+    // Its own geometry, because each site shows a different share of the same points.
+    const own = new THREE.BufferGeometry();
+    for (const [name, points] of Object.entries(known.shape.attributes)) own.setAttribute(name, points);
+    this.mesh = new THREE.Mesh(own, material);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
   }
 
@@ -148,14 +160,14 @@ export class Site {
     const { kind, w, d } = b;
     if (hasFrame(kind)) {
       const height = heightOf(b);
-      this.frame = new Pieces(frame(w, d, height), materials.planks);
+      this.frame = new Pieces(`frame ${w} ${d} ${height}`, () => frame(w, d, height), materials.planks);
       this.group.add(this.frame.mesh);
       if (model) {
-        this.base = new Pieces(footing(w, d), materials.stone);
+        this.base = new Pieces(`footing ${w} ${d}`, () => footing(w, d), materials.stone);
         this.group.add(this.base.mesh);
       }
       if (w > 1 && d > 1) {
-        this.heaps = [new Pieces(logs(-w / 2 + 0.75, d / 2 + 0.62), materials.planks), new Pieces(bricks(-w / 2 + 1.85, d / 2 + 0.58), materials.mudbrick)];
+        this.heaps = [new Pieces(`logs ${w} ${d}`, () => logs(-w / 2 + 0.75, d / 2 + 0.62), materials.planks), new Pieces(`bricks ${w} ${d}`, () => bricks(-w / 2 + 1.85, d / 2 + 0.58), materials.mudbrick)];
         for (const h of this.heaps) this.group.add(h.mesh);
       }
     }

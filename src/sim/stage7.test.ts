@@ -176,10 +176,11 @@ describe('the river', () => {
     let meals = 0;
     world.issue({ type: 'work', unitIds: world.units.map((u) => u.id), target: 'animal', id: a.id });
     run(world, 60, () => {
-      if (world.tick > 0 && world.tick % 400 === 0) meals += world.units.length;
+      if (world.tick > 0 && world.tick % 400 === 0) meals += Math.ceil(world.units.length + world.people.state.children.length / 2);
     });
     expect(world.wildlife.animals.has(a.id)).toBe(false);
-    expect(larder(world.stock)).toBeGreaterThanOrEqual(1000 + ANIMALS[kind].food - meals - world.units.length);
+    // Some of the meat has spoiled by then.
+    expect(larder(world.stock) + world.hazards.state.spoiled).toBeGreaterThanOrEqual(1000 + ANIMALS[kind].food - meals - world.units.length - world.people.state.children.length);
     expect(larder(world.stock)).toBeLessThanOrEqual(1000 + ANIMALS[kind].food);
   });
 
@@ -218,8 +219,8 @@ describe('mountains', () => {
       expect(blocked[Math.floor(p.z) * size + Math.floor(p.x)]).toBe(1);
     }
     for (const n of world.nodes.values()) expect(onPeak(peaks, n.x, n.z)).toBe(false);
-    // The corners have them.
-    for (const [cx, cz] of [[0, 0], [size, 0], [0, size], [size, size]]) expect(peaks.some((p) => Math.hypot(p.x - cx, p.z - cz) < 45), `corner ${cx},${cz}`).toBe(true);
+    // The corners of the valley have them.
+    for (const [cx, cz] of [[234, 234], [450, 234], [234, 450], [450, 450]]) expect(peaks.some((p) => Math.hypot(p.x - cx, p.z - cz) < 45), `corner ${cx},${cz}`).toBe(true);
   });
 });
 

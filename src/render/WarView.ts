@@ -24,7 +24,7 @@ export class ShotView {
   update(shots: Shot[], dt: number) {
     for (const s of shots) {
       this.flying.push({
-        from: new THREE.Vector3(s.from.x, this.ground.footingAt(s.from.x, s.from.z) + (s.high ? 2.6 : 0.8), s.from.z),
+        from: new THREE.Vector3(s.from.x, this.ground.footingAt(s.from.x, s.from.z) + (s.high ? 2.9 : 0.8), s.from.z),
         to: new THREE.Vector3(s.to.x, this.ground.footingAt(s.to.x, s.to.z) + 0.6, s.to.z),
         age: 0,
       });

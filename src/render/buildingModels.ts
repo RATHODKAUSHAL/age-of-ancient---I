@@ -5,8 +5,13 @@ import { type BuildingKind } from '../sim/defs';
 import { noise } from '../sim/rng';
 import type { Building } from '../sim/world';
 import type { Graphics } from '../storage';
+import { ROOM_LIST, type Room } from '../sim/courtdefs';
+import { armoury, camp, dairyYard, drillYard, dryingYard, palace } from './courtModels';
 import { type BumpName, bump, photo, type TextureName } from './photoTextures';
-import { bricks, clods, soil, strokes, tint } from './textures';
+import { ALONE, gate, type Joins, stoneTower, stoneWall, woodTower, woodWall } from './defences';
+import { bark, bricks, clods, soil, strokes, tint, unshared } from './textures';
+import { lamplit } from './lamps';
+import { herb, leafBall } from './plants';
 import { weather } from './weathering';
 
 /** Photographed surfaces, with a drawn one in case a picture is missing. */
@@ -16,17 +21,21 @@ export function makeMaterials() {
   const plain = () => strokes('#b8936a', 32, 62, false);
   return {
     brick: weather(real('brick', 0.55, () => bricks(17, 42, 52), '#fff0e4')),
-    mud: weather(real('mud', 0.6, plain, '#fff4e6'), '#7a5334'),
-    plaster: weather(real('plaster', 0.4, plain, '#fff6e6')),
-    mudbrick: weather(real('mudbrick', 0.55, () => bricks(30, 34, 60), '#fff0dc')),
-    paving: real('paving', 0.5, () => bricks(32, 26, 66), '#fff4e2'),
+    mud: weather(real('mud', 0.6, plain, '#fff4e6'), '#7a5334', [1, 0.35]),
+    plaster: weather(real('plaster', 0.4, plain, '#fff6e6'), undefined, [1, 1]),
+    mudbrick: weather(real('mudbrick', 0.55, () => bricks(30, 34, 60), '#fff0dc'), undefined, [0.75, 0]),
+    paving: lamplit(real('paving', 0.5, () => bricks(32, 26, 66), '#fff4e2')),
     stone: weather(real('stonewall', 0.6, () => bricks(32, 10, 60), '#fff6ea')),
-    thatch: real('thatch', 0.6, () => strokes('#c9ad6c', 42, 66, true), '#fff0cc'),
-    planks: real('planks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffe8cc'),
-    roof: real('roofplanks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffd9b8'),
+    thatch: lamplit(real('thatch', 0.6, () => strokes('#c9ad6c', 42, 66, true), '#fff0cc')),
+    planks: lamplit(real('planks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffe8cc')),
+    roof: lamplit(real('roofplanks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffd9b8')),
     dark: new THREE.MeshLambertMaterial({ color: '#2c1d14' }),
+    /** Trunks with their bark on. */
+    log: weather(new THREE.MeshLambertMaterial({ map: bark(), color: '#e6d2bd' }), '#6b4a30'),
+    /** Flags. They move in the wind; see `flutter`. */
+    cloth: flutter(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
     /** Small things, coloured one by one. */
-    paint: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+    paint: lamplit(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
     soil: new THREE.MeshLambertMaterial({ map: soil(30, 42) }),
     fertile: new THREE.MeshLambertMaterial({ map: soil(26, 27) }),
     /** Ploughed both ways, like the field found at Kalibangan. */
@@ -34,7 +43,49 @@ export function makeMaterials() {
     tilledRich: new THREE.MeshLambertMaterial({ map: clods(), color: '#9a7f63' }),
     crop: new THREE.MeshLambertMaterial({ vertexColors: true }),
     water: new THREE.MeshPhongMaterial({ color: '#3f97a3', shininess: 80 }),
+    /** The surface of a reservoir. Its ripples move with `tankWaves`. */
+    tank: new THREE.MeshPhongMaterial({ color: '#2f7f88', specular: '#c9d8cf', shininess: 70, normalMap: ripples(), normalScale: new THREE.Vector2(1.5, 1.5), transparent: true, opacity: 0.9 }),
   };
+}
+/** Waves run along every flag, from the pole to its free end. */
+export const breeze = { value: 0 };
+function flutter(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBreeze = breeze;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uBreeze;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float along = uv.x;
+        float beat = uBreeze * 5.0 + modelMatrix[3].x * 1.7 + modelMatrix[3].z;
+        transformed.z += (sin(along * 7.0 - beat) * 0.075 + sin(along * 12.0 - beat * 1.6 + uv.y * 2.0) * 0.025) * along;
+        transformed.y -= along * along * (0.05 + 0.03 * sin(beat * 0.4));`);
+  };
+  material.customProgramCacheKey = () => 'flag';
+  return material;
+}
+/** Slopes of small waves, tiling. */
+function ripples(): THREE.DataTexture {
+  const side = 64;
+  const data = new Uint8Array(side * side * 4);
+  const turn = (Math.PI * 2) / side;
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      let [dx, dy] = [0, 0];
+      for (const [kx, ky, size, from] of [[2, 1, 0.22, 0], [-1, 3, 0.2, 1.7], [4, -2, 0.12, 3.1], [3, 5, 0.09, 0.6], [-6, 2, 0.06, 2.2]]) {
+        const s = Math.cos((x * kx + y * ky) * turn + from) * size;
+        dx += s * Math.sign(kx);
+        dy += s * Math.sign(ky);
+      }
+      data.set([128 + dx * 120, 128 + dy * 120, 255, 255], (y * side + x) * 4);
+    }
+  }
+  const t = new THREE.DataTexture(data, side, side);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
 }
 export type Materials = ReturnType<typeof makeMaterials>;
 type Material = keyof Materials;
@@ -60,8 +111,11 @@ export function refine(materials: Materials, graphics: Graphics) {
       }
     }
     if (m.defines) {
-      if (graphics === 'low') delete m.defines.STREAKS;
-      else if (m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) m.defines.STREAKS = 1;
+      const drawn = m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
+      for (const extra of ['STREAKS', 'LAMPS']) {
+        if (graphics === 'low') delete m.defines[extra];
+        else if (drawn) m.defines[extra] = 1;
+      }
     }
     m.needsUpdate = true;
   }
@@ -69,54 +123,168 @@ export function refine(materials: Materials, graphics: Graphics) {
 
 const FACES = (w: number, h: number, d: number) => [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
 /** A box standing on height y, with its texture kept the same size on every face. */
-function slab(w: number, h: number, d: number): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(w, h, d);
+function slab(w: number, h: number, d: number, across = 1, deep = 1): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d, across, 1, deep);
   const { uv } = g.attributes;
+  let i = 0;
   FACES(w, h, d).forEach(([u, v], f) => {
-    for (let i = f * 4; i < f * 4 + 4; i++) uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
+    const corners = [deep + 1, deep + 1, across + 1, across + 1, across + 1, across + 1][f] * (f === 2 || f === 3 ? deep + 1 : 2);
+    for (const end = i + corners; i < end; i++) uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
   });
   return g;
 }
+/** The 36 corners of a box: which side of the middle they lie on, where they look, and their place on the picture. */
+const BOX = (() => {
+  const { position, normal, uv } = new THREE.BoxGeometry(2, 2, 2).toNonIndexed().attributes;
+  return { side: position.array as Float32Array, normal: normal.array as Float32Array, uv: uv.array as Float32Array };
+})();
+/** The same as a slab moved to its place, without the many steps in between: buildings are made of hundreds of boxes. `sized`: the texture keeps its size on every face. */
+function block(w: number, h: number, d: number, x: number, y: number, z: number, sized = true): THREE.BufferGeometry {
+  const position = new Float32Array(108);
+  const uv = new Float32Array(BOX.uv);
+  const [a, b, c] = [w / 2, h / 2, d / 2];
+  for (let i = 0; i < 108; i += 3) {
+    position[i] = Math.fround(BOX.side[i] * a) + x;
+    position[i + 1] = Math.fround(BOX.side[i + 1] * b) + y;
+    position[i + 2] = Math.fround(BOX.side[i + 2] * c) + z;
+  }
+  // Two faces along x, two along y and two along z, of six corners each.
+  if (sized) {
+    for (let i = 0; i < 36; i++) {
+      uv[i * 2] *= i < 12 ? d : w;
+      uv[i * 2 + 1] *= i >= 12 && i < 24 ? d : h;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(BOX.normal), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+/** Lets a mat hang through between its supports, with small bumps. The mat lies around the middle. */
+function sag(g: THREE.BufferGeometry, w: number, d: number, by: number, rough: number): THREE.BufferGeometry {
+  const { position } = g.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const [x, z] = [position.getX(i), position.getZ(i)];
+    const [u, v] = [Math.min(1, Math.abs(x / w) * 2), Math.min(1, Math.abs(z / d) * 2)];
+    position.setY(i, position.getY(i) - by * (1 - u * u) * (0.35 + 0.65 * (1 - v * v)) + (noise(x * 3.1 + 40, z * 3.1 + 40, 421) - 0.5) * rough * 2);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+/** Loose ends of straw along the lower edge of a slope of thatch. */
+function fringe(long: number, slope: number, side: number, thick: number): THREE.BufferGeometry {
+  const n = Math.round(long / 0.075);
+  const position: number[] = [];
+  const normal: number[] = [];
+  const color: number[] = [];
+  const tones = ['#b89a5e', '#9c7f4a', '#c9ae74', '#84693e'].map((c) => new THREE.Color(c));
+  for (let i = 0; i < n; i++) {
+    const x = ((i + 0.5) / n - 0.5) * long;
+    const [a, b, t] = [noise(i, 1, 431), noise(i, 2, 431), tones[Math.floor(noise(i, 3, 431) * 3.99)]];
+    const z = side * (slope - 0.03);
+    const h = thick * (0.25 + b * 0.6);
+    for (const [px, py, pz] of [[x - 0.045, h, z], [x + 0.045, h, z], [x + (a - 0.5) * 0.12, h - 0.05 - a * 0.08, z + side * (0.06 + b * 0.1)]]) {
+      position.push(px, py, pz);
+      normal.push(0, 1, 0);
+      color.push(t.r, t.g, t.b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 6), 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  return g;
+}
+/** Walls that hands have made and years have worn: finer than a plain box, with chipped edges. Nobody sees their underside. */
+const EARTHEN: readonly Material[] = ['mud', 'plaster', 'mudbrick'];
+function worn(w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  const n = (v: number) => Math.min(6, Math.max(1, Math.round(v / 0.42)));
+  const box = new THREE.BoxGeometry(w, h, d, n(w), n(h), n(d)).toNonIndexed();
+  const { position, normal } = box.attributes;
+  const keep: number[] = [];
+  const normals: number[] = [];
+  const uv: number[] = [];
+  const chip = Math.min(0.042, Math.min(w, h, d) * 0.16);
+  for (let i = 0; i < position.count; i++) {
+    const [nx, ny] = [normal.getX(i), normal.getY(i)];
+    if (ny < -0.5) continue;
+    let [px, py, pz] = [position.getX(i), position.getY(i), position.getZ(i)];
+    const [ex, ey, ez] = [w / 2 - Math.abs(px) < 0.001, h / 2 - py < 0.001, d / 2 - Math.abs(pz) < 0.001];
+    if (nx) uv.push(pz, py);
+    else if (ny) uv.push(px, pz);
+    else uv.push(px, py);
+    // The same place always gives the same chip, so that no gap opens between two faces.
+    if (+ex + +ey + +ez > 1) {
+      const bite = chip * (0.2 + noise(px * 7.3 + x * 3.1, py * 6.1 + pz * 8.7 + z * 2.3 + y, 411) * 1.1);
+      if (ex) px -= Math.sign(px) * bite;
+      if (ey) py -= bite * 0.8;
+      if (ez) pz -= Math.sign(pz) * bite;
+    }
+    keep.push(px + x, py + y + h / 2, pz + z);
+    normals.push(nx, ny, normal.getZ(i));
+  }
+  box.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
+/** Bends a whole model a little out of true. It only looks at the place of a point, so doors and beams stay on their walls. */
+function lean(g: THREE.BufferGeometry, by: number, seed: number) {
+  const p = g.attributes.position.array as Float32Array;
+  const n = g.attributes.normal.array as Float32Array;
+  // Plain numbers instead of lists: a building must appear without holding up the picture.
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i];
+    const y = p[i + 1];
+    const z = p[i + 2];
+    const high = by * 0.7 * Math.min(1, Math.max(0, y / 0.3));
+    const a = x * 2.1 + y * 1.5 + z * 2.7 + seed;
+    const b = x * -2.9 + y * 2.3 + z * 1.7 + seed * 2;
+    const c = x * 1.3 + y * 3.1 - z * 2.4 + seed * 3;
+    p[i] = x + Math.sin(a) * by;
+    p[i + 1] = y + Math.sin(b) * high;
+    p[i + 2] = z + Math.sin(c) * by;
+    // The surface turns with it, so that light shows the dents.
+    const ta = Math.cos(a) * by * n[i] * 2.2;
+    const tb = Math.cos(b) * high * n[i + 1] * 2.2;
+    const tc = Math.cos(c) * by * n[i + 2] * 2.2;
+    const nx = n[i] - ta * 2.1 + tb * 2.9 - tc * 1.3;
+    const ny = n[i + 1] - ta * 1.5 - tb * 2.3 - tc * 3.1;
+    const nz = n[i + 2] - ta * 2.7 - tb * 1.7 + tc * 2.4;
+    const long = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    n[i] = nx / long;
+    n[i + 1] = ny / long;
+    n[i + 2] = nz / long;
+  }
+}
+/** How crooked each kind of building is. City walls and streets must fit their neighbours, so they stay straight. */
+const CROOKED: Partial<Record<BuildingKind, number>> = {
+  storehouse: 0.022, cattleShed: 0.025, kiln: 0.016, brickyard: 0.018, weaver: 0.016, beadMaker: 0.016, shellCutter: 0.016, coppersmith: 0.018, sealCutter: 0.014, healer: 0.02, dairy: 0.018, dryingYard: 0.02, armoury: 0.012, camp: 0.012, granary: 0.01, market: 0.012, windmill: 0.01,
+};
+
 const scaleUv = (g: THREE.BufferGeometry, u: number, v: number) => {
   const { uv } = g.attributes;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
   return g;
 };
 
-export function stoneWallShape(): THREE.BufferGeometry {
-  return mergeGeometries([
-    slab(1, 1.35, 1).translate(0, 0.375, 0),
-    ...[-0.25, 0.25].flatMap((x) => [-0.25, 0.25].map((z) => slab(0.34, 0.24, 0.34).translate(x, 1.16, z))),
-  ]);
-}
-export function woodWallShape(): THREE.BufferGeometry {
-  const stakes: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 4; i++) {
-    for (let k = 0; k < 4; k++) {
-      if (i % 3 && k % 3) continue;
-      const h = 1.3 + noise(i * 3, k * 5, 8) * 0.18;
-      const at = [(i - 1.5) * 0.25, (k - 1.5) * 0.25] as const;
-      stakes.push(scaleUv(new THREE.CylinderGeometry(0.115, 0.125, h, 6, 1, true), 0.5, 1).translate(at[0], h / 2 - 0.3, at[1]));
-      stakes.push(new THREE.ConeGeometry(0.115, 0.2, 6).translate(at[0], h - 0.2, at[1]));
-    }
-  }
-  for (const y of [0.25, 0.75]) {
-    for (const s of [-1, 1]) {
-      stakes.push(slab(1, 0.08, 0.06).translate(0, y, s * 0.49), slab(0.06, 0.08, 1).translate(s * 0.49, y, 0));
-    }
-  }
-  return mergeGeometries(stakes);
-}
-
 const PICKS = 4;
+/** A burial ground shows no more graves than this, however many rest there. */
+export const MOST_GRAVES = 12;
 /** Neighbours differ: each house has one of four looks, fixed by where it stands. */
 export const lookOf = (b: { x: number; z: number }) => Math.floor(noise(b.x * 1.7 + 0.5, b.z * 2.3 + 0.5, 77) * 997) % PICKS;
 
 export function heightOf(b: { kind: BuildingKind; level: number }): number {
   return {
-    center: 4.4, bridge: 0.7, woodWall: 1.3, woodTower: 3.1, storehouse: 2.1, house: [1.7, 1.9, 2.6, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
-    tradingYard: 1.6, guardhouse: 3.3, tower: 3.4, wall: 1.3, gate: 1.95, well: 1.3, granary: 2.3, greatBath: 1.8, market: 1.7, cattleShed: 1.5, temple: 3.2, windmill: 4,
-    cottonField: 0.5, weaver: 1.7, beadMaker: 1.6, shellCutter: 1.5, coppersmith: 1.7, sealCutter: 1.6, road: 0.1, drain: 0.1, canal: 0.1, dock: 1.5,
+    center: 4.4, bridge: 0.7, woodWall: 1.35, woodTower: 4, storehouse: 2.1, house: [1.7, 1.9, 2.6, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
+    tradingYard: 1.6, guardhouse: 3.3, tower: 4.1, wall: 1.35, gate: 2.3, well: 1.3, granary: 2.3, greatBath: 1.8, market: 1.7, cattleShed: 1.5, temple: 3.2, windmill: 4,
+    cottonField: 0.5, weaver: 1.7, beadMaker: 1.6, shellCutter: 1.5, coppersmith: 1.7, sealCutter: 1.6, road: 0.1, drain: 0.1, canal: 0.1, dock: 1.5, reservoir: 0.72, healer: 1.6, burialGround: 0.6,
+    dryingYard: 1.1, dairy: 1.6, palace: 4.6, camp: 1.9, drillYard: 1.2, armoury: 2.2,
   }[b.kind];
 }
 
@@ -128,21 +296,28 @@ export function deckHeight(b: { x: number; w: number }, x: number): number {
 
 export class Builder {
   readonly parts = new Map<Material, THREE.BufferGeometry[]>();
+  /** Smoke has blackened the walls here: a place and how far it reaches. */
+  private smoked: [x: number, y: number, z: number, r: number][] = [];
 
   put(m: Material, g: THREE.BufferGeometry) {
-    const flat = g.index ? g.toNonIndexed() : g;
+    const flat = unshared(g);
     const list = this.parts.get(m);
     if (list) list.push(flat);
     else this.parts.set(m, [flat]);
   }
   box(m: Material, w: number, h: number, d: number, x: number, y: number, z: number, tilt = 0) {
-    this.put(m, slab(w, h, d).rotateX(tilt).translate(x, y + h / 2, z));
+    if (!tilt && EARTHEN.includes(m) && h > 0.4) this.put(m, worn(w, h, d, x, y, z));
+    else if (!tilt) this.put(m, block(w, h, d, x, y + h / 2, z));
+    else this.put(m, slab(w, h, d).rotateX(tilt).translate(x, y + h / 2, z));
+  }
+  soot(x: number, y: number, z: number, r = 0.5) {
+    this.smoked.push([x, y, z, r]);
   }
   color(color: string, g: THREE.BufferGeometry) {
     this.put('paint', tint(g, color));
   }
   colorBox(color: string, w: number, h: number, d: number, x: number, y: number, z: number, turn = 0) {
-    this.color(color, new THREE.BoxGeometry(w, h, d).rotateZ(turn).translate(x, y + h / 2, z));
+    this.color(color, turn ? new THREE.BoxGeometry(w, h, d).rotateZ(turn).translate(x, y + h / 2, z) : block(w, h, d, x, y + h / 2, z, false));
   }
   post(x: number, y: number, z: number, h: number, r = 0.05, m: Material = 'planks') {
     this.put(m, scaleUv(new THREE.CylinderGeometry(r * 0.9, r, h, 8, 1), r * 6, h).translate(x, y + h / 2, z));
@@ -156,17 +331,16 @@ export class Builder {
     this.color('#1d100c', new THREE.CircleGeometry(0.078 * s, 10).rotateX(-Math.PI / 2).translate(x, y + 0.325 * s, z));
   }
   plant(x: number, z: number, s = 1, bloom = '#e8583c', y = 0) {
-    for (let i = 0; i < 4; i++) {
-      const a = i * 1.7 + x * 5;
-      this.color(i % 2 ? '#6f8f3c' : '#557a34', new THREE.IcosahedronGeometry(0.12 * s, 0).scale(1, 0.85, 1).translate(x + Math.cos(a) * 0.09 * s, y + (0.09 + i * 0.03) * s, z + Math.sin(a) * 0.09 * s));
-      this.color(bloom, new THREE.IcosahedronGeometry(0.035 * s, 0).translate(x + Math.cos(a) * 0.13 * s, y + (0.2 + (i % 2) * 0.05) * s, z + Math.sin(a) * 0.13 * s));
-    }
+    const seed = Math.round(Math.abs(x * 97 + z * 57) * 10) + 1;
+    this.put('paint', herb(seed, 0.34 * s, bloom).translate(x, y, z));
   }
   /** A framed opening. `side` z faces the front of the building, x its left side. */
   opening(side: 'x' | 'z', x: number, y: number, z: number, w: number, h: number, door = false) {
     const place = (m: Material, across: number, up: number, deep: number, a: number, b: number) =>
       (side === 'z' ? this.box(m, across, up, deep, x + a, y + b, z) : this.box(m, deep, up, across, x, y + b, z + a));
     place('dark', w, h, 0.06, 0, 0);
+    // Lamps and hearths behind a door or a window have blackened the wall over it.
+    if (noise(x * 5.3 + z, y * 4.1 + z * 3.7, 419) > (door ? 0.25 : 0.5)) this.soot(x, y + h + 0.05, z, door ? 0.55 : 0.4);
     place('planks', w + 0.16, 0.08, 0.13, 0, h);
     for (const s of [-1, 1]) place('planks', 0.07, h, 0.11, s * (w / 2 + 0.02), 0);
     if (door) place('planks', w * 0.46, h * 0.96, 0.09, -w * 0.25, 0);
@@ -182,8 +356,15 @@ export class Builder {
     const angle = Math.atan2(rise, across / 2);
     const slope = Math.hypot(rise, across / 2) + over;
     for (const s of [-1, 1]) {
-      const g = slab(along + over * 2, thick, slope).translate(0, thick / 2, s * (slope / 2)).rotateX(s * angle);
-      this.put(m, g.translate(0, rise, 0).rotateY(turn).translate(x, y, z));
+      const soft = m === 'thatch';
+      const long = along + over * 2;
+      const g = soft ? slab(long, thick, slope, 7, 4) : slab(long, thick, slope);
+      g.translate(0, thick / 2, s * (slope / 2));
+      if (soft) sag(g, long, slope * 2, 0.055, 0.03);
+      const set = (part: THREE.BufferGeometry) => part.rotateX(s * angle).translate(0, rise, 0).rotateY(turn).translate(x, y, z);
+      this.put(m, set(g));
+      // Straw hangs unevenly over the eaves.
+      if (soft) this.put('paint', set(fringe(long, slope, s, thick)));
     }
     this.put('planks', slab(along + over * 2 + 0.04, 0.08, 0.12).translate(0, rise + thick, 0).rotateY(turn).translate(x, y, z));
     for (const s of [-1, 1]) {
@@ -212,14 +393,16 @@ export class Builder {
   reeds(w: number, d: number, x: number, y: number, z: number, tilt = 0.16, turned = false) {
     const place = (g: THREE.BufferGeometry) => g.rotateX(tilt).rotateY(turned ? -Math.PI / 2 : 0).translate(x, y, z);
     const [across, deep] = turned ? [d, w] : [w, d];
-    this.put('thatch', place(slab(across, 0.05, deep)));
+    const hang = Math.min(0.09, across * 0.05);
+    const sagged = (g: THREE.BufferGeometry) => place(sag(g, across, deep, hang, 0.012));
+    this.put('thatch', sagged(slab(across, 0.05, deep, 6, 4)));
     const poles = Math.max(4, Math.round(across / 0.17));
     for (let i = 0; i < poles; i++) {
       const at = (i - (poles - 1) / 2) * (across / poles) + (noise(i, 2, 61) - 0.5) * 0.04;
       const long = deep + 0.08 + noise(i, 5, 62) * 0.1;
-      this.color(['#c9a868', '#b8935a', '#d8bb7c', '#a98450'][i % 4], place(new THREE.CylinderGeometry(0.021, 0.021, long, 5).rotateX(Math.PI / 2).translate(at, 0.045, 0)));
+      this.color(['#c9a868', '#b8935a', '#d8bb7c', '#a98450'][i % 4], sagged(new THREE.CylinderGeometry(0.018, 0.022, long, 5, 4, true).rotateX(Math.PI / 2).rotateY((noise(i, 9, 63) - 0.5) * 0.09).translate(at, 0.043 + noise(i, 3, 64) * 0.012, 0)));
     }
-    for (const t of [-0.32, 0.32]) this.color('#8a6540', place(new THREE.CylinderGeometry(0.018, 0.018, across + 0.04, 5).rotateZ(Math.PI / 2).translate(0, 0.075, deep * t)));
+    for (const t of [-0.32, 0.32]) this.color('#8a6540', sagged(new THREE.CylinderGeometry(0.018, 0.018, across + 0.04, 5, 6).rotateZ(Math.PI / 2).translate(0, 0.075, deep * t)));
   }
   /** Steps against a wall, climbing along x from `x0` to `x1`. */
   stairs(m: Material, x0: number, x1: number, z: number, height: number, width: number, y = 0) {
@@ -241,11 +424,7 @@ export class Builder {
   tub(x: number, z: number, s = 1, y = 0) {
     this.color('#a8532f', new THREE.CylinderGeometry(0.13 * s, 0.09 * s, 0.16 * s, 12).translate(x, y + 0.08 * s, z));
     this.color('#5a4030', new THREE.CylinderGeometry(0.018 * s, 0.025 * s, 0.3 * s, 5).translate(x, y + 0.3 * s, z));
-    for (let i = 0; i < 6; i++) {
-      const a = i * 1.9 + x * 3;
-      const out = i ? 0.11 * s : 0;
-      this.color(['#5f7238', '#7a8a48', '#4f6330'][i % 3], new THREE.IcosahedronGeometry(0.105 * s, 1).scale(1, 0.6, 1).translate(x + Math.cos(a) * out, y + (0.46 + (i % 3) * 0.045) * s, z + Math.sin(a) * out));
-    }
+    this.put('paint', leafBall(Math.round(Math.abs(x) * 100) + 3, 0.26 * s).translate(x, y + 0.5 * s, z));
   }
   /** A sleeping mat with stripes. */
   mat(x: number, y: number, z: number, w = 0.34, d = 0.5) {
@@ -280,16 +459,33 @@ export class Builder {
   banner(x: number, y: number, z: number, h: number, color: string) {
     this.post(x, y, z, h, 0.03);
     this.color('#e8b84c', new THREE.SphereGeometry(0.055, 8, 6).translate(x, y + h, z));
-    const flag = new THREE.PlaneGeometry(0.5, 0.34, 6, 1);
-    const { position } = flag.attributes;
-    for (let i = 0; i < position.count; i++) position.setZ(i, Math.sin((position.getX(i) + 0.25) * 9) * 0.045);
-    this.color(color, flag.translate(x + 0.27, y + h - 0.24, z));
+    const flag = new THREE.PlaneGeometry(0.5, 0.3, 10, 2);
+    this.put('cloth', tint(flag.translate(x + 0.27, y + h - 0.24, z), color));
   }
 
-  group(materials: Materials): THREE.Group {
+  /** Darkens the earthen walls near fires, and bends everything a little. */
+  private age(g: THREE.BufferGeometry, name: Material, crooked: number, seed: number) {
+    if (this.smoked.length && EARTHEN.includes(name)) {
+      const { position } = g.attributes;
+      const soot = new Float32Array(position.count);
+      for (let i = 0; i < soot.length; i++) {
+        for (const [x, y, z, r] of this.smoked) {
+          const up = position.getY(i) - y;
+          // Smoke climbs, so the stain is taller than it is wide.
+          const far = Math.hypot(position.getX(i) - x, position.getZ(i) - z, up > 0 ? up * 0.55 : up * 2.2) / r;
+          if (far < 1) soot[i] = Math.max(soot[i], 1 - far);
+        }
+      }
+      g.setAttribute('aSoot', new THREE.BufferAttribute(soot, 1));
+    }
+    if (crooked) lean(g, crooked, seed);
+  }
+
+  group(materials: Materials, crooked = 0, seed = 0): THREE.Group {
     const model = new THREE.Group();
     for (const [name, list] of this.parts) {
       const mesh = new THREE.Mesh(mergeGeometries(list), materials[name]);
+      this.age(mesh.geometry, name, crooked, seed);
       for (const g of list) g.dispose();
       mesh.castShadow = mesh.receiveShadow = true;
       model.add(mesh);
@@ -374,6 +570,7 @@ function hut(b: Builder, w: number, d: number, look: number) {
     b.fence(w * 0.27, d * 0.46, w * 0.5, d * 0.46);
     b.fence(w * 0.5, d * 0.46, w * 0.5, -d * 0.42);
     // A clay oven.
+    b.soot(w * 0.27, 0.35, -d * 0.12, 0.7);
     b.color('#c9a27c', new THREE.SphereGeometry(0.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(w * 0.37, 0, -d * 0.12));
     b.color('#2a1a12', new THREE.CircleGeometry(0.09, 10).translate(w * 0.37, 0.08, -d * 0.12 + 0.19));
     b.pot(-w * 0.36, d * 0.46, 0.8);
@@ -616,44 +813,6 @@ function armyHouse(b: Builder, w: number, d: number) {
   b.banner(w * 0.44, 0.12, d * 0.42, 2, '#b8322a');
 }
 
-function tower(b: Builder, w: number, d: number, wooden: boolean) {
-  const top = wooden ? 1.95 : 2.15;
-  if (wooden) {
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.post(sx * (w / 2 - 0.09), -0.3, sz * (d / 2 - 0.09), top + 1.2, 0.075);
-    for (const s of [-1, 1]) {
-      for (const lean of [-1, 1]) {
-        const g = slab(0.06, 1.25, 0.05).rotateZ(lean * 0.62).translate(0, 0.85, s * (d / 2 - 0.07));
-        b.put('planks', g);
-        b.put('planks', slab(0.05, 1.25, 0.06).rotateX(lean * 0.62).translate(s * (w / 2 - 0.07), 0.85, 0));
-      }
-      b.box('planks', w, 0.08, 0.08, 0, 0.3, s * (d / 2 - 0.08));
-      b.box('planks', 0.08, 0.08, d, s * (w / 2 - 0.08), 0.3, 0);
-    }
-  } else {
-    b.box('stone', w, 0.9, d, 0, -0.3, 0);
-    b.box('stone', w - 0.12, top - 0.6, d - 0.12, 0, 0.6, 0);
-    for (const y of [1, 1.55]) {
-      b.box('dark', 0.1, 0.34, 0.05, 0, y, d / 2 - 0.05);
-      b.box('dark', 0.05, 0.34, 0.1, -w / 2 + 0.05, y, 0);
-    }
-  }
-  const pw = w + 0.32;
-  const pd = d + 0.32;
-  b.box('planks', pw, 0.1, pd, 0, top, 0);
-  for (const s of [-1, 1]) {
-    b.box(wooden ? 'planks' : 'stone', pw, 0.3, 0.09, 0, top + 0.1, s * (pd / 2 - 0.045));
-    b.box(wooden ? 'planks' : 'stone', 0.09, 0.3, pd - 0.18, s * (pw / 2 - 0.045), top + 0.1, 0);
-    if (!wooden) for (const t of [-1, 1]) b.post(s * (pw / 2 - 0.1), top + 0.1, t * (pd / 2 - 0.1), 0.72, 0.04);
-  }
-  if (wooden) b.put('thatch', scaleUv(new THREE.ConeGeometry(pw * 0.78, 0.55, 4, 1), 4, 1).rotateY(Math.PI / 4).translate(0, top + 1.05, 0));
-  else b.put('roof', scaleUv(new THREE.ConeGeometry(pw * 0.8, 0.5, 4, 1), 4, 1).rotateY(Math.PI / 4).translate(0, top + 1.05, 0));
-  b.banner(w * 0.1, top + 1.15, 0, 0.5, wooden ? '#e0a02e' : '#b8322a');
-  // The lookout.
-  b.color('#a56c48', new THREE.SphereGeometry(0.085, 10, 8).translate(0.05, top + 0.66, 0.05));
-  b.color('#c23b2e', new THREE.SphereGeometry(0.095, 10, 6, 0, Math.PI * 2, 0, 1.5).translate(0.05, top + 0.69, 0.04));
-  b.color('#5f9a4a', new THREE.CylinderGeometry(0.08, 0.13, 0.5, 10).translate(0.05, top + 0.34, 0.05));
-}
-
 function bridge(b: Builder, r: { x: number; w: number; d: number }) {
   const mid = r.x + r.w / 2;
   const planks = Math.round((r.w + 2) / 0.22);
@@ -716,7 +875,59 @@ function dock(b: Builder, w: number, d: number) {
   b.banner(w / 2 - 0.2, deck, -d * 0.33, 1.35, '#2f7f88');
 }
 
-export function buildModel(b: Building, materials: Materials, age: Age = 2): THREE.Group {
+/** The lowest and the highest place of the water in a reservoir. */
+export const TANK = { bed: 0.05, full: 0.56 };
+/** A tank like those of Dholavira: walls of dressed stone, broad steps down to the water, and a channel that lets it in. */
+function reservoir(b: Builder, w: number, d: number) {
+  const top = 0.66;
+  const [x, z] = [w / 2 - 0.12, d / 2 - 0.12];
+  const thick = 0.42;
+  b.box('mud', x * 2 - 0.2, 0.32, z * 2 - 0.2, 0, -0.28, 0);
+  b.box('stone', x * 2, top + 0.3, thick, 0, -0.3, -z + thick / 2);
+  b.box('stone', thick, top + 0.3, z * 2 - thick * 2, -x + thick / 2, -0.3, 0);
+  b.box('stone', thick, top + 0.3, z * 2 - thick * 2, x - thick / 2, -0.3, 0);
+  // The front wall leaves room for the way in.
+  const gap = 0.95;
+  const at = -w * 0.14;
+  const left = at - gap / 2 + x;
+  const right = x - at - gap / 2;
+  b.box('stone', left, top + 0.3, thick, -x + left / 2, -0.3, z - thick / 2);
+  b.box('stone', right, top + 0.3, thick, x - right / 2, -0.3, z - thick / 2);
+  // Flat slabs on top of the walls, each a little different.
+  const cap = (px: number, pz: number, along: number, turned: boolean) => {
+    const n = Math.max(1, Math.round(along / 0.62));
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n - 0.5;
+      const h = 0.07 + noise(i, px * 3 + pz, 131) * 0.03;
+      b.box('stone', turned ? thick + 0.08 : along / n - 0.025, h, turned ? along / n - 0.025 : thick + 0.08, px + (turned ? 0 : t * along), top, pz + (turned ? t * along : 0));
+    }
+  };
+  cap(0, -z + thick / 2, x * 2, false);
+  cap(-x + thick / 2, 0, z * 2 - thick * 2, true);
+  cap(x - thick / 2, 0, z * 2 - thick * 2, true);
+  cap(-x + left / 2, z - thick / 2, left, false);
+  cap(x - right / 2, z - thick / 2, right, false);
+  // Ledges run around under the water, and steps lead down from the gap.
+  for (const [i, h] of [[0, 0.4], [1, 0.2]]) {
+    const out = thick + 0.13 + i * 0.26;
+    b.box('stone', x * 2 - thick * 2, h, 0.26, 0, 0, -z + out);
+    b.box('stone', 0.26, h, z * 2 - thick * 2, -x + out, 0, 0);
+  }
+  for (let i = 0; i < 4; i++) {
+    b.box('stone', gap, 0.6 - i * 0.14, 0.3, at, 0, z - 0.16 - i * 0.28);
+    if (i < 3) b.box('stone', gap + 0.1, 0.45 - i * 0.16, 0.2, at, 0, z + 0.06 + i * 0.16);
+  }
+  // Where the water comes in.
+  b.box('brick', 0.62, 0.2, 0.5, x - 0.1, top - 0.06, -z * 0.45);
+  b.box('dark', 0.64, 0.09, 0.2, x - 0.1, top + 0.03, -z * 0.45);
+  b.pot(at + gap / 2 + 0.28, z - 0.2, 0.95, top + 0.08);
+  b.pot(at + gap / 2 + 0.6, z - 0.2, 0.75, top + 0.08);
+  b.pot(at - gap / 2 - 0.25, z + 0.2, 1.05, 0);
+  b.plant(-x - 0.02, z + 0.12, 1, '#efe6d2');
+  b.plant(x - 0.1, z + 0.14, 0.9, '#e9b63c');
+}
+
+export function buildModel(b: Building, materials: Materials, age: Age = 2, joins: Joins = ALONE, rooms: readonly Room[] = ROOM_LIST): THREE.Group {
   const m = new Builder();
   const w = b.w - 0.3;
   const d = b.d - 0.3;
@@ -728,18 +939,21 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
       break;
     case 'center': mainBuilding(m, w, d, age); break;
     case 'guardhouse': armyHouse(m, w, d); break;
-    case 'tower': tower(m, b.w, b.d, false); break;
-    case 'woodTower': tower(m, b.w, b.d, true); break;
-    case 'bridge': bridge(m, b); break;
-    case 'wall': m.put('stone', stoneWallShape()); break;
-    case 'woodWall': m.put('planks', woodWallShape()); break;
-    case 'gate':
-      for (const [x, z] of [[-0.41, -0.41], [0.41, -0.41], [-0.41, 0.41], [0.41, 0.41]]) m.post(x, -0.3, z, 2, 0.1);
-      box('planks', 1.1, 0.14, 1.1, 0, 1.6, 0);
-      box('roof', 1.2, 0.08, 1.2, 0, 1.74, 0);
-      m.shield(0, 1.68, 0.57, '#b8322a', 'z', 0.15);
-      m.shield(-0.57, 1.68, 0, '#b8322a', 'x', 0.15);
+    case 'palace': palace(m, w, d, rooms); break;
+    case 'camp': camp(m, w, d); break;
+    case 'drillYard': drillYard(m, w, d); break;
+    case 'armoury': armoury(m, w, d); break;
+    case 'dryingYard': dryingYard(m, w, d); break;
+    case 'dairy':
+      workshop(m, w, d, 'reeds');
+      dairyYard(m, w, d);
       break;
+    case 'tower': stoneTower(m, joins); break;
+    case 'woodTower': woodTower(m, joins); break;
+    case 'bridge': bridge(m, b); break;
+    case 'wall': stoneWall(m, joins); break;
+    case 'woodWall': woodWall(m, joins); break;
+    case 'gate': gate(m, joins); break;
     case 'storehouse':
       box('stone', w, 0.55, d, 0, -0.3, 0);
       box('mudbrick', w - 0.35, 1.1, d * 0.56, 0, 0.25, -d * 0.18);
@@ -768,6 +982,8 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
       box('mudbrick', w, 0.62, 0.13, 0, 0.05, -d / 2 + 0.07);
       box('mudbrick', 0.13, 0.62, d * 0.62, w / 2 - 0.07, 0.05, -d * 0.19);
       const [kx, kz] = [-w * 0.24, -d * 0.2];
+      m.soot(kx, 0.3, kz + 0.5, 0.8);
+      m.soot(kx, 0.3, -d / 2 + 0.07, 0.8);
       m.put('plaster', scaleUv(new THREE.CylinderGeometry(0.5, 0.64, 0.42, 20), 4, 0.5).translate(kx, 0.26, kz));
       m.color('#5a3a30', new THREE.SphereGeometry(0.47, 20, 9, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.05, 1).translate(kx, 0.45, kz));
       m.color('#2b1c18', new THREE.SphereGeometry(0.475, 20, 5, 0, Math.PI * 2, 0, 0.75).scale(1, 1.06, 1).translate(kx, 0.45, kz));
@@ -920,7 +1136,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
       box('mudbrick', w, 0.5, 0.18, 0, 0.12, -d / 2 + 0.09);
       box('mudbrick', 0.18, 0.5, d, w / 2 - 0.09, 0.12, 0);
       for (const x of [-w / 2 + 0.25, 0, w / 2 - 0.4]) for (const z of [-d / 2 + 0.35, 0.15]) m.post(x, 0.12, z, 1.2);
-      for (let i = 0; i < 8; i++) m.color(i % 2 ? '#f0e4c8' : '#c04a34', new THREE.BoxGeometry((w - 0.1) / 8, 0.05, d * 0.66).rotateX(0.12).translate((i - 3.5) * ((w - 0.1) / 8), 1.38, -d * 0.2));
+      for (let i = 0; i < 8; i++) m.color(i % 2 ? '#dccfae' : '#a8452f', sag(new THREE.BoxGeometry((w - 0.1) / 8, 0.03, d * 0.66, 2, 1, 8).translate((i - 3.5) * ((w - 0.1) / 8), 0, 0), w, d * 0.66, 0.16, 0.012).rotateX(0.12).translate(0, 1.42, -d * 0.2));
       box('planks', 1.1, 0.35, 0.45, -0.75, 0.12, -0.35);
       for (let i = 0; i < 3; i++) m.color(['#d65a3a', '#e3b04a', '#3f8c86'][i], new THREE.CylinderGeometry(0.09, 0.09, 0.4, 8).rotateX(Math.PI / 2).translate(-1.05 + i * 0.28, 0.56, -0.35));
       for (let i = 0; i < 3; i++) m.color(i === 1 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.23, 10, 8).scale(1, 0.85, 0.9).translate(0.6 + (i % 2) * 0.45, 0.3 + (i === 2 ? 0.3 : 0), -0.6));
@@ -983,6 +1199,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
     }
     case 'coppersmith': {
       workshop(m, w, d, 'reeds');
+      m.soot(-w * 0.34, 0.5, -d * 0.05, 1.1);
       // A glowing hearth with a clay nozzle, an anvil stone, and shining pots.
       m.put('brick', scaleUv(new THREE.CylinderGeometry(0.27, 0.31, 0.26, 16), 3, 0.3).translate(-w * 0.34, 0.19, d * 0.24));
       m.color('#ff7a22', new THREE.CylinderGeometry(0.2, 0.2, 0.03, 16).translate(-w * 0.34, 0.325, d * 0.24));
@@ -1004,7 +1221,50 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
       m.pot(-w * 0.38, d * 0.4, 0.7, 0.06);
       break;
     }
+    case 'healer': {
+      workshop(m, w, d, 'reeds');
+      // Bundles of herbs hang up to dry over a mat for the ill, beside jars and a grinding stone.
+      for (let i = 0; i < 7; i++) {
+        const x = -w * 0.36 + i * w * 0.12;
+        m.color('#8a6540', new THREE.CylinderGeometry(0.006, 0.006, 0.12, 4).translate(x, 0.9, d * 0.33));
+        m.color(['#6f8a42', '#8c9a4e', '#a5873f', '#5f7a3c'][i % 4], new THREE.ConeGeometry(0.055, 0.2, 7).translate(x, 0.76, d * 0.33));
+        m.color(['#c9a04a', '#b9586a', '#d8cda8'][i % 3], new THREE.SphereGeometry(0.036, 7, 5).translate(x, 0.65, d * 0.33));
+      }
+      m.mat(-w * 0.24, 0.06, d * 0.2, 0.36, 0.66);
+      box('stone', 0.34, 0.09, 0.2, w * 0.2, 0.06, d * 0.3);
+      m.color('#8d8478', new THREE.CylinderGeometry(0.035, 0.035, 0.22, 8).rotateZ(Math.PI / 2).translate(w * 0.2, 0.18, d * 0.3));
+      for (let i = 0; i < 4; i++) m.pot(w * 0.34 - (i % 2) * 0.2, d * 0.02 + Math.floor(i / 2) * 0.24, 0.55 + (i % 3) * 0.12, 0.06);
+      m.plant(-w * 0.44, d * 0.44, 0.8, '#d8cda8', 0.04);
+      m.plant(w * 0.02, d * 0.46, 0.65, '#b9586a', 0.04);
+      break;
+    }
+    case 'burialGround': {
+      box('soil', b.w - 0.1, 0.8, b.d - 0.1, 0, -0.72, 0);
+      // A low wall of mud brick, open at the front.
+      for (const s of [-1, 1]) box('mudbrick', 0.14, 1, b.d - 0.1, s * (b.w / 2 - 0.12), -0.7, 0);
+      box('mudbrick', b.w - 0.1, 1.04, 0.14, 0, -0.7, -(b.d / 2 - 0.12));
+      for (const s of [-1, 1]) box('mudbrick', b.w * 0.36, 0.96, 0.14, s * b.w * 0.3, -0.7, b.d / 2 - 0.12);
+      // The dead lie with their heads to the north, their pots beside them.
+      const graves = Math.min(MOST_GRAVES, b.graves ?? 6);
+      for (let i = 0; i < graves; i++) {
+        const x = ((i % 6) - 2.5) * (b.w - 0.7) / 6;
+        const z = i < 6 ? -b.d * 0.2 : b.d * 0.2;
+        const own = noise(i, 3, 733);
+        m.put('soil', new THREE.SphereGeometry(0.5, 12, 7).scale(0.5, 0.3 + own * 0.08, 1.16).translate(x, 0.08, z));
+        for (let k = 0; k < 7; k++) {
+          const a = (k / 7) * Math.PI * 2 + own;
+          m.put('stone', new THREE.IcosahedronGeometry(0.05 + noise(i, k, 734) * 0.03, 0).translate(x + Math.sin(a) * 0.25, 0.05, z + Math.cos(a) * 0.56));
+        }
+        m.pot(x + 0.1, z - 0.44, 0.5 + own * 0.25, 0.08);
+        if (own > 0.4) m.pot(x - 0.1, z - 0.36, 0.42, 0.1);
+        if (own < 0.6) m.plant(x + 0.03, z + 0.3, 0.4, own < 0.3 ? '#e9b53c' : '#d8cda8', 0.1);
+      }
+      m.tub(b.w * 0.42, b.d * 0.36, 1.2);
+      m.plant(-b.w * 0.42, b.d * 0.4, 0.9, '#e9b53c');
+      break;
+    }
     case 'dock': dock(m, w, d); break;
+    case 'reservoir': reservoir(m, b.w, b.d); break;
     case 'canal': {
       // Only while it is dug, and for the menu. The ground draws the finished ones.
       box('fertile', 1, 0.3, 0.6, 0, -0.27, 0);
@@ -1079,7 +1339,8 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2): THR
       box('roof', w - 0.7, 0.14, 0.75, 0, 1.4, -(d / 2 - 0.4));
     }
   }
-  return m.group(materials);
+  const crooked = b.kind === 'house' ? [0.034, 0.024, 0.013, 0.008][b.level - 1] : CROOKED[b.kind] ?? 0;
+  return m.group(materials, crooked, b.x * 1.3 + b.z * 2.1);
 }
 
 /** Four sails of reed matting on crossed poles, around the point they turn on. */

@@ -6,29 +6,12 @@ import { ROUTES } from '../story/sites';
 import { iconUrl } from './icons';
 import { IndusMap } from './IndusMap';
 import { Stepper } from './Market';
-import { Rings } from './Rings';
-import { useHud, useHudFields } from './store';
+import { useHudFields } from './store';
 
 const isPartner = (id: string): id is PartnerName => Object.hasOwn(PARTNERS, id);
 const FRIENDSHIP = ['Strangers', 'Known to them', 'Welcome guests', 'Good friends', 'Trusted friends'];
 /** From 0 to 4. Friends pay up to half more. */
 const friendship = (trips: number) => Math.min(4, Math.ceil((trips * VOYAGE.trust * 4) / VOYAGE.trustMost));
-
-/** Ships and carts under way. A click opens the map. */
-export function Voyages({ game }: { game: Game }) {
-  const voyages = useHud((s) => s.fleet.voyages);
-  if (!voyages.length) return null;
-  return (
-    <button className="voyages" onClick={() => game.showPartners(true, voyages[0].partner)}>
-      {voyages.map((v) => (
-        <span key={v.id}>
-          <img className="icon" src={iconUrl(v.get)} alt="" />
-          {PARTNERS[v.partner].bySea ? 'Ship' : 'Cart'} {{ leaving: 'leaving for', away: 'gone to', back: 'coming home from' }[v.phase]} {ROUTES.find((r) => r.id === v.partner)!.to.replace(/ \(.*/, '')}{v.phase === 'away' ? `: ${v.seconds} s` : ''}
-        </span>
-      ))}
-    </button>
-  );
-}
 
 /** Where the village can send its own goods, and what comes back for them. */
 export function Partners({ game }: { game: Game }) {
@@ -41,7 +24,6 @@ export function Partners({ game }: { game: Game }) {
         <h2>Trade partners</h2>
         <button className="close" aria-label="Close" onClick={() => game.showPartners(false)}>×</button>
       </header>
-      <Rings />
       <div className="partners-body">
         <div className="chart"><IndusMap view="trade" chosen="valley" mine={{}} route={route.id} onSite={() => {}} onRoute={(id) => game.showPartners(true, id)} /></div>
         <div className="deal">

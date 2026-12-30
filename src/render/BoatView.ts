@@ -181,7 +181,7 @@ export class BoatView {
       if (o.phase === 'fishing') this.put(meshes.net, o.id, x + Math.cos(turn) * 1.1, z - Math.sin(turn) * 1.1, turn + this.time * 0.05, 0.3);
     }
     for (const v of voyages) {
-      if (!v.swims || v.phase === 'away') continue;
+      if (!v.swims || (v.phase === 'away' && !v.far)) continue;
       const [x, z] = place(v);
       const turn = this.heading(v, dt, facing.get(v.id) ?? 0);
       if (near(x, z)) this.put(meshes.ship, v.id, x, z, turn, 1);

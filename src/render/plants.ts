@@ -1,42 +1,114 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRng } from '../sim/rng';
-import { bark, paint } from './textures';
+import { air } from './creature';
+import { bark, paint, tint } from './textures';
 
 type V3 = readonly [number, number, number];
 const UP = new THREE.Vector3(0, 1, 0);
 
-/** Twigs full of tiny leaves on a clear ground. Thousands of these make the crowns of trees and bushes. */
-const spray = (seed: number) => paint(256, 256, (c) => {
+interface Foliage {
+  /** Half the length of a leaf, at least and at most, and how slim it is. */
+  leaf: readonly [number, number];
+  slim: number;
+  /** Leaves on each side of a twig. */
+  pairs: number;
+  hue: number;
+  /** How many leaves are brown and dry. */
+  dry: number;
+  pointed?: boolean;
+}
+const FEATHERY: Foliage = { leaf: [4.5, 9], slim: 0.27, pairs: 24, hue: 74, dry: 0.09 };
+const LONG: Foliage = { leaf: [8, 15], slim: 0.24, pairs: 13, hue: 80, dry: 0.06, pointed: true };
+const ROUND: Foliage = { leaf: [6, 10], slim: 0.56, pairs: 14, hue: 72, dry: 0.12 };
+const MIXED: Foliage = { leaf: [5, 13], slim: 0.34, pairs: 15, hue: 68, dry: 0.2, pointed: true };
+
+/** One leaf, lying in the direction `lean`, with its middle rib. */
+function drawLeaf(c: CanvasRenderingContext2D, x: number, y: number, lean: number, size: number, slim: number, pointed: boolean) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(lean);
+  c.beginPath();
+  if (pointed) {
+    c.moveTo(0, 0);
+    c.quadraticCurveTo(size * 0.7, -size * slim * 2, size * 2, size * 0.12);
+    c.quadraticCurveTo(size * 0.8, size * slim * 2, 0, 0);
+  } else c.ellipse(size, 0, size, size * slim, 0, 0, Math.PI * 2);
+  c.fill();
+  if (size > 6) {
+    c.strokeStyle = 'rgb(40 42 18 / 0.35)';
+    c.lineWidth = 0.9;
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.lineTo(size * 1.8, pointed ? size * 0.1 : 0);
+    c.stroke();
+  }
+  c.restore();
+}
+
+/** Twigs full of leaves on a clear ground. Thousands of these make the crowns of trees and bushes. */
+const spray = (seed: number, { leaf, slim, pairs, hue, dry, pointed = false }: Foliage) => paint(256, 256, (c) => {
   const rng = createRng(seed);
   c.clearRect(0, 0, 256, 256);
   c.lineCap = 'round';
   for (let twig = 0; twig < 26; twig++) {
     const angle = (twig / 26) * Math.PI * 2 + rng() * 0.4;
-    const length = 62 + rng() * 56;
+    const length = 58 + rng() * 50;
     const bend = (rng() - 0.5) * 0.9;
-    for (let i = 0; i < 24; i++) {
-      const t = (i + 0.5) / 24;
+    // A twig is either alive or, now and then, half dead.
+    const dead = rng() < dry ? 0.7 : dry * 0.6;
+    for (let i = 0; i < pairs; i++) {
+      const t = (i + 0.5) / pairs;
       const a = angle + bend * t;
       const x = 128 + Math.cos(a) * length * t;
       const y = 128 + Math.sin(a) * length * t;
       for (const side of [-1, 1]) {
-        const lean = a + side * (0.9 + rng() * 0.4);
-        const size = 5 + rng() * 5;
-        c.fillStyle = `hsl(${72 + rng() * 26} ${22 + rng() * 20}% ${54 + rng() * 34}%)`;
-        c.beginPath();
-        c.ellipse(x + Math.cos(lean) * size, y + Math.sin(lean) * size, size, 2.1 + rng() * 1.3, lean, 0, Math.PI * 2);
-        c.fill();
+        const lean = a + side * (0.75 + rng() * 0.55);
+        c.fillStyle = rng() < dead
+          ? `hsl(${30 + rng() * 14} ${24 + rng() * 18}% ${46 + rng() * 26}%)`
+          : `hsl(${hue + rng() * 24} ${16 + rng() * 18}% ${50 + rng() * 34}%)`;
+        drawLeaf(c, x, y, lean, leaf[0] + rng() * (leaf[1] - leaf[0]), slim * (0.85 + rng() * 0.3), pointed);
       }
     }
   }
 });
 
+/** Dry leaves and bits of twig that have blown together on the ground. */
+const fallen = () => paint(128, 128, (c) => {
+  const rng = createRng(83);
+  c.clearRect(0, 0, 128, 128);
+  for (let i = 0; i < 46; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = Math.sqrt(rng()) * 50;
+    c.fillStyle = `hsl(${24 + rng() * 26} ${22 + rng() * 22}% ${28 + rng() * 34}%)`;
+    drawLeaf(c, 64 + Math.cos(a) * r, 64 + Math.sin(a) * r, rng() * 7, 4 + rng() * 4, 0.3 + rng() * 0.25, rng() > 0.4);
+  }
+});
+
+/** From the ground, leaves closer to the camera than this are left out, so that a crown never hides the king. */
+export const lens = { value: 0 };
+
 /** Leaves are flat cards. They are lit by the side of the crown they are on, not by the way each card happens to face. */
 function foliage(map: THREE.Texture): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
+    // Crowns stir in the wind, each tree in its own time, and more at the top than at the foot.
+    shader.uniforms.uAir = air;
+    shader.uniforms.uLens = lens;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uAir;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          float gust = uAir * 1.3 + instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.2;
+          transformed.xz += vec2(sin(gust + position.y * 1.5), cos(gust * 0.8 + position.x * 2.0)) * 0.016 * position.y
+            + sin(uAir * 3.1 + position.zx * 9.0 + instanceMatrix[3].x) * 0.006;
+        #endif`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uLens;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        // Thinner and thinner towards the camera, instead of a hard edge.
+        if (uLens > 0.0 && length(vViewPosition) < uLens * (0.8 + 0.35 * fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453))) discard;`)
+      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
   };
   material.customProgramCacheKey = () => 'foliage';
   return material;
@@ -124,9 +196,9 @@ interface TreePlan {
 
 const TREES: TreePlan[] = [
   // Two acacias, as they stand all over the plains of Sindh and Gujarat, and a rounder tree like a neem.
-  { seed: 11, fork: 0.62, height: 1.72, spread: 0.98, limbs: 6, flat: 1, trunk: 0.1, dark: '#49552c', light: '#a3a568' },
-  { seed: 29, fork: 0.4, height: 1.45, spread: 1.08, limbs: 7, flat: 1, trunk: 0.09, dark: '#4b5a30', light: '#9aa665' },
-  { seed: 47, fork: 0.7, height: 1.95, spread: 0.74, limbs: 6, flat: 0.25, trunk: 0.11, dark: '#3f5528', light: '#8fa552' },
+  { seed: 11, fork: 0.62, height: 1.72, spread: 0.98, limbs: 6, flat: 1, trunk: 0.1, dark: '#49552c', light: '#8f9263' },
+  { seed: 29, fork: 0.4, height: 1.45, spread: 1.08, limbs: 7, flat: 1, trunk: 0.09, dark: '#4b5a30', light: '#87915f' },
+  { seed: 47, fork: 0.7, height: 1.95, spread: 0.74, limbs: 6, flat: 0.25, trunk: 0.11, dark: '#3f5528', light: '#7f8f55' },
 ];
 
 function tree(plan: TreePlan): { wood: THREE.BufferGeometry; crown: THREE.BufferGeometry; shade: THREE.BufferGeometry } {
@@ -187,22 +259,22 @@ export interface PlantShape {
 /** Every kind of tree that grows here. */
 export function treeShapes(): PlantShape[][] {
   const skin = new THREE.MeshLambertMaterial({ map: bark(), color: '#b9a08a' });
-  const crown = foliage(spray(5));
+  const crowns = [foliage(spray(5, FEATHERY)), foliage(spray(6, FEATHERY)), foliage(spray(7, LONG))];
   const dark = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
-  return TREES.map((plan) => {
+  return TREES.map((plan, i) => {
     const { wood, crown: leaves, shade } = tree(plan);
-    return [{ geometry: wood, material: skin, shadow: 'none' }, { geometry: leaves, material: crown, leafy: true, shadow: 'none' }, { geometry: shade, material: dark, leafy: true, shadow: 'only' }];
+    return [{ geometry: wood, material: skin, shadow: 'none' }, { geometry: leaves, material: crowns[i], leafy: true, shadow: 'none' }, { geometry: shade, material: dark, leafy: true, shadow: 'only' }];
   });
 }
 
 /** Jujube: crooked stems, small leaves and red fruit. */
 export function bushShapes(): PlantShape[][] {
   const skin = new THREE.MeshLambertMaterial({ map: bark(), color: '#a08468' });
-  const leaf = foliage(spray(9));
-  const fruit = new THREE.MeshLambertMaterial({ color: '#c8402c' });
+  const leaf = foliage(spray(9, ROUND));
+  const fruit = new THREE.MeshLambertMaterial({ color: '#9c3f2a' });
   return [3, 17].map((seed) => {
     const rng = createRng(seed);
-    const leaves = new Leaves(rng, '#4a5f2b', '#a6b45c');
+    const leaves = new Leaves(rng, '#47562e', '#8f985a');
     const stems: THREE.BufferGeometry[] = [];
     const berries: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 7; i++) {
@@ -214,11 +286,82 @@ export function bushShapes(): PlantShape[][] {
       for (let k = 0; k < 4; k++) leaves.card([tip[0] + (rng() - 0.5) * 0.2, y - k * 0.06 + (rng() - 0.5) * 0.08, tip[2] + (rng() - 0.5) * 0.2], 0.17 + rng() * 0.07, 0.5, [0, 0.1, 0], 0.15 + y);
       for (let k = 0; k < 3; k++) {
         const b = a + (rng() - 0.5) * 1.1;
-        berries.push(new THREE.IcosahedronGeometry(0.036 + rng() * 0.012, 0).translate(Math.cos(b) * (r + 0.13), y - 0.1 + rng() * 0.17, Math.sin(b) * (r + 0.13)));
+        berries.push(new THREE.IcosahedronGeometry(0.026 + rng() * 0.012, 0).translate(Math.cos(b) * (r + 0.13), y - 0.1 + rng() * 0.17, Math.sin(b) * (r + 0.13)));
       }
     }
     return [{ geometry: mergeGeometries(stems), material: skin }, { geometry: leaves.build(), material: leaf }, { geometry: mergeGeometries(berries), material: fruit }];
   });
+}
+
+/** Collects flat leaves and petals, each coloured from its foot to its tip. */
+class Herbs {
+  private position: number[] = [];
+  private color: number[] = [];
+  private a = new THREE.Color();
+  private b = new THREE.Color();
+
+  private put(p: V3, t: number, bright: number) {
+    this.position.push(...p);
+    const { r, g, b } = this.a;
+    this.color.push((r + (this.b.r - r) * t) * bright, (g + (this.b.g - g) * t) * bright, (b + (this.b.b - b) * t) * bright);
+  }
+  /** A leaf that rises from `at`, bends over in the middle and ends in a point. */
+  leaf(at: V3, turn: number, long: number, wide: number, rise: number, foot: string, tip: string, bright = 1) {
+    this.a.set(foot);
+    this.b.set(tip);
+    const [dx, dz] = [Math.cos(turn), Math.sin(turn)];
+    const p = (r: number, y: number, side: number): V3 => [at[0] + dx * r - dz * side, at[1] + y, at[2] + dz * r + dx * side];
+    const [l, r] = [p(long * 0.5, rise, -wide), p(long * 0.5, rise, wide)];
+    for (const [q, t] of [[p(0, 0, 0), 0], [r, 0.5], [l, 0.5], [l, 0.5], [r, 0.5], [p(long, rise * 0.72, 0), 1]] as const) this.put(q, t, bright);
+  }
+  /** An open flower: five petals around a darker heart. */
+  flower(at: V3, r: number, petal: string, heart: string, turn = 0) {
+    for (let i = 0; i < 5; i++) {
+      const a = turn + (i / 5) * Math.PI * 2;
+      this.leaf(at, a, r, r * 0.36, r * 0.25, heart, petal, 0.85 + (i % 3) * 0.1);
+    }
+  }
+  build(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((this.position.length / 3) * 2), 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
+    return g;
+  }
+}
+
+/** A flowering herb about as wide as it is high. `size` is that measure. */
+export function herb(seed: number, size: number, petal: string, heart = '#6b4420', blooms = 4): THREE.BufferGeometry {
+  const rng = createRng(seed);
+  const h = new Herbs();
+  for (let i = 0; i < 17; i++) {
+    const turn = i * 2.4 + rng() * 0.6;
+    const high = (i / 17) * 0.45 * size;
+    h.leaf([Math.cos(turn) * 0.05 * size, high, Math.sin(turn) * 0.05 * size], turn, size * (0.62 - (i / 17) * 0.26) * (0.8 + rng() * 0.4), size * (0.06 + rng() * 0.05), size * (0.1 + rng() * 0.18), i % 7 === 3 ? '#6d5a36' : '#4c5a30', i % 7 === 3 ? '#a08a54' : '#7f8a50', 0.8 + rng() * 0.35);
+  }
+  for (let i = 0; i < blooms; i++) {
+    const turn = i * 1.9 + rng();
+    const out = (i ? 0.3 : 0.05) * size;
+    const top: V3 = [Math.cos(turn) * out, size * (0.6 + rng() * 0.2), Math.sin(turn) * out];
+    // The stalk, a very slim leaf that ends in the flower.
+    h.leaf([top[0] * 0.4, 0.1 * size, top[2] * 0.4], turn, out * 0.7, 0.012 * size, top[1] - 0.1 * size, '#55603a', '#7f8a50');
+    h.flower(top, size * (0.13 + rng() * 0.05), petal, heart, rng() * 2);
+  }
+  return h.build();
+}
+
+/** Loose leaves all around a small crown, for trees in tubs. */
+export function leafBall(seed: number, r: number): THREE.BufferGeometry {
+  const rng = createRng(seed);
+  const h = new Herbs();
+  for (let i = 0; i < 58; i++) {
+    const turn = i * 2.4;
+    const high = 1 - ((i + 0.5) / 58) * 1.6;
+    const flat = Math.sqrt(Math.max(0, 1 - high * high)) * 0.72;
+    h.leaf([Math.cos(turn) * r * flat, high * r * 0.72, Math.sin(turn) * r * flat], turn + rng() - 0.5, r * (0.5 + rng() * 0.4), r * 0.13, r * (0.22 * high + rng() * 0.12), '#465430', i % 9 === 4 ? '#a28a50' : '#7d8a4e', 0.62 + (high + 1) * 0.26 + rng() * 0.12);
+  }
+  return h.build();
 }
 
 /** A tuft of arching blades, darker at the foot. Lit from above, so that a meadow looks soft. */
@@ -261,12 +404,12 @@ export function meadowShapes() {
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
   };
   grass.customProgramCacheKey = () => 'grass';
-  const leaf = foliage(spray(21));
+  const leaf = foliage(spray(21, MIXED));
   const rng = createRng(77);
   const shrub = (dark: string, light: string, bloom?: string) => {
     const leaves = new Leaves(rng, dark, light);
     // A low dome: wide at the foot, and closed on top.
-    for (const [count, r, y, size] of [[8, 0.24, 0.09, 0.16], [6, 0.17, 0.2, 0.15], [3, 0.06, 0.29, 0.14]]) {
+    for (const [count, r, y, size] of [[11, 0.24, 0.09, 0.17], [8, 0.16, 0.2, 0.17], [4, 0.06, 0.29, 0.16]]) {
       for (let i = 0; i < count; i++) {
         const a = ((i + rng() * 0.6) / count) * Math.PI * 2;
         leaves.card([Math.cos(a) * r, y + (rng() - 0.5) * 0.05, Math.sin(a) * r], size * (0.85 + rng() * 0.3), 0.35, [0, 0, 0], 0.1 + y * 2.4);
@@ -274,7 +417,7 @@ export function meadowShapes() {
     }
     const parts = [leaves.build()];
     if (bloom) {
-      const flowers = new Leaves(rng, bloom, '#c9a8dc');
+      const flowers = new Leaves(rng, bloom, '#a690ae');
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2 + 0.3;
         const r = i % 3 ? 0.24 : 0.09;
@@ -284,13 +427,16 @@ export function meadowShapes() {
     }
     return mergeGeometries(parts);
   };
+  const litter = new THREE.PlaneGeometry(0.75, 0.75).rotateX(-Math.PI / 2).translate(0, 0.03, 0).toNonIndexed();
+  tint(litter, '#ffffff');
   return {
-    grass, leaf,
-    reeds: tuft(31, 11, 0.42, 0.017, 0.26, '#4a5a2c', '#a3ad62'),
-    short: tuft(37, 9, 0.22, 0.014, 0.17, '#66703a', '#b9b56e'),
-    straw: tuft(41, 10, 0.3, 0.01, 0.24, '#a98a50', '#e6cf96'),
+    grass, leaf, litter, blown: foliage(fallen()),
+    poppy: herb(5, 0.3, '#a8523c', '#3a2018', 3), marigold: herb(8, 0.26, '#c79a48', '#7a4a20', 4),
+    reeds: tuft(31, 11, 0.42, 0.017, 0.26, '#4a5a2c', '#979a63'),
+    short: tuft(37, 9, 0.22, 0.014, 0.17, '#66703a', '#aca56a'),
+    straw: tuft(41, 10, 0.3, 0.01, 0.24, '#a98a50', '#d8c28e'),
     twigs: tuft(43, 9, 0.3, 0.007, 0.26, '#4b382a', '#7d644e'),
-    shrub: shrub('#55683a', '#93a062'),
-    purple: shrub('#565f48', '#8b9170', '#7a5298'),
+    shrub: shrub('#55683a', '#838c5e'),
+    purple: shrub('#565f48', '#8b9170', '#6b5278'),
   };
 }
