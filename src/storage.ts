@@ -158,7 +158,10 @@ export type Setting = 'sound' | 'tutorial' | 'effects' | 'music' | 'track' | 'st
 /** How much work the computer may put into the picture. */
 export type Graphics = 'low' | 'medium' | 'high';
 export const GRAPHICS: Graphics[] = ['low', 'medium', 'high'];
-export const savedGraphics = (): Graphics => GRAPHICS.find((g) => g === readSetting('graphics')) ?? 'medium';
+/** Whether this device is mainly used with fingers, such as a phone or a tablet. */
+export const fingers = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+export const savedGraphics = (): Graphics => GRAPHICS.find((g) => g === readSetting('graphics')) ?? (fingers() ? 'low' : 'medium');
 
 /** Chosen for the next new village. */
 export const savedDifficulty = (): Difficulty => (Object.keys(DIFFICULTIES) as Difficulty[]).find((d) => d === readSetting('difficulty')) ?? 'normal';

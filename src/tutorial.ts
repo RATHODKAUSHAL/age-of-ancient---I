@@ -15,6 +15,8 @@ export interface Scene {
 export interface Lesson {
   title: string;
   text: string;
+  /** The same for fingers, where it differs. */
+  touch?: string;
   /** The building to point out in the menu. */
   build?: BuildingKind;
   /** Missing on the last lesson, which the player closes. */
@@ -27,32 +29,38 @@ export const LESSONS: Lesson[] = [
   {
     title: 'Look around',
     text: 'Move the view with W A S D, or push the mouse against the screen edge. The wheel zooms. Click the small map to travel far.',
+    touch: 'Drag with one finger to move the view. Pinch with two fingers to zoom. Tap the small map to travel far.',
     done: (s) => s.looked > 5,
   },
   {
     title: 'Choose your villagers',
     text: 'Hold the left mouse button and drag a box around some of them. Press E to choose all.',
+    touch: 'Tap a villager. For several, press the box button on the right and drag around them, or press the people button for everyone.',
     done: (s) => s.selectedVillagers > 0,
   },
   {
     title: 'Cut down a tree',
     text: 'With villagers chosen, right-click a tree. Small trees give 30 wood, medium 60 and big 100.',
+    touch: 'With villagers chosen, tap a tree. Small trees give 30 wood, medium 60 and big 100.',
     done: ({ world }) => working(world, (t) => t.type === 'gather' && t.kind === 'tree'),
   },
   {
     title: 'Find food',
     text: 'Send others to a jujube bush or a wild goat or pig: choose them, then right-click it. Fish in the river work too. Tigers, lions, elephants and crocodiles fight back.',
+    touch: 'Send others to a jujube bush or a wild goat or pig: choose them, then tap it. Fish in the river work too. Tigers, lions, elephants and crocodiles fight back.',
     done: ({ world }) => working(world, (t) => t.type === 'hunt' || (t.type === 'gather' && t.kind === 'bush')),
   },
   {
     title: 'Lay out a farm',
     text: 'Press Build at the bottom, open Farming, pick Farm and place it on the green plain by the water. One farmer ploughs with oxen, the others sow. Each harvest gives 50 grain. Later, dig a canal from the river and you can farm anywhere.',
+    touch: 'Press Build, open Farming and pick Farm. Tap or drag to move it onto the green plain by the water, then press Build here. Each harvest gives 50 grain. Later, dig a canal from the river and you can farm anywhere.',
     build: 'farm',
     done: ({ world }) => [...world.buildings.values()].some((b) => b.kind === 'farm'),
   },
   {
     title: 'Build a small house',
     text: 'More people need more homes. Press Build at the bottom and open Homes. A house costs 30 wood and 10 stone. Right-click grey rocks to get stone.',
+    touch: 'More people need more homes. Press Build and open Homes. A house costs 30 wood and 10 stone. To get stone, choose villagers and tap grey rocks.',
     build: 'house',
     // The village begins with two.
     done: ({ world }) => [...world.buildings.values()].filter((b) => b.kind === 'house' && b.progress >= 1).length > 2,
@@ -60,12 +68,14 @@ export const LESSONS: Lesson[] = [
   {
     title: 'Make a villager',
     text: 'Click the main building, then the villager symbol above it. It costs 10 food. Tap again for more, as long as there are homes.',
+    touch: 'Tap the main building, then the villager symbol above it. It costs 10 food. Tap again for more, as long as there are homes.',
     // The village begins with six, and a new one arrives in under a second.
     done: ({ world }) => world.units.length > 6 || [...world.buildings.values()].some((b) => b.queue > 0),
   },
   {
     title: 'Look ahead',
     text: 'With enough people, happiness and trade, your village becomes a town, then a city. Each age brings new buildings and things to learn. Press Research at the bottom, or C.',
+    touch: 'With enough people, happiness and trade, your village becomes a town, then a city. Each age brings new buildings and things to learn. Press Research at the bottom.',
     done: (s) => s.agesOpen,
   },
   {

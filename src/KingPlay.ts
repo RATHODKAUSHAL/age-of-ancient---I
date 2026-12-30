@@ -51,6 +51,8 @@ export class KingPlay {
   gripped = false;
   private keys = new Set<string>();
   private fast = false;
+  /** The thumb stick on a touch screen, from -1 to 1 each way. */
+  private stick = { ahead: 0, right: 0 };
   private striking = false;
   private sent = '';
   /** The view before the camera rose for building, and where the camera is turning to by itself. */
@@ -101,7 +103,8 @@ export class KingPlay {
 
   /** Takes the mouse. The browser may refuse, for example right after Esc; then the next click tries again. */
   grip() {
-    if (!this.on) return;
+    // Fingers have a stick and buttons of their own, and no pointer to lock.
+    if (!this.on || useHud.getState().touch) return;
     try {
       // Older browsers return nothing.
       (this.use.canvas.requestPointerLock() as Promise<void> | undefined)?.catch(() => {});
@@ -118,6 +121,7 @@ export class KingPlay {
   release() {
     this.keys.clear();
     this.fast = this.striking = false;
+    this.stick = { ahead: 0, right: 0 };
     if (this.on) this.order({ act: 'guard', on: false });
   }
 
@@ -144,6 +148,20 @@ export class KingPlay {
       if (e.code === 'Space') this.striking = false;
       if (e.key === 'Shift') this.fast = false;
     }, { signal });
+  }
+
+  /** The thumb stick. Pushed to its edge, he runs or gallops. */
+  steer(ahead: number, right: number) {
+    this.stick = { ahead, right };
+    this.fast = Math.hypot(ahead, right) > 0.95;
+  }
+
+  strike(on: boolean) {
+    this.striking = on;
+  }
+
+  shield(on: boolean) {
+    this.order({ act: 'guard', on });
   }
 
   /** A button of the mouse while it belongs to the king. */
@@ -281,7 +299,7 @@ export class KingPlay {
     this.overlook(dt);
     if (eye) eye.height += ((s.mounted ? 1.72 : 1.2) - eye.height) * (1 - Math.exp(-dt * 6));
     if (!moving) return;
-    let [ahead, right, yaw, pitch] = [0, 0, 0, 0];
+    let [ahead, right, yaw, pitch] = [this.stick.ahead, this.stick.right, 0, 0];
     for (const k of this.keys) {
       if (MOVES[k]) [ahead, right] = [ahead + MOVES[k][0], right + MOVES[k][1]];
       if (TURNS[k]) [yaw, pitch] = [yaw + TURNS[k][0], pitch + TURNS[k][1]];

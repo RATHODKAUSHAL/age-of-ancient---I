@@ -40,7 +40,7 @@ export function StoryPage({ game }: { game: Game }) {
   const id = useHud((s) => s.chapter);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    button.current?.focus();
+    button.current?.focus({ preventScroll: true });
   }, [id]);
   const number = CHAPTERS.findIndex((c) => c.id === id);
   const chapter = CHAPTERS[number];

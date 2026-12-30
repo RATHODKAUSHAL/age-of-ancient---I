@@ -4,6 +4,7 @@ import { type Channel, type Effect, type Place, Sound } from './audio/Sound';
 import { AnimalView } from './render/AnimalView';
 import { CameraRig } from './render/CameraRig';
 import { BuildingView, Ghost } from './render/BuildingView';
+import { Glow } from './render/grade';
 import { BoatView, secondsLeft } from './render/BoatView';
 import { CaravanView } from './render/CaravanView';
 import { MinimapView } from './render/MinimapView';
@@ -38,17 +39,21 @@ import type { SiteId } from './sim/sites';
 import { catchOf } from './sim/wildlife';
 import { type Graphics, downloadSave, type SavedGame, writeSave, writeSetting } from './storage';
 import { loadTextures } from './render/photoTextures';
-import { distanceTo, EVENING, isField, TICKS_PER_SECOND, type SellRule, type Unit, type WorkTarget, World } from './sim/world';
+import { distanceTo, EVENING, isField, isWorkshop, TICKS_PER_SECOND, type SellRule, type Unit, type WorkTarget, World } from './sim/world';
 import { CHAPTERS } from './story/chapters';
 import { SITES } from './story/sites';
 import { iconUrl } from './ui/icons';
 import { KingPlay } from './KingPlay';
+import { TouchPlay } from './TouchPlay';
 import { KING_ID, type KingState } from './sim/king';
 import { Tutorial } from './tutorial';
 import { type BookPage, type CityNote, type MenuPage, preferences, pushHudState, useHud } from './ui/store';
 
 const TICK = 1 / TICKS_PER_SECOND;
 const DRAG_THRESHOLD = 5;
+/** How far beside a person, tree or animal a finger may come down, in pixels. */
+const FINGER = 24;
+const DOUBLE_TAP = 350;
 const MARKER_SECONDS = 0.6;
 const MAX_UNITS = 600;
 const AUTOSAVE_SECONDS = 15;
@@ -117,6 +122,11 @@ export class Game {
   /** The buttons above a chosen main building or army house. The page fills it; the game moves it. */
   trainBar: HTMLElement | null = null;
   readonly king: KingPlay;
+  private touch: TouchPlay;
+  /** The person tapped last, and when. */
+  private tapped = { id: -1, at: 0 };
+  /** From the finger to the building it moves about. */
+  private grasp: Pixel = { x: 0, y: 0 };
   private tutorial: Tutorial;
   /** Camera travel since the lessons began. */
   private looked = 0;
@@ -186,6 +196,8 @@ export class Game {
   /** Runs the village while auto mode is on. */
   private governor: Governor | null = null;
   private hudTimer = 0;
+  /** Spilling light, on all but the lowest graphics level. */
+  private glow: Glow | null = null;
   private frames = 0;
   private frameTime = 0;
 
@@ -194,6 +206,7 @@ export class Game {
     private options: GameOptions,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers, undefined, options.site, options.difficulty);
@@ -331,6 +344,9 @@ export class Game {
     this.applyGraphics(choices.graphics);
     useHud.setState({ ...choices, auto: null, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null, partnersOpen: false, book: null, overlay: null, wholeMap: false, patrolling: false, quartering: null, office: null, travelling: false });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
+    this.touch = this.fingers();
+    // On a phone held sideways, people would be tiny from the usual height.
+    if (host.clientHeight < 520) this.rig.approach(34);
     this.bindInput();
     if (options.arrives) {
       this.world.king.arrive(options.arrives);
@@ -363,6 +379,7 @@ export class Game {
     this.sound.dispose();
     this.oxen.dispose();
     this.sky.dispose();
+    this.glow?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.box.remove();
@@ -464,6 +481,10 @@ export class Game {
     const { sharpness, shadow, rest } = QUALITY[graphics];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio * Math.min(1, sharpness), sharpness));
     this.shadowRest = rest;
+    if (graphics === 'low') {
+      this.glow?.dispose();
+      this.glow = null;
+    } else this.glow ??= new Glow();
     this.sky.setShadowSize(shadow);
     this.ground.setGraphics(graphics);
     this.meadow.setGraphics(graphics);
@@ -867,6 +888,7 @@ export class Game {
   /** The next click on the ground says where the middle of the quarter is. */
   startQuarter(kind: Quarter | null) {
     if (kind) this.stopPlacing();
+    if (useHud.getState().touch) this.pointer = null;
     useHud.setState({ quartering: kind });
     this.sound.play('click');
   }
@@ -1001,7 +1023,24 @@ export class Game {
     this.inspected = null;
     this.sound.play('click');
     this.placing = kind;
+    // A finger does not hover, so the building waits in the middle of the view.
+    if (useHud.getState().touch) this.pointer = { x: this.host.clientWidth / 2, y: this.host.clientHeight * 0.45 };
     this.pushHud();
+  }
+
+  /** The button on a touch screen: build where the building stands now. */
+  confirmPlacing(keepGoing: boolean) {
+    if (this.placing) this.placeBuilding(keepGoing);
+  }
+
+  /** One finger draws a box around people, until some are chosen. */
+  setBoxing(on: boolean) {
+    if (on) {
+      this.stopPlacing();
+      if (useHud.getState().category) useHud.setState({ category: null });
+    }
+    useHud.setState({ boxing: on });
+    this.sound.play('click');
   }
 
   stopPlacing() {
@@ -1182,6 +1221,7 @@ export class Game {
     this.shadowFrame = (this.shadowFrame + 1) % this.shadowRest;
     this.renderer.shadowMap.needsUpdate = !this.shadowFrame;
     this.renderer.render(this.scene, this.rig.camera);
+    this.glow?.render(this.renderer, this.sky.side, this.sky.night, this.sky.gold, this.shadowFrame === this.shadowRest - 1);
 
     this.saveTimer += dt;
     if (this.saveTimer >= AUTOSAVE_SECONDS) this.save();
@@ -1531,6 +1571,11 @@ export class Game {
         return;
       }
       const p = this.localPoint(e);
+      if (e.pointerType !== 'mouse') {
+        canvas.setPointerCapture(e.pointerId);
+        this.touch.down(e.pointerId, p);
+        return;
+      }
       this.pointer = p;
       if (useHud.getState().quartering && (e.button === 0 || e.button === 2)) {
         if (e.button === 0) this.quarterAt(p);
@@ -1552,18 +1597,31 @@ export class Game {
       }
     }, { signal });
     // Browsers allow sound only after the player has clicked or pressed something.
-    window.addEventListener('pointerdown', () => this.sound.wake(), { signal, capture: true });
+    window.addEventListener('pointerdown', (e) => {
+      this.sound.wake();
+      const touch = e.pointerType !== 'mouse';
+      if (useHud.getState().touch !== touch) useHud.setState({ touch, boxing: false });
+    }, { signal, capture: true });
     window.addEventListener('keydown', () => this.sound.wake(), { signal, capture: true });
     window.addEventListener('pointermove', (e) => {
       if (this.king.gripped) return;
       const p = this.localPoint(e);
+      if (e.pointerType !== 'mouse') {
+        this.rig.pointer = null;
+        this.touch.move(e.pointerId, p);
+        return;
+      }
       this.pointer = p;
-      this.rig.pointer = e.pointerType === 'mouse' && !this.held ? p : null;
+      this.rig.pointer = this.held ? null : p;
       if (!this.drag) return;
       if (Math.hypot(p.x - this.drag.x, p.y - this.drag.y) > DRAG_THRESHOLD) this.drag.active = true;
       if (this.drag.active) this.drawBox(this.drag, p);
     }, { signal });
     canvas.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'mouse') {
+        this.touch.up(e.pointerId, this.localPoint(e));
+        return;
+      }
       if (e.button === 0 && this.lineStart) {
         this.pointer = this.localPoint(e);
         this.placeWall(e.shiftKey);
@@ -1576,7 +1634,8 @@ export class Game {
       this.cancelDrag();
     }, { signal });
     canvas.addEventListener('pointercancel', () => this.cancelDrag(), { signal });
-    canvas.addEventListener('dblclick', () => this.selectVisible(), { signal });
+    // Two quick taps are seen by `tap`: they may as well be two orders.
+    canvas.addEventListener('dblclick', () => useHud.getState().touch || this.selectVisible(), { signal });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       this.rig.zoom(e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY);
@@ -1678,7 +1737,86 @@ export class Game {
     }, { signal });
   }
 
+  private fingers(): TouchPlay {
+    return new TouchPlay({
+      rig: this.rig,
+      size: () => ({ width: this.host.clientWidth, height: this.host.clientHeight }),
+      hold: (p) => {
+        if (useHud.getState().boxing) return 'box';
+        if (!this.placing) return 'view';
+        if (isLine(this.placing)) {
+          this.pointer = p;
+          this.lineStart = this.ghostTile(this.placing);
+          return 'line';
+        }
+        const ghost = this.pointer && this.ground.pick(this.rayAt(this.pointer));
+        const finger = this.ground.pick(this.rayAt(p));
+        const { w, d } = BUILDINGS[this.placing];
+        if (!ghost || !finger || Math.hypot(ghost.x - finger.x, ghost.z - finger.z) > Math.max(w, d) / 2 + 1) return 'view';
+        this.grasp = { x: this.pointer!.x - p.x, y: this.pointer!.y - p.y };
+        return 'ghost';
+      },
+      moved: (hold, from, p) => {
+        if (hold === 'box') this.drawBox(from, p);
+        else this.pointer = hold === 'ghost' ? { x: p.x + this.grasp.x, y: p.y + this.grasp.y } : p;
+      },
+      drop: (hold, from, p) => {
+        if (hold === 'line') this.placeWall(false);
+        if (hold !== 'box') return;
+        this.box.hidden = true;
+        this.selectBox(from, p, false);
+        if (this.selected.size) useHud.setState({ boxing: false });
+      },
+      tap: (p) => this.tap(p),
+      cancel: () => {
+        this.lineStart = null;
+        this.box.hidden = true;
+      },
+    });
+  }
+
+  /** One finger does what two mouse buttons do: it chooses, and once people are chosen it tells them what to do. */
+  private tap(p: Pixel) {
+    const { quartering, patrolling } = useHud.getState();
+    if (quartering) this.quarterAt(p);
+    else if (patrolling) this.patrolTo(p);
+    else if (this.placing) {
+      this.pointer = p;
+      if (isLine(this.placing)) this.placeWall(false);
+    } else {
+      // With people chosen, a tap close to somebody is more often meant for the tree beside them.
+      const { id } = this.unitAt(p, this.selected.size ? FINGER / 2 : FINGER);
+      const twice = id !== null && id === this.tapped.id && performance.now() - this.tapped.at < DOUBLE_TAP;
+      this.tapped = { id: id ?? -1, at: performance.now() };
+      if (twice) this.selectVisible();
+      else if (!this.selected.size) this.selectPoint(p.x, p.y, false, FINGER);
+      else if (this.raiderAt(p) !== null) this.order(p);
+      else if (id !== null || this.onlyToLook(p)) this.selectPoint(p.x, p.y, false, FINGER / 2);
+      else this.order(this.nearTarget(p));
+    }
+  }
+
+  /** Whether a tap here opens a card although people are chosen: a building where they have nothing to do, or another city. */
+  private onlyToLook(p: Pixel): boolean {
+    const target = this.targetAt(p);
+    if (target?.type !== 'building') return !target && this.cityAt(p) !== null;
+    const b = this.world.buildings.get(target.id)!;
+    if (b.kind === 'bridge' || isLow(b.kind)) return false;
+    const villagers = [...this.selected].some((id) => this.world.getUnit(id)?.kind === 'villager');
+    return !villagers || !(b.fire || b.progress < 1 || b.hp < 100 || isField(b.kind) || isWorkshop(b.kind));
+  }
+
+  /** The point itself, or a tree, rock or animal right beside it. */
+  private nearTarget(p: Pixel): Pixel {
+    if (this.targetAt(p)) return p;
+    const step = FINGER * 0.6;
+    const around = [[0, -step], [step, 0], [-step, 0], [0, step]].map(([x, y]) => ({ x: p.x + x, y: p.y + y }));
+    return around.find((q) => ['node', 'animal'].includes(this.targetAt(q)?.type ?? '')) ?? p;
+  }
+
   private cancelDrag() {
+    this.touch.reset();
+    if (useHud.getState().boxing) useHud.setState({ boxing: false });
     this.drag = null;
     this.box.hidden = true;
   }
@@ -1705,18 +1843,20 @@ export class Game {
     return { x: ((v.x + 1) / 2) * this.host.clientWidth, y: ((1 - v.y) / 2) * this.host.clientHeight };
   }
 
-  private selectPoint(x: number, y: number, add: boolean) {
-    const reach = THREE.MathUtils.clamp(this.rig.pixelsPerTile(this.host.clientHeight) * 0.5, 12, 60);
-    let best: number | null = null;
-    let bestDist = reach;
+  /** The villager or soldier closest to a point on screen, and how far away. `least` is the reach when everybody looks small. */
+  private unitAt({ x, y }: Pixel, least: number): { id: number | null; away: number } {
+    let id: number | null = null;
+    let away = THREE.MathUtils.clamp(this.rig.pixelsPerTile(this.host.clientHeight) * 0.5, least, 60);
     for (const u of this.world.units) {
       const p = this.screenPosition(u.id);
       const d = p ? Math.hypot(p.x - x, p.y - y) : Infinity;
-      if (d < bestDist) {
-        best = u.id;
-        bestDist = d;
-      }
+      if (d < away) [id, away] = [u.id, d];
     }
+    return { id, away };
+  }
+
+  private selectPoint(x: number, y: number, add: boolean, least = 12) {
+    let { id: best, away: bestDist } = this.unitAt({ x, y }, least);
     // Children are chosen one at a time, only to look at them.
     let child: number | null = null;
     if (!add) {

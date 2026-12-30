@@ -23,6 +23,7 @@ function Bar({ game }: { game: Game }) {
     const timer = setTimeout(() => setHints(false), LEARNT * 1000);
     return () => clearTimeout(timer);
   }, []);
+  const touch = useHud((s) => s.touch);
   const { hp, most, mounted, rally, soldiers, followers, gripped } = king;
   return (
     <section className="card king-bar" aria-label="The king">
@@ -41,7 +42,7 @@ function Bar({ game }: { game: Game }) {
         {/* These need the mouse, which belongs to the king while he fights. */}
         {!gripped && (
           <>
-            <button className="main" title="The mouse turns the view and strikes" onClick={() => game.king.grip()}><Glyph name="crown" /><span>Control</span><kbd>Tab</kbd></button>
+            {!touch && <button className="main" title="The mouse turns the view and strikes" onClick={() => game.king.grip()}><Glyph name="crown" /><span>Control</span><kbd>Tab</kbd></button>}
             <button title={mounted ? 'Ride to one of the other historic places' : 'Mount your horse first'} disabled={!mounted} onClick={() => game.king.travel(true)}><Glyph name="land" /><span>Travel</span></button>
             <button title="Back above the village" onClick={() => game.playKing(false)}><Glyph name="arrow" /><span>Leave</span><kbd>Q</kbd></button>
           </>
@@ -53,8 +54,9 @@ function Bar({ game }: { game: Game }) {
 }
 
 /** The sight in the middle of the picture, what a key does here, and how badly he is hurt. */
-export function KingView() {
+export function KingView({ game }: { game: Game }) {
   const { king, menu, chapter, moment, travelling } = useHudFields('king', 'menu', 'chapter', 'moment', 'travelling');
+  const touch = useHud((s) => s.touch);
   if (!king.on || menu || chapter || moment || travelling) return null;
   const weak = 1 - king.hp / king.most;
   return (
@@ -62,6 +64,7 @@ export function KingView() {
       <div className="wounds" style={{ opacity: weak > 0.4 ? (weak - 0.4) * 1.5 : 0 }} />
       {king.gripped && <i className={king.weapon === 'bow' ? 'sight far' : 'sight'} />}
       {king.hurt > 0 ? <p className="card king-prompt">You were carried home. On your feet again in {king.hurt} s</p>
+        : king.prompt && touch ? <button className="card king-prompt" onClick={() => (king.prompt?.key === 'R' ? game.king.mount() : game.king.act())}>{king.prompt.text}</button>
         : king.prompt && <p className="card king-prompt"><kbd>{king.prompt.key}</kbd>{king.prompt.text}</p>}
     </>
   );

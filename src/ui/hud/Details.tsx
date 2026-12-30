@@ -47,11 +47,12 @@ function Panel({ game, title, children }: { game: Game; title: string; children:
   );
 }
 
+const PATROL = { mouse: 'Click where they should walk to and back. Right-click ends.', touch: 'Tap where they should walk to and back.' };
 const STAGES = { child: 'Child', grown: '', old: 'Elder' };
 
 /** Everything about one person: family, home, skills and health. */
 function PersonDetails({ game, person: p }: { game: Game; person: PersonCard }) {
-  const { doing, following, patrolling, camps } = useHudFields('doing', 'following', 'patrolling', 'camps');
+  const { doing, following, patrolling, camps, touch } = useHudFields('doing', 'following', 'patrolling', 'camps', 'touch');
   const along = following === p.id;
   const link = (r: Relative) => (r.gone ? <span key={r.id} className="muted">{r.name}</span> : <button key={r.id} className="plain link" onClick={() => game.showPerson(r.id)}>{r.name}</button>);
   const folks: [string, Relative[]][] = [['Partner', p.mate ? [p.mate] : []], ['Parents', p.parents], ['Children', p.children]];
@@ -60,7 +61,7 @@ function PersonDetails({ game, person: p }: { game: Game; person: PersonCard }) 
       <p className="who">{p.family} family, {p.age} {p.age === 1 ? 'year' : 'years'} old</p>
       {p.office && <p className="line"><Glyph name="throne" /><span>{p.office.name}</span><b><button className="plain link" onClick={() => { game.lookAtOffice(p.office!.id); game.openBook('court'); }}>{p.office.title}</button></b></p>}
       {p.rank && <div className="skill" title="Drill in a camp or on a training ground makes soldiers stronger"><span>Training</span><b>{p.rank.name}</b><span className="bar"><i style={{ width: `${p.rank.share * 100}%` }} /></span></div>}
-      <p className={patrolling ? 'note' : 'muted'}>{patrolling ? 'Click where they should walk to and back. Right-click ends.' : `${STAGES[p.stage] || p.work}. ${doing}.`}</p>
+      <p className={patrolling ? 'note' : 'muted'}>{patrolling ? PATROL[touch ? 'touch' : 'mouse'] : `${STAGES[p.stage] || p.work}. ${doing}.`}</p>
       {p.ill && <p className="sick"><Glyph name="leaf" /><span><b>{ILLNESSES[p.ill].name}</b>Works at half pace. {ILLNESSES[p.ill].why}</span></p>}
       <p className="line"><Glyph name="hut" /><span>Home</span><b>{p.home ? <button className="plain link" onClick={() => game.inspect(p.home!.id)}>{p.home.name}</button> : 'None'}</b></p>
       {folks.map(([name, list]) => !!list.length && <p key={name} className="line kin"><Glyph name="people" /><span>{name}</span><b>{list.map(link)}</b></p>)}
@@ -87,10 +88,10 @@ function PersonDetails({ game, person: p }: { game: Game; person: PersonCard }) 
 }
 
 function PeopleDetails({ game }: { game: Game }) {
-  const { selected, workers, title, doing, patrolling, camps } = useHudFields('selected', 'workers', 'title', 'doing', 'patrolling', 'camps');
+  const { selected, workers, title, doing, patrolling, camps, touch } = useHudFields('selected', 'workers', 'title', 'doing', 'patrolling', 'camps', 'touch');
   return (
     <Panel game={game} title={title}>
-      <p className={patrolling ? 'note' : 'muted'}>{patrolling ? 'Click where they should walk to and back. Right-click ends.' : doing}</p>
+      <p className={patrolling ? 'note' : 'muted'}>{patrolling ? PATROL[touch ? 'touch' : 'mouse'] : doing}</p>
       <div className="actions">
         {selected > workers && (
           <>
@@ -133,13 +134,13 @@ function describe({ building: b, workers, floodZone, dry, boats, waterFlow, men 
     }
     if (b.graves !== undefined) facts.push(['people', 'Rest here', b.graves]);
     if (b.kind === 'healer') facts.push(['people', 'Healers', `${workers} / ${slotsOf(b.kind)}`]);
-    if (b.kind === 'healer' && !workers) notes.push('Nobody works here. Right-click it with a villager.');
+    if (b.kind === 'healer' && !workers) notes.push('Nobody works here. Send a villager here.');
     if (crop || RECIPES[b.kind]) facts.push(['people', 'Workers', `${workers} / ${crop?.slots ?? slotsOf(b.kind)}`]);
     if (b.kind === 'dock') {
       const fishing = boats.fishing - (b.hull?.kind === 'fishing' ? 1 : 0);
       facts.push(['ship', 'Trade ships', b.ships ?? 0], ['waves', 'Fishing boats', fishing], ['people', 'Workers', workers]);
       if (b.hull) facts.push(['hammer', BOATS[b.hull.kind].name, percent(b.hull.progress)]);
-      else if (boats.fishing > workers) notes.push('Right-click the landing with villagers: each sends out one boat.');
+      else if (boats.fishing > workers) notes.push('Send villagers to the landing: each takes out one boat.');
     }
     if (b.water !== undefined) {
       facts.push(['drop', 'Water', `${Math.round(b.water * 100)}%${waterFlow > 0 ? ' ▲' : waterFlow < 0 ? ' ▼' : ''}`]);

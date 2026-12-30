@@ -87,7 +87,7 @@ export function Market({ game, info }: { game: Game; info: BuildingInfo }) {
               </>
             )}
             <p className={info.workers ? '' : 'note'}>
-              {info.workers ? `${info.workers} of ${WORKPLACE_SLOTS} sellers at work. Each sells ${MARKET.batch} every ${MARKET.every} s.` : 'No sellers yet: choose villagers and right-click the market.'}
+              {info.workers ? `${info.workers} of ${WORKPLACE_SLOTS} sellers at work. Each sells ${MARKET.batch} every ${MARKET.every} s.` : 'No sellers yet: send villagers to the market.'}
             </p>
           </div>
         </div>

@@ -14,6 +14,13 @@ export function paint(width: number, height: number, draw: (c: CanvasRenderingCo
   return texture;
 }
 
+/** Pictures that several views use are painted once. */
+const painted = new Map<string, THREE.Texture>();
+const shared = (name: string, make: () => THREE.Texture) => {
+  if (!painted.has(name)) painted.set(name, make());
+  return painted.get(name)!;
+};
+
 type Draw = CanvasRenderingContext2D;
 const fill = (c: Draw, color: string) => {
   c.fillStyle = color;
@@ -178,76 +185,144 @@ export const clods = () => paint(256, 256, (c) => {
 
 /** A face, painted flat and laid on the front of the head. The left edge stays plain, for the rest of the body. */
 const face = (c: Draw, who: 'man' | 'woman', look: number) => {
-  const [brow, lip, nose, cheek] = [[1, 1, 1, 1], [1.35, 1.25, 1.4, 0.7], [0.8, 0.85, 0.85, 1.9], [0.9, 0.75, 1.3, 1.2]][look];
-  fill(c, '#f6ece4');
-  scatter(c, 240, 91, (x, y, a, b) => {
-    c.fillStyle = a > 0.5 ? `rgb(255 255 255 / ${b * 0.16})` : `rgb(120 60 40 / ${b * 0.09})`;
-    dot(c, x, y, 3 + b * 9);
+  const woman = who === 'woman';
+  const [brow, lip, nose, cheek] = [[1, 1, 1, 1], [1.25, 1.15, 1.25, 0.7], [0.8, 0.88, 0.85, 1.6], [0.9, 0.75, 1.2, 1.2]][look];
+  fill(c, '#ece0d6');
+  // Pores, freckles and uneven tan.
+  scatter(c, 60, 91, (x, y, a, b) => {
+    const g = c.createRadialGradient(x, y, 0, x, y, 10 + b * 18);
+    const tone = a > 0.5 ? '255 246 236' : '122 66 44';
+    g.addColorStop(0, `rgb(${tone} / ${b * 0.12})`);
+    g.addColorStop(1, `rgb(${tone} / 0)`);
+    c.fillStyle = g;
+    c.fillRect(x - 24, y - 24, 48, 48);
   });
-  const soft = (x: number, y: number, rx: number, ry: number, color: string) => {
-    for (let i = 4; i > 0; i--) {
-      c.fillStyle = color;
-      dot(c, x, y, (rx * i) / 4, (ry * i) / 4);
-    }
+  scatter(c, 900, 92, (x, y, a, b) => {
+    c.fillStyle = a > 0.45 ? `rgb(94 48 30 / ${b * 0.14})` : `rgb(255 240 226 / ${b * 0.14})`;
+    dot(c, x, y, 0.5 + a * 0.7);
+  });
+  /** A patch of colour without an edge. */
+  const soft = (x: number, y: number, rx: number, ry: number, rgb: string, strength: number) => {
+    c.save();
+    c.translate(x, y);
+    c.scale(rx, ry);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, `rgb(${rgb} / ${strength})`);
+    g.addColorStop(0.5, `rgb(${rgb} / ${strength * 0.55})`);
+    g.addColorStop(1, `rgb(${rgb} / 0)`);
+    c.fillStyle = g;
+    c.fillRect(-1, -1, 2, 2);
+    c.restore();
   };
   const M = 128;
+  const SHADE = '84 38 22';
+  soft(M, 88, 44, 22, '255 236 214', 0.3);
+  soft(M, 128, 7, 40, '255 236 214', 0.34);
+  soft(M, 160, 13, 8, '176 78 52', 0.2);
   for (const s of [-1, 1]) {
-    soft(M + s * 24, 121, 15, 9, 'rgb(90 40 26 / 0.13)');
-    soft(M + s * 32, 152, 15, 11, `rgb(205 80 60 / ${0.07 * cheek})`);
-    c.fillStyle = '#fffdf8';
-    dot(c, M + s * 23.5, 122, 10, 5.6);
-    c.fillStyle = '#3a2013';
-    dot(c, M + s * 23, 122, 4.9, 5.3);
-    c.fillStyle = '#0d0705';
-    dot(c, M + s * 23, 122, 2.6, 3);
-    c.fillStyle = '#ffffff';
-    dot(c, M + s * 23 + 1.8, 120.2, 1.3);
-    // Lids, darker for women, who lined their eyes with kohl.
-    c.strokeStyle = who === 'woman' ? '#140b08' : 'rgb(50 24 16 / 0.8)';
-    c.lineWidth = who === 'woman' ? 3 : 2;
+    // Sockets, cheekbones and the hollow below them.
+    soft(M + s * 23, 119, 23, 15, SHADE, 0.42);
+    soft(M + s * 11, 119, 8, 13, SHADE, 0.3);
+    soft(M + s * 34, 142, 17, 10, '255 226 200', 0.24);
+    soft(M + s * 33, 153, 19, 13, '190 74 50', 0.13 * cheek);
+    soft(M + s * 42, 172, 17, 28, SHADE, woman ? 0.16 : 0.27);
+    soft(M + s * 13, 143, 6, 20, SHADE, 0.2);
+    soft(M + s * 6.5 * nose, 156, 4.4, 3.4, '40 14 8', 0.62);
+    soft(M + s * 11.5 * nose, 153, 4, 6, SHADE, 0.3);
+    // The eye: never pure white, and shaded by the lid above it.
+    c.save();
     c.beginPath();
-    c.ellipse(M + s * 23.5, 123, 11, 7, 0, Math.PI * 1.04, Math.PI * 1.96);
+    c.moveTo(M + s * 13.5, 124);
+    c.quadraticCurveTo(M + s * 22, 115, M + s * 33.5, 122);
+    c.quadraticCurveTo(M + s * 24, 129.5, M + s * 13.5, 124);
+    c.clip();
+    c.fillStyle = '#cdbfb2';
+    c.fillRect(M - 45, 108, 90, 28);
+    c.fillStyle = '#2c180e';
+    dot(c, M + s * 23, 121.8, 5.6);
+    c.fillStyle = '#5a3520';
+    dot(c, M + s * 23, 123.4, 3.8, 3);
+    c.fillStyle = '#080403';
+    dot(c, M + s * 23, 121.8, 2.6);
+    c.fillStyle = 'rgb(30 12 6 / 0.5)';
+    c.fillRect(M - 45, 112, 90, 7);
+    c.fillStyle = 'rgb(255 250 240 / 0.9)';
+    dot(c, M + s * 23 + 1.8, 120.4, 1);
+    c.restore();
+    c.lineCap = 'round';
+    c.strokeStyle = woman ? '#120906' : 'rgb(38 17 10 / 0.9)';
+    c.lineWidth = woman ? 2.4 : 1.8;
+    c.beginPath();
+    c.moveTo(M + s * 13.5, 124);
+    c.quadraticCurveTo(M + s * 22, 114.4, M + s * (woman ? 36 : 33.5), woman ? 120.5 : 122);
     c.stroke();
-    if (who === 'woman') {
+    c.strokeStyle = `rgb(60 26 16 / ${woman ? 0.6 : 0.4})`;
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.moveTo(M + s * 15, 125);
+    c.quadraticCurveTo(M + s * 24, 130.5, M + s * 33, 123);
+    c.stroke();
+    // The fold of the lid.
+    c.beginPath();
+    c.moveTo(M + s * 14, 117.5);
+    c.quadraticCurveTo(M + s * 23, 110.5, M + s * 35, 117.5);
+    c.stroke();
+    // Brows of single hairs.
+    const hairs = Math.round((woman ? 26 : 40) * brow);
+    for (let i = 0; i < hairs; i++) {
+      const t = i / hairs;
+      const x = M + s * (11 + t * 27);
+      const y = (woman ? 107 : 109) - Math.sin(t * 2.3 + 0.35) * (woman ? 7 : 5) + (noise(i, s + 2, 93) - 0.5) * (woman ? 1.6 : 3) * brow;
+      c.strokeStyle = look === 3 ? `rgb(150 140 128 / 0.75)` : 'rgb(24 13 9 / 0.62)';
+      c.lineWidth = 1.2;
       c.beginPath();
-      c.moveTo(M + s * 33, 121);
-      c.lineTo(M + s * 40, 117);
+      c.moveTo(x, y + 1.6);
+      c.lineTo(x + s * (2.4 + t * 2), y - 1.6 + t * 2.4);
       c.stroke();
     }
-    c.strokeStyle = look === 3 ? '#8d857c' : '#1c100b';
-    c.lineWidth = (who === 'woman' ? 3 : 5) * brow;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(M + s * 11, 107);
-    c.quadraticCurveTo(M + s * 25, who === 'woman' ? 98 : 101, M + s * 38, 109);
-    c.stroke();
-    soft(M + s * 6.5 * nose, 153, 3, 2.4, 'rgb(70 25 15 / 0.25)');
   }
-  soft(M, 158, 9, 4, 'rgb(90 40 25 / 0.12)');
+  // Lips a little darker than the skin.
+  const mouth = 180;
   c.save();
-  c.translate(M, 181);
-  c.scale(0.94 + lip * 0.06, lip);
-  c.translate(-M, -181);
-  c.fillStyle = who === 'woman' ? ['#b23a30', '#a83a44', '#b8503a', '#a05a4c'][look] : '#a8584a';
+  c.translate(M, mouth);
+  c.scale(0.95 + lip * 0.05, lip);
+  const upper = woman ? '142 62 50' : '122 62 46';
+  c.fillStyle = `rgb(${upper} / 0.72)`;
   c.beginPath();
-  c.moveTo(M - 14, 181);
-  c.quadraticCurveTo(M - 5, 174, M, 177.5);
-  c.quadraticCurveTo(M + 5, 174, M + 14, 181);
-  c.quadraticCurveTo(M, 192, M - 14, 181);
+  c.moveTo(-14, 0);
+  c.quadraticCurveTo(-5, -6, 0, -3.6);
+  c.quadraticCurveTo(5, -6, 14, 0);
+  c.quadraticCurveTo(0, 2.4, -14, 0);
   c.fill();
-  c.strokeStyle = 'rgb(70 20 15 / 0.7)';
-  c.lineWidth = 1.6;
+  c.fillStyle = `rgb(${woman ? '172 84 68' : '148 82 62'} / 0.62)`;
   c.beginPath();
-  c.moveTo(M - 13, 181);
-  c.quadraticCurveTo(M, 184, M + 13, 181);
+  c.moveTo(-13, 0.4);
+  c.quadraticCurveTo(0, 2.6, 13, 0.4);
+  c.quadraticCurveTo(0, 11.5, -13, 0.4);
+  c.fill();
+  c.strokeStyle = 'rgb(48 16 10 / 0.75)';
+  c.lineWidth = 1.3;
+  c.beginPath();
+  c.moveTo(-13.5, 0);
+  c.quadraticCurveTo(0, 2.6, 13.5, 0);
   c.stroke();
   c.restore();
-  // Shade under the lip and beside the nose rounds the face.
-  soft(M, 197, 13, 4, 'rgb(90 40 25 / 0.09)');
-  for (const s of [-1, 1]) soft(M + s * 13, 140, 4, 15, 'rgb(110 50 30 / 0.05)');
+  soft(M, mouth + 5, 6, 2.2, '255 226 208', 0.3);
+  soft(M, mouth + 14, 15, 5.5, SHADE, 0.34);
+  soft(M, 168, 4, 6, SHADE, 0.2);
+  soft(M, 232, 60, 26, SHADE, 0.4);
+  if (!woman) {
+    // The shadow of a beard.
+    scatter(c, 900, 94, (x, y, a, b) => {
+      const [dx, dy] = [(x - M) / 46, (y - 192) / 32];
+      if (dx * dx + dy * dy > 1 || (Math.abs(x - M) < 15 && Math.abs(y - mouth - 2) < 7)) return;
+      c.fillStyle = look === 3 ? `rgb(200 192 180 / ${0.2 + b * 0.3})` : `rgb(36 20 14 / ${0.14 + b * 0.26})`;
+      c.fillRect(x, y, 0.9, 1.2 + a);
+    });
+  }
   if (look === 3) {
-    c.strokeStyle = 'rgb(80 36 22 / 0.3)';
-    c.lineWidth = 1.8;
+    c.strokeStyle = 'rgb(74 32 20 / 0.34)';
+    c.lineWidth = 1.5;
     const line = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number) => {
       c.beginPath();
       c.moveTo(x0, y0);
@@ -256,71 +331,95 @@ const face = (c: Draw, who: 'man' | 'woman', look: number) => {
     };
     for (const y of [76, 85, 94]) line(M - 30, y, M, y - 5, M + 30, y);
     for (const s of [-1, 1]) {
-      line(M + s * 13, 150, M + s * 26, 162, M + s * 23, 184);
+      line(M + s * 13, 152, M + s * 26, 162, M + s * 23, 184);
       line(M + s * 16, 133, M + s * 25, 138, M + s * 34, 132);
       for (const d of [-5, 0, 5]) line(M + s * 38, 123 + d * 0.4, M + s * 43, 123 + d, M + s * 47, 123 + d * 1.7);
     }
-  } else if (who === 'woman' && look !== 1) {
-    c.fillStyle = '#b3201c';
-    dot(c, M, 99, 3.4);
+  } else if (woman && look !== 1) {
+    c.fillStyle = '#8f241c';
+    dot(c, M, 98, 2.6);
   }
 };
 /** Four faces in one picture, two by two. The last is an old one. */
-export const faces = (who: 'man' | 'woman') => paint(512, 512, (c) => {
+export const faces = (who: 'man' | 'woman') => shared(`faces ${who}`, () => paint(512, 512, (c) => {
   for (let i = 0; i < 4; i++) {
     const one = document.createElement('canvas');
     one.width = one.height = 256;
     face(one.getContext('2d')!, who, i);
     c.drawImage(one, (i % 2) * 256, i < 2 ? 256 : 0);
   }
-});
+}));
 
-export const hair = () => paint(64, 64, (c) => {
-  fill(c, '#2a1d18');
-  scatter(c, 90, 101, (x, y, a, b) => {
-    c.fillStyle = a > 0.5 ? `rgb(110 82 66 / ${b * 0.4})` : 'rgb(8 4 2 / 0.4)';
-    c.fillRect(x, y, 1.3, 14 + b * 22);
+export const hair = () => shared('hair', () => paint(128, 128, (c) => {
+  fill(c, '#241812');
+  scatter(c, 420, 101, (x, y, a, b) => {
+    c.strokeStyle = a > 0.5 ? `rgb(128 92 68 / ${b * 0.34})` : `rgb(6 3 2 / ${0.2 + b * 0.35})`;
+    c.lineWidth = 0.8 + b * 0.7;
+    c.beginPath();
+    c.moveTo(x, y);
+    c.quadraticCurveTo(x + (a - 0.5) * 7, y + 14, x + (b - 0.5) * 5, y + 24 + b * 26);
+    c.stroke();
   });
-});
+}));
 
 /** Woven cotton, tinted per person. The trefoil is the motif on the robe of the "Priest-King" of Mohenjo-daro. */
-export const cloth = (pattern: 'plain' | 'trefoil' | 'stripes' | 'hem') => paint(128, 128, (c) => {
-  fill(c, '#f6f1e6');
-  c.fillStyle = 'rgb(70 50 34 / 0.09)';
-  for (let i = 0; i < 128; i += 4) {
-    c.fillRect(i, 0, 1.6, 128);
-    c.fillRect(0, i, 128, 1.6);
+export const cloth = (pattern: 'plain' | 'trefoil' | 'stripes' | 'hem') => shared(`cloth ${pattern}`, () => paint(256, 256, (c) => {
+  fill(c, '#efe8da');
+  // Threads spun by hand: no two are equally thick or equally dark.
+  for (let i = 0; i < 256; i += 2) {
+    c.fillStyle = `rgb(64 44 28 / ${0.05 + noise(i, 1, 103) * 0.06})`;
+    c.fillRect(i, 0, 1, 256);
+    c.fillStyle = `rgb(64 44 28 / ${0.05 + noise(i, 2, 103) * 0.06})`;
+    c.fillRect(0, i, 256, 1);
   }
+  scatter(c, 220, 104, (x, y, a, b) => {
+    c.fillStyle = a > 0.55 ? `rgb(255 250 236 / ${0.1 + b * 0.25})` : `rgb(84 56 34 / ${0.06 + b * 0.14})`;
+    if (a > 0.3) c.fillRect(x, y, 1.4, 8 + b * 26);
+    else c.fillRect(x, y, 8 + b * 20, 1.4);
+  });
+  /** Printed or woven in, and a little worn off again. */
+  const band = (y: number, high: number, color: string) => {
+    for (let x = 0; x < 256; x += 2) {
+      c.globalAlpha = 0.55 + noise(x, y, 105) * 0.4;
+      c.fillStyle = color;
+      c.fillRect(x, y + noise(x, y, 106) * 1.2, 2, high);
+    }
+    c.globalAlpha = 1;
+  };
   if (pattern === 'trefoil') {
-    for (let y = 16; y < 128; y += 32) {
-      for (let x = 16; x < 128; x += 32) {
-        const cx = x + (((y - 16) / 32) % 2) * 16;
-        c.fillStyle = 'rgb(255 250 232)';
-        for (const [dx, dy] of [[0, -4.5], [-4.5, 3.5], [4.5, 3.5]]) for (const wrap of [0, -128]) dot(c, cx + dx + wrap, y + dy, 5.4);
-        c.fillStyle = 'rgb(66 34 26 / 0.75)';
-        for (const [dx, dy] of [[0, -4.5], [-4.5, 3.5], [4.5, 3.5]]) for (const wrap of [0, -128]) dot(c, cx + dx + wrap, y + dy, 2.5);
+    for (let row = 0; row < 6; row++) for (let col = 0; col < 6; col++) {
+      const x = (col + (row % 2) * 0.5) * 42.7 + 14;
+      const y = row * 42.7 + 20;
+      c.globalAlpha = 0.45 + noise(col, row, 107) * 0.3;
+      for (const [dx, dy] of [[0, -4.6], [-4.6, 3.4], [4.6, 3.4]]) for (const wrap of [0, -256]) {
+        c.fillStyle = 'rgb(250 238 208)';
+        dot(c, x + dx + wrap, y + dy, 4.7);
+        c.fillStyle = 'rgb(92 48 34)';
+        dot(c, x + dx + wrap, y + dy, 2.2);
       }
     }
+    c.globalAlpha = 1;
   } else if (pattern === 'hem') {
-    // Wrapped once around a skirt, with the hem at the bottom.
-    for (let y = 14; y < 92; y += 13) for (let x = 0; x < 128; x += 8) {
-      c.fillStyle = 'rgb(255 248 226 / 0.9)';
-      dot(c, x + ((y - 14) / 13) % 2 * 4, y, 1.1, 2);
+    // Wrapped once around the body, with the hem at the bottom.
+    band(207, 3, 'rgb(96 44 30)');
+    band(214, 13, 'rgb(112 52 34)');
+    band(231, 3, 'rgb(96 44 30)');
+    c.fillStyle = 'rgb(226 190 120 / 0.8)';
+    for (let x = 4; x < 256; x += 10.24) {
+      c.beginPath();
+      c.moveTo(x - 3.4, 224);
+      c.lineTo(x, 216.5);
+      c.lineTo(x + 3.4, 224);
+      c.fill();
     }
-    c.fillStyle = 'rgb(247 214 120)';
-    c.fillRect(0, 100, 128, 5);
-    c.fillRect(0, 118, 128, 7);
-    c.fillStyle = 'rgb(70 26 20 / 0.8)';
-    for (let x = 2; x < 128; x += 8) dot(c, x, 111.5, 2.6, 4);
   } else if (pattern === 'stripes') {
     // The lower edge of a garment is at the bottom of the texture.
-    c.fillStyle = 'rgb(120 40 28 / 0.85)';
-    c.fillRect(0, 100, 128, 6);
-    c.fillRect(0, 112, 128, 12);
-    c.fillStyle = 'rgb(246 214 130)';
-    for (let x = 4; x < 128; x += 12) dot(c, x, 118, 3);
+    band(204, 5, 'rgb(124 58 38)');
+    band(224, 14, 'rgb(124 58 38)');
+    c.fillStyle = 'rgb(214 178 112 / 0.7)';
+    for (let x = 6; x < 256; x += 14.2) dot(c, x, 231, 2.4);
   }
-});
+}));
 
 export const weave = () => paint(64, 64, (c) => {
   fill(c, '#b98d52');

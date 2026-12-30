@@ -1,4 +1,4 @@
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { playMenuMusic } from '../audio/menuMusic';
 import { AGES, DIFFICULTIES, type Difficulty } from '../sim/ages';
 import { type Resource, RESOURCE_NAMES, YEAR } from '../sim/defs';
@@ -17,6 +17,7 @@ import { Scene } from './Scene';
 import { SCENE_FILES } from './sceneFiles';
 import { ReadAloud } from './StoryPage';
 import { useHud } from './store';
+import { TitleMenu } from './TitleMenu';
 
 const VALLEY = {
   name: 'Open valley', line: 'A village of your own', age: 'About 2600 BCE',
@@ -37,10 +38,11 @@ export const nameOf = (place: Place) => (place === 'valley' ? VALLEY.name : SITE
 const challengeOf = (place: Place): Challenge => (place === 'valley' ? 'gentle' : SITES[place].challenge);
 const pictureOf = (place: Place) => {
   const photo = place === 'valley' ? undefined : SITES[place].photo;
-  return photo ? photoUrl(photo) : SCENE_FILES.still;
+  return photo ? photoUrl(photo) : SCENE_FILES.art;
 };
 const lastPlace = (): Place => PLACES.find((p) => p === readSetting('place')) ?? 'valley';
-const summary = (v: VillageNote) => `${AGES[v.age ?? 1].name}, ${v.people} people, year ${Math.floor(v.tick / TICKS_PER_SECOND / YEAR) + 1}`;
+const yearOf = (v: VillageNote) => Math.floor(v.tick / TICKS_PER_SECOND / YEAR) + 1;
+const summary = (v: VillageNote) => `${AGES[v.age ?? 1].name}, ${v.people} people, year ${yearOf(v)}`;
 
 /** The first thing a player sees. From the title they go on to a new village, their old ones, or the trade map. */
 export function StartScreen({ onPlay }: { onPlay: (place: Place, fresh: boolean) => void }) {
@@ -84,23 +86,14 @@ export function StartScreen({ onPlay }: { onPlay: (place: Place, fresh: boolean)
       ) : <Scene />}
 
       {screen === 'title' && (
-        <section className="title-menu" onPointerMove={carryLamp}>
-          <i className="lamplight" aria-hidden />
-          <h1>Age of Ancients</h1>
-          <p className="motto">Build a village on the Indus, 4,500 years ago</p>
-          <Rings />
-          {last && (
-            <button className="continue" onClick={() => onPlay(last, false)}>
-              <img src={pictureOf(last)} alt="" />
-              <span><small>Continue</small><b>{nameOf(last)}</b><small>{summary(mine[last]!)}</small></span>
-            </button>
-          )}
-          <MenuButton icon="hut" main={!last} onClick={() => setScreen('place')}>New village</MenuButton>
-          <MenuButton icon="village" onClick={() => setScreen('villages')}>My villages</MenuButton>
-          <MenuButton icon="ship" onClick={() => setScreen('trade')}>Trade routes</MenuButton>
-          <MenuButton icon="seal" onClick={() => useHud.setState({ menu: 'indus' })}>History</MenuButton>
-          <MenuButton icon="tools" onClick={() => useHud.setState({ menu: 'settings' })}>Settings</MenuButton>
-        </section>
+        <TitleMenu known={!!last} choices={[
+          ...(last ? [{ icon: 'play', name: 'Continue', about: `${nameOf(last)} • Year ${yearOf(mine[last]!)}`, first: true, open: () => onPlay(last, false) } as const] : []),
+          { icon: 'plus', name: 'New Village', about: 'Start a new civilization', open: () => setScreen('place') },
+          { icon: 'hall', name: 'My Villages', about: 'Manage your cities', open: () => setScreen('villages') },
+          { icon: 'ship', name: 'Trade Routes', about: 'Explore trade opportunities', open: () => setScreen('trade') },
+          { icon: 'tablet', name: 'History', about: 'Relive the journey', open: () => useHud.setState({ menu: 'indus' }) },
+          { icon: 'gear', name: 'Settings', about: 'Customize your experience', open: () => useHud.setState({ menu: 'settings' }) },
+        ]} />
       )}
 
       {screen === 'place' && (
@@ -148,17 +141,6 @@ export function StartScreen({ onPlay }: { onPlay: (place: Place, fresh: boolean)
       {menu && <MainMenu game={null} />}
     </main>
   );
-}
-
-/** The light of a lamp follows the mouse over the stone. */
-function carryLamp(e: PointerEvent<HTMLElement>) {
-  const lamp = e.currentTarget.querySelector<HTMLElement>('.lamplight')!;
-  const box = e.currentTarget.getBoundingClientRect();
-  lamp.style.transform = `translate(${e.clientX - box.left}px, ${e.clientY - box.top + e.currentTarget.scrollTop}px)`;
-}
-
-function MenuButton({ icon, main, onClick, children }: { icon: GlyphName; main?: boolean; onClick: () => void; children: ReactNode }) {
-  return <button className={main ? 'menu-button main' : 'menu-button'} onClick={onClick}><Glyph name={icon} />{children}</button>;
 }
 
 /** A panel with a way back. Its heading takes the focus, so the keyboard and screen readers follow along. */

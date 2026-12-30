@@ -1,0 +1,83 @@
+/* The title screen: the harbour fills the window, and the menu lies in its shadow on the left. */
+@font-face { font-family: Cinzel; src: url('/fonts/cinzel.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: 'Source Serif'; src: url('/fonts/source-serif.woff2') format('woff2'); font-weight: 200 900; font-display: swap; }
+
+/* One unit for everything here, so that the menu keeps its share of any window. */
+.start.title { --serif: 'Source Serif', Georgia, serif; --u: clamp(0.62px, min(100vw / 1672, 100vh / 941), 1.5px); }
+.start.title::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgb(8 5 6 / 0.34), rgb(8 5 6 / 0.3) 20%, transparent 38%), linear-gradient(0deg, rgb(8 5 6 / 0.4), transparent 14%); }
+.title-menu { position: absolute; z-index: 1; inset: 0 auto 0 0; width: calc(600 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding: calc(94 * var(--u)) 0 calc(80 * var(--u)) calc(84 * var(--u)); display: flex; flex-direction: column; }
+
+.title-head { flex: none; width: calc(490 * var(--u)); text-align: center; animation: fade-in 1.2s ease-out backwards; }
+.title-head p { display: flex; align-items: center; gap: calc(15 * var(--u)); margin: 0; font-size: max(10px, 14.5 * var(--u)); letter-spacing: 0.17em; white-space: nowrap; color: #e6cfa3; text-shadow: 0 1px 4px #000; }
+.title-head p::before, .title-head p::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #c99a55); }
+.title-head p::after { transform: scaleX(-1); }
+.title-head h1 { margin: calc(4 * var(--u)) 0 0; font: 600 calc(66 * var(--u)) / 1.02 Cinzel, var(--serif); letter-spacing: 0.01em; white-space: nowrap; color: transparent; background: linear-gradient(105deg, transparent 42%, rgb(255 252 235 / 0.95) 50%, transparent 58%) 130% 0 / 60% 100% no-repeat, linear-gradient(#fff1cf, #e9c184 45%, #b98242 80%, #d9a964), url('/textures/plaster.webp'); background-clip: text; -webkit-background-clip: text; filter: drop-shadow(0 2px 1px rgb(40 18 4 / 0.9)) drop-shadow(0 4px 14px rgb(0 0 0 / 0.65)); animation: gleam 10s 1.5s infinite; }
+.title-head h1 span { display: block; font-size: 1.24em; }
+.title-head h1 b { font-size: 1.26em; font-weight: 600; }
+.title-head svg { display: block; width: 100%; height: calc(36 * var(--u)); margin-top: calc(4 * var(--u)); fill: none; stroke: #dcae69; stroke-width: 1.6; filter: drop-shadow(0 1px 3px #000); }
+
+.title-list { position: relative; flex: none; display: grid; margin-top: calc(38 * var(--u)); padding-bottom: calc(10 * var(--u)); }
+/* The thread of gold that holds the choices together. */
+.title-list::before { content: ''; position: absolute; left: 0; top: calc(-34 * var(--u)); bottom: 0; width: 1px; background: linear-gradient(transparent, #e6b56c 12%, rgb(230 181 108 / 0.5) 60%, transparent); }
+.title-list button { position: relative; display: grid; grid-template-columns: calc(108 * var(--u)) minmax(0, 1fr); align-items: center; width: calc(388 * var(--u)); min-height: calc(73 * var(--u)); padding: 0; text-align: left; white-space: normal; border: 0; border-radius: 0; background: none; color: #f5e8cf; animation: rise-in 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) backwards; animation-delay: calc(0.25s + var(--i) * 0.07s); }
+.title-list button:hover:not(:disabled, .main, [aria-pressed='true']) { background: none; }
+@keyframes rise-in { from { opacity: 0; transform: translateX(-18px); } }
+/* The frame of the chosen one: a plate of dark bronze that ends in a point. It glides in from the thread. */
+.title-list button::before { content: ''; position: absolute; inset: 0 calc(-14 * var(--u)) 0 0; opacity: 0; transform: scaleX(0.9); transform-origin: 0 50%; transition: opacity 0.22s, transform 0.3s cubic-bezier(0.2, 0.8, 0.3, 1); background: linear-gradient(90deg, #ffe0a0, #d99a45 60%, #f0bd72); clip-path: polygon(0 0, 94.5% 0, 96.5% 24%, 100% 50%, 96.5% 76%, 94.5% 100%, 0 100%); }
+.title-list button::after { content: ''; position: absolute; inset: 1.5px calc(-12.5 * var(--u)) 1.5px 1.5px; opacity: 0; transition: opacity 0.22s; background: radial-gradient(circle at 0 50%, rgb(255 190 96 / 0.5), transparent 46%), linear-gradient(90deg, rgb(116 74 28 / 0.97), rgb(66 42 20 / 0.97) 55%, rgb(92 58 24 / 0.97)), url('/textures/rock.webp') 0 0 / 300px; background-blend-mode: screen, normal; clip-path: polygon(0 0, 94.5% 0, 96.5% 24%, 100% 50%, 96.5% 76%, 94.5% 100%, 0 100%); }
+.title-list button.at::before { opacity: 1; transform: none; }
+.title-list button.at::after { opacity: 1; }
+.title-list button.at { filter: drop-shadow(0 0 calc(13 * var(--u)) rgb(255 168 66 / 0.55)); }
+.title-list button:focus-visible { outline: none; }
+.title-list button:active:not(:disabled) { transform: scale(0.985); }
+.title-list button > * { position: relative; z-index: 1; }
+.title-list .glyph { justify-self: center; width: calc(36 * var(--u)); height: calc(36 * var(--u)); stroke-width: 3; color: #e9c58c; fill: rgb(233 197 140 / 0.5); filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.9)); transition: color 0.2s; }
+.title-list .at .glyph { color: #fff0cb; fill: #f3cf90; }
+.title-list b { display: block; font: 500 max(16px, 21.5 * var(--u)) / 1.25 var(--serif); text-shadow: 0 1px 4px #000; }
+.title-list small { display: block; font-size: max(11.5px, 14.5 * var(--u)); line-height: 1.35; color: #cdbb9b; text-shadow: 0 1px 3px #000; }
+.title-list .at small { color: #f0d9ae; }
+.title-list .continue { min-height: calc(80 * var(--u)); margin-bottom: calc(8 * var(--u)); }
+.title-list .continue b { font-size: max(19px, 27 * var(--u)); }
+
+/* Upper right: a greeting, and what one may want before anything else. */
+.greeting { position: absolute; z-index: 2; top: calc(38 * var(--u)); right: calc(42 * var(--u)); }
+.greeting > button { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 7px 18px; font-family: var(--serif); font-size: max(14px, 16 * var(--u)); color: #f3e4c6; border: 0; border-radius: 0; background: rgb(38 30 30 / 0.72); backdrop-filter: blur(8px); clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%); }
+.greeting > button:hover:not(:disabled, .main, [aria-pressed='true']) { background: rgb(74 54 40 / 0.85); }
+.greeting .glyph { color: #ecc27c; }
+.greeting > button .glyph:last-child { width: 14px; height: 14px; fill: none; stroke-width: 5; transform: rotate(180deg); transition: transform 0.2s; }
+.greeting > button[aria-expanded='true'] .glyph:last-child { transform: none; }
+.greeting > div { position: absolute; top: calc(100% + 6px); right: 8px; min-width: 190px; display: grid; padding: 6px; background: rgb(24 18 18 / 0.88); backdrop-filter: blur(10px); border: 1px solid rgb(201 154 85 / 0.5); border-radius: 4px; animation: panel-in 0.18s ease-out; }
+.greeting > div button { display: flex; justify-content: space-between; gap: 18px; padding: 9px 11px; border: 0; background: none; text-align: left; }
+.greeting > div em { font-style: normal; color: #ecc27c; }
+
+.title-foot { position: absolute; z-index: 1; left: calc(67 * var(--u)); right: calc(50 * var(--u)); bottom: calc(28 * var(--u)); display: flex; gap: calc(50 * var(--u)); align-items: center; font-size: max(12px, 14.5 * var(--u)); color: #f0e3c9; text-shadow: 0 1px 3px #000; pointer-events: none; }
+.title-foot kbd { margin-right: 10px; padding: 4px 10px; font: 600 max(11px, 13.5 * var(--u)) 'Noto Sans', 'Segoe UI', sans-serif; color: #f7ead0; background: rgb(12 8 8 / 0.55); border: 1px solid #c4a068; border-radius: 4px; }
+.title-foot small { margin-left: auto; font-size: inherit; }
+@media (hover: none) { .title-foot span { display: none; } }
+
+/* Upright, such as a phone: the title over the sky, the choices in the shadow below. */
+@media (max-aspect-ratio: 1/1) {
+  .start.title { --u: clamp(0.62px, 100vw / 540, 1.25px); }
+  .start.title::after { background: linear-gradient(rgb(8 5 6 / 0.8), rgb(8 5 6 / 0.62) 26%, transparent 42%), linear-gradient(0deg, rgb(8 5 6 / 0.92), rgb(8 5 6 / 0.8) 44%, transparent 68%); }
+  .title-menu { width: 100%; align-items: center; padding: calc(96 * var(--u)) 0 calc(56 * var(--u)); }
+  .title-list { margin-top: auto; }
+  .title-list button { width: calc(440 * var(--u)); min-height: max(50px, 70 * var(--u)); }
+  .greeting { top: 12px; right: 12px; }
+}
+/* On its side a phone is low: smaller letters below the names would not be readable, so they go. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .title-menu { width: 400px; padding: 14px 0 10px 40px; }
+  .title-head { width: 280px; }
+  .title-head h1 { font-size: 34px; }
+  .title-head svg { height: 18px; }
+  .title-list { margin-top: 12px; }
+  .title-list button { width: 290px; grid-template-columns: 62px minmax(0, 1fr); min-height: 38px; }
+  .title-list .glyph { width: 22px; height: 22px; }
+  .title-list small { display: none; }
+  .title-list .continue { min-height: 46px; margin-bottom: 2px; }
+  .title-list .continue small { display: block; }
+}
+@media (prefers-reduced-motion: reduce) { .title-list button::before, .title-list button::after { transition: none; } }
+
+/* Behind a page or while loading, the whole picture steps back. */
+.start.villages > .scene::after, .loading > .scene::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(8 5 6 / 0.93), rgb(8 5 6 / 0.82) 22%, rgb(8 5 6 / 0.45) 50%, rgb(8 5 6 / 0.35)); }

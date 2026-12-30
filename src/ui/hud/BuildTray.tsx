@@ -59,7 +59,7 @@ function BuildCard({ game, kind, hotkey, hint, onLook }: { game: Game; kind: Bui
 
 function Chosen({ game, kind }: { game: Game; kind: BuildingKind }) {
   const { short, locked } = useObstacle(kind);
-  const { placing, placingNote, placingOk } = useHudFields('placing', 'placingNote', 'placingOk');
+  const { placing, placingNote, placingOk, touch } = useHudFields('placing', 'placingNote', 'placingOk', 'touch');
   const { name, about } = BUILDINGS[kind];
   return (
     <div className="chosen">
@@ -67,7 +67,7 @@ function Chosen({ game, kind }: { game: Game; kind: BuildingKind }) {
       {placing ? (
         <>
           <p className={`verdict ${placingOk ? 'good' : 'bad'}`}><i className={`sign ${placingOk ? 'good' : 'bad'}`}><Glyph name={placingOk ? 'check' : 'warning'} /></i>{placingNote || 'Good place'}</p>
-          <p className="muted">{isLine(kind) ? 'Drag to draw a row.' : 'Click the ground to build. Shift keeps going.'}</p>
+          <p className="muted">{isLine(kind) ? 'Drag to draw a row.' : touch ? 'Drag it to its place.' : 'Click the ground to build. Shift keeps going.'}</p>
           <button onClick={() => game.stopPlacing()}>Cancel</button>
         </>
       ) : (

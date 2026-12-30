@@ -114,7 +114,7 @@ function TechCard(props: { icon: string; name: string; about: string; cost: Cost
 export function MomentPage({ game, onRestart, onLeave }: { game: Game; onRestart: () => void; onLeave: () => void }) {
   const { moment, age } = useHudFields('moment', 'age');
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => button.current?.focus(), [moment]);
+  useEffect(() => button.current?.focus({ preventScroll: true }), [moment]);
   if (!moment) return null;
   if (moment === 'age') {
     if (age === 1) return null;

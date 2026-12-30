@@ -8,6 +8,9 @@ import { useHud, useHudFields } from '../store';
 export function AutoNote() {
   const auto = useHud((s) => s.auto);
   const quarter = useHud((s) => s.quartering);
+  const touch = useHud((s) => s.touch);
+  // Fingers get a line with a button to end it: see `PlacingBar`.
+  if (quarter && touch) return null;
   if (quarter) return <p className="card auto-note"><b>{QUARTERS[quarter].name}</b> Click where its middle shall be. Right-click ends.</p>;
   return auto && <p className="card auto-note"><b>Auto</b> {auto}</p>;
 }

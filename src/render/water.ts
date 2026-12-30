@@ -4,6 +4,7 @@ import { type GameMap, Terrain } from '../sim/map';
 import { noise } from '../sim/rng';
 import type { Graphics } from '../storage';
 import { rock, tint } from './textures';
+import { lowSun } from './grade';
 
 const SIDE = 256;
 
@@ -76,7 +77,7 @@ export class Water {
     const m = new THREE.MeshPhongMaterial({ color: '#ffffff', transparent: true, shininess: 90, specular: '#8a9a92' });
     m.defines = { FINE: 1 };
     m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, this.shared);
+      Object.assign(shader.uniforms, this.shared, { uGold: lowSun.gold, uSunWay: lowSun.way });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vSpot;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot = (modelMatrix * vec4(position, 1.0)).xz;');
@@ -88,6 +89,8 @@ export class Water {
           uniform float uDots;
           uniform float uDrift;
           uniform float uLevel;
+          uniform float uGold;
+          uniform vec3 uSunWay;
           vec2 slant = vec2(0.0);`)
         .replace('#include <map_fragment>', `
           vec4 wide = texture2D(uWaves, vSpot * 0.075 + vec2(uDrift * 0.011, -uDrift * 0.05));
@@ -110,11 +113,12 @@ export class Water {
             float silt = 0.5;
           #endif
           float seen = deep - smoothstep(0.42, 0.72, bars) * 0.34 * smoothstep(0.1, 0.6, deep);
-          vec3 water = mix(vec3(0.33, 0.47, 0.37), vec3(0.085, 0.27, 0.31), smoothstep(0.04, 0.72, seen));
+          vec3 water = mix(vec3(0.3, 0.38, 0.27), vec3(0.075, 0.19, 0.2), smoothstep(0.04, 0.72, seen));
           water = mix(water, vec3(0.36, 0.38, 0.25), smoothstep(0.5, 0.76, silt) * 0.5);
           // Crests catch the sky, and the hollows between them are dark.
           water *= 0.72 + crest * 0.62;
-          water = mix(water, vec3(0.5, 0.68, 0.72), smoothstep(0.6, 0.95, crest) * 0.42);
+          water = mix(water, vec3(0.44, 0.56, 0.56), smoothstep(0.6, 0.95, crest) * 0.36);
+          water = mix(water, water * vec3(1.05, 0.62, 0.5), uGold * 0.8);
           float cover = mix(0.42, 0.93, smoothstep(0.0, 0.5, seen));
           #if defined(FINE) && !defined(CANAL)
             // Foam where the water laps at the bank.
@@ -125,6 +129,12 @@ export class Water {
           #endif
           diffuseColor.rgb = water;
           diffuseColor.a = cover;`)
+        .replace('#include <emissivemap_fragment>', `
+          #include <emissivemap_fragment>
+          // At sunset the ripples that lean to the sun are gold, and the others show the violet sky.
+          float lean = dot(normalize(vec3(-slant.x * 0.7, 0.8, -slant.y * 0.7)), normalize(vec3(uSunWay.x, 0.25, uSunWay.z)));
+          vec3 mirrored = mix(vec3(0.05, 0.034, 0.055), vec3(0.52, 0.22, 0.08), smoothstep(-0.1, 0.85, lean));
+          totalEmissiveRadiance += uGold * (mirrored * 0.62 + vec3(1.5, 0.78, 0.3) * smoothstep(0.7, 0.92, lean) * smoothstep(0.52, 0.8, crest));`)
         .replace('#include <normal_fragment_maps>', `
           normal = normalize((viewMatrix * vec4(-slant.x, 1.0, -slant.y, 0.0)).xyz);`);
       this.cover(shader);

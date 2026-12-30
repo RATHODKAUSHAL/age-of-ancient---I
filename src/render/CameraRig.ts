@@ -7,6 +7,8 @@ const MIN_DISTANCE = 22;
 const MAX_DISTANCE = 100;
 const DIAGONAL = Math.SQRT1_2;
 const EDGE_PIXELS = 6;
+/** How far the view of the king turns for each pixel a finger moves. */
+const TOUCH_TURN = 0.006;
 const PAN_KEYS: Record<string, [number, number]> = {
   KeyW: [0, -1],
   ArrowUp: [0, -1],
@@ -80,7 +82,8 @@ export class CameraRig {
   /** Goes down to the ground, behind somebody who looks this way. */
   descend(yaw: number, far: number, detail: number) {
     this.releaseAll();
-    this.eye = { yaw, pitch: 0.2, distance: 9, wanted: 4.8, lift: 0, far, height: 1.2, y: this.heightAt?.(this.target.x, this.target.z) ?? 0, detail };
+    // On an upright phone he would fill the picture from close by.
+    this.eye = { yaw, pitch: 0.2, distance: 9, wanted: this.camera.aspect < 1 ? 7.5 : 4.8, lift: 0, far, height: 1.2, y: this.heightAt?.(this.target.x, this.target.z) ?? 0, detail };
     this.lens(EYE_LENS, 0.12, 700);
   }
 
@@ -169,6 +172,36 @@ export class CameraRig {
       MIN_DISTANCE,
       MAX_DISTANCE,
     );
+  }
+
+  /** A finger moves over the picture by this many pixels, and the ground goes with it. */
+  drag(right: number, down: number, viewHeight: number) {
+    if (this.eye) this.turn(-right * TOUCH_TURN, down * TOUCH_TURN);
+    else this.shift(-right / this.pixelsPerTile(viewHeight), -down / this.pixelsPerTile(viewHeight));
+  }
+
+  /** Two fingers bring the ground nearer (below 1) or further away. What lies between them, seen from the middle of the picture, stays there. */
+  pinch(factor: number, right: number, down: number, viewHeight: number) {
+    if (this.eye) {
+      this.eye.wanted = THREE.MathUtils.clamp(this.eye.wanted * factor, 1.8, 12);
+      return;
+    }
+    const before = 1 / this.pixelsPerTile(viewHeight);
+    this.approach(this.distance * factor);
+    const change = before - 1 / this.pixelsPerTile(viewHeight);
+    this.shift(right * change, down * change);
+  }
+
+  /** Goes to this distance at once. */
+  approach(distance: number) {
+    this.distance = this.wantedDistance = THREE.MathUtils.clamp(distance, MIN_DISTANCE, MAX_DISTANCE);
+  }
+
+  /** Moves the view over the ground, in tiles as they look on the screen. */
+  private shift(right: number, down: number) {
+    const deep = down / Math.sin(PITCH);
+    this.target.x = THREE.MathUtils.clamp(this.target.x + (right - deep) * DIAGONAL, 0, this.mapSize);
+    this.target.z = THREE.MathUtils.clamp(this.target.z + (right + deep) * DIAGONAL, 0, this.mapSize);
   }
 
   get zoomed(): number {

@@ -10,8 +10,8 @@ import { noise } from '../sim/rng';
 import { LIFE, type Life } from '../sim/people';
 import { horse, type Beast } from './beasts';
 import { type Gait, moveBeast } from './AnimalView';
-import { join, type Nature, onBone, Rig, simpler, turnTo } from './creature';
-import { armour, B, beard, blouse, cape, crown, dhoti, diadem, HAND, hood, longHair, man, manJewels, plume, shawl, shield, shortHair, SKELETON, skirt, tunic, turban, veil, woman, womanJewels } from './people';
+import { join, type Nature, onBone, once, Rig, simpler, turnTo } from './creature';
+import { armour, B, beard, blouse, cape, crown, dhoti, diadem, HAND, CROWN, hood, likeLife, longHair, man, manJewels, robedMan, pallu, plume, robe, sash, shawl, shield, shortHair, SKELETON, skirt, tunic, turban, veil, woman, womanJewels } from './people';
 import { CRAFTS, type Deed, HOW, type Mover, Poser, swingOf } from './poses';
 import { dice, PROPS, wheel } from './props';
 import type { Ground } from './scenery';
@@ -51,9 +51,9 @@ const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => T
       const pot = (r: number, y: number) => new THREE.Vector2(r, y);
       const body = (points: THREE.Vector2[], color: string) => tint(new THREE.LatheGeometry(points, 14), color);
       return mergeGeometries([
-        body([pot(0.001, -0.06), pot(0.1, -0.05), pot(0.19, 0.08)], '#c8653c'),
+        body([pot(0.001, -0.06), pot(0.1, -0.05), pot(0.19, 0.08)], '#a9552f'),
         body([pot(0.19, 0.08), pot(0.2, 0.13)], '#2b1a14'),
-        body([pot(0.2, 0.13), pot(0.17, 0.22), pot(0.08, 0.28)], '#d97a4c'),
+        body([pot(0.2, 0.13), pot(0.17, 0.22), pot(0.08, 0.28)], '#b5653d'),
         body([pot(0.08, 0.28), pot(0.075, 0.34), pot(0.12, 0.38)], '#2b1a14'),
       ]);
     },
@@ -182,27 +182,43 @@ const OFFICE_CLOTH: Record<Office, THREE.Color> = Object.fromEntries(Object.entr
 }).map(([o, c]) => [o, new THREE.Color(c)])) as Record<Office, THREE.Color>;
 const ROYAL_RED = new THREE.Color('#b3261e');
 const ROYAL_GOLD = new THREE.Color('#e8b23c');
-const PLUMES = [new THREE.Color('#e9dcc4'), new THREE.Color('#ffc53a')];
+const PLUMES = [new THREE.Color('#e9dcc4'), new THREE.Color('#dba23c')];
 
 const palette = (...colors: string[]) => colors.map((c) => new THREE.Color(c));
-const SKIN = palette('#b27a52', '#96603d', '#c08a60', '#a56c48');
-const SKIRTS = palette('#c4472f', '#2f7f88', '#d08a2a', '#8c3a5e', '#4f7f3f');
-const BLOUSES = palette('#e8b84c', '#d9573c', '#3e8f86', '#e9dcc4', '#b7476a');
-const SHAWLS = palette('#b23a2a', '#3a6f8c', '#a8742c', '#6d4a7c');
-const COTTON = palette('#fbf6ea', '#efe0c0', '#f7eed8');
+const SKIN = palette('#a87350', '#8a5a3c', '#b78460', '#7c4e35');
+/** Dyes of madder, indigo, turmeric and bark, and plain flax and wool. */
+const SKIRTS = palette('#a34f35', '#4a6a70', '#b5853f', '#75404a', '#d6c49c', '#8a6a45');
+const BLOUSES = palette('#d0b684', '#b0634a', '#6b8178', '#e0d4b8', '#94604f');
+const SHAWLS = palette('#a04330', '#4b6478', '#a67d45', '#674d58', '#dccdaa');
+const COTTON = palette('#ece1c8', '#dccba4', '#e4d7b6', '#d1b27f');
+const ROBES = palette('#e5d9bc', '#cfb789', '#93422f', '#6f5a40', '#d8ccab', '#c69a4e', '#7d7a64');
+const SASHES = palette('#8c3e2f', '#6a462d', '#4a6472', '#b07a3a');
 const UNIFORM: Record<GuardKind | RaiderKind | 'king', THREE.Color> = {
   king: new THREE.Color('#efe3c8'),
-  swordsman: new THREE.Color('#c23b2e'),
-  spearman: new THREE.Color('#3f86a0'),
-  horseman: new THREE.Color('#e0a02e'),
-  archer: new THREE.Color('#5f9a4a'),
-  slinger: new THREE.Color('#b77fc0'),
+  swordsman: new THREE.Color('#a23a2b'),
+  spearman: new THREE.Color('#4a7086'),
+  horseman: new THREE.Color('#c08d3c'),
+  archer: new THREE.Color('#6d8450'),
+  slinger: new THREE.Color('#8f6d92'),
   bandit: new THREE.Color('#5a4452'),
   bowman: new THREE.Color('#8a443c'),
   brute: new THREE.Color('#3a3434'),
 };
 const pick = (colors: THREE.Color[], id: number, salt: number) => colors[Math.floor(noise(id, salt, 17) * colors.length)];
 const uniform = (u: Figure) => (u.kind === 'villager' ? WHITE : UNIFORM[u.kind]);
+/** What a man of the village wears: a long robe, a short tunic, or a cloth round the hips and one over the shoulder. */
+const dress = (u: Figure): 'robe' | 'tunic' | 'dhoti' => {
+  if (u.royal) return 'dhoti';
+  const n = noise(u.id, 6, 17);
+  if (u.office || isOld(u)) return 'robe';
+  if (!isGrown(u)) return n < 0.6 ? 'tunic' : 'dhoti';
+  return n < 0.4 ? 'robe' : n < 0.68 ? 'tunic' : 'dhoti';
+};
+const isRobed = (u: Figure) => isVillageMan(u) && dress(u) === 'robe';
+const isWrapped = (u: Figure) => isVillageMan(u) && isGrown(u) && !u.royal && (!!u.office || noise(u.id, 9, 17) < 0.42);
+/** A cloth over the shoulder: over bare skin always, over a robe now and then. */
+const isDraped = (u: Figure) => isVillageMan(u) && isGrown(u) && (dress(u) === 'dhoti' || !!u.office || (dress(u) === 'robe' && noise(u.id, 11, 17) < 0.35));
+const garb = (u: Figure) => (u.kind !== 'villager' ? uniform(u) : pick(ROBES, u.id, 1));
 const SIZE: Partial<Record<FighterKind, number>> = { king: 1.1, brute: 1.28, spearman: 1.05, swordsman: 1.05 };
 
 type ToolKind = 'brick' | 'stick' | 'saw' | 'drillbow' | 'mallet' | 'chisel' | 'tongs' | 'peg' | 'stalks' | 'sickle' | 'axe' | 'pick' | 'shovel' | 'hoe' | 'hammer' | 'basket' | 'spear' | 'bow' | 'sling' | 'knife' | 'club' | 'sword' | 'jar' | 'lamp' | 'drum';
@@ -304,7 +320,7 @@ const isGrown = (u: Figure) => u.years === undefined;
 /** Children are as tall as their years. */
 const growth = (u: Figure) => (u.years === undefined ? 1 : 0.42 + 0.46 * Math.min(1, u.years / LIFE.grown));
 
-const CLOAK = new THREE.Color('#c2331f');
+const CLOAK = new THREE.Color('#a02d1e');
 const HEALTHY = new THREE.Color('#8fcf5a');
 const HURT = new THREE.Color('#e8542f');
 const WHITE = new THREE.Color('#ffffff');
@@ -333,8 +349,16 @@ const herbSign = () => paint(64, 64, (c) => {
     c.fill();
   }
 });
+const NATURAL = new Map<() => THREE.BufferGeometry, () => THREE.BufferGeometry>();
+/** The same shape with a head of the right size. */
+const natural = (shape: () => THREE.BufferGeometry) => {
+  if (!NATURAL.has(shape)) NATURAL.set(shape, () => likeLife(shape()));
+  return NATURAL.get(shape)!;
+};
 /** Ground covered by two steps, for each unit of swing. */
 const STRIDE = 1.9;
+/** In the view from the ground, whoever is within this distance of the camera is drawn in full. */
+const CLOSE = 8;
 /** How high a rider sits above the ground, compared to someone standing. */
 const SADDLE = 0.47;
 
@@ -342,6 +366,8 @@ interface Part {
   mesh: THREE.InstancedMesh;
   who: (u: Figure) => boolean;
   color?: (u: Figure) => THREE.Color;
+  /** Too small to be seen from high above. */
+  tiny?: boolean;
 }
 
 interface Look {
@@ -399,6 +425,8 @@ export class UnitView {
   /** The kind of a workshop. */
   placeOf: ((id: number) => BuildingKind | undefined) | null = null;
   private rig: Rig;
+  private near: Figure[] = [];
+  private high = false;
   private poser: Poser;
   private props = new Map<Deed | 'wheel' | 'dice', THREE.InstancedMesh>();
   /** Which feast is held. */
@@ -427,38 +455,45 @@ export class UnitView {
     this.rig = new Rig(SKELETON, capacity);
     this.poser = new Poser(this.rig);
     const lambert = (map: THREE.Texture | null, twoSided = false) => new THREE.MeshLambertMaterial({ map, vertexColors: true, side: twoSided ? THREE.DoubleSide : THREE.FrontSide });
+    const lifelike = (shape: () => THREE.BufferGeometry, coarse?: number) => once(natural(shape), coarse);
     const add = (shape: () => THREE.BufferGeometry, material: THREE.Material, who: Part['who'], color?: Part['color'], shadow = true, nature?: Nature) => {
-      const mesh = this.rig.part(shape(), material, shadow, simpler(shape), nature);
+      const mesh = this.rig.crowd([lifelike(shape), lifelike(shape, 1.8), lifelike(shape, 2.9)], material, shadow, nature);
+      const mass = this.rig.massOf(mesh);
       mesh.receiveShadow = true;
-      if (color) mesh.setColorAt(0, WHITE);
-      this.group.add(mesh);
-      this.parts.push({ mesh, who, color });
+      if (color) for (const m of [mesh, mass]) m.setColorAt(0, WHITE);
+      this.group.add(mesh, mass);
+      this.parts.push({ mesh, who, color, tiny: shape === manJewels || shape === womanJewels });
     };
     const tone = (u: Figure) => pick(SKIN, u.id, 0);
-    add(man, lambert(faces('man')), isMan, tone, true, 'skin');
+    const skin = lambert(faces('man'));
+    add(man, skin, (u) => isMan(u) && !isRobed(u), tone, true, 'skin');
+    add(robedMan, skin.clone(), isRobed, tone, true, 'skin');
     add(woman, lambert(faces('woman')), isWoman, tone, true, 'skin');
-    add(dhoti, lambert(cloth('stripes')), isVillageMan, (u) => (u.royal ? ROYAL_GOLD : pick(COTTON, u.id, 1)), true, 'cloth');
-    add(shawl, lambert(cloth('trefoil')), (u) => isVillageMan(u) && isGrown(u), (u) => (u.royal ? ROYAL_RED : u.office ? OFFICE_CLOTH[u.office] : pick(SHAWLS, u.id, 2)), true, 'cloth');
+    add(robe, lambert(cloth('hem'), true), isRobed, garb, true, 'cloth');
+    add(sash, lambert(cloth('plain')), (u) => u.kind === 'villager' && !u.royal && (isWoman(u) ? isGrown(u) : dress(u) !== 'dhoti'), (u) => pick(SASHES, u.id, 3), false, 'cloth');
+    add(dhoti, lambert(cloth('stripes')), (u) => isVillageMan(u) && dress(u) === 'dhoti', (u) => (u.royal ? ROYAL_GOLD : pick(COTTON, u.id, 1)), true, 'cloth');
+    add(shawl, lambert(cloth('trefoil')), isDraped, (u) => (u.royal ? ROYAL_RED : u.office ? OFFICE_CLOTH[u.office] : pick(SHAWLS, u.id, 2)), false, 'cloth');
     const locks = (u: Figure) => (isOld(u) ? GREY : WHITE);
-    add(shortHair, lambert(hair()), isVillageMan, locks);
-    add(beard, lambert(hair()), (u) => isMan(u) && isGrown(u) && (u.id % 3 !== 0 || isOld(u)), locks, false);
-    add(manJewels, lambert(null), (u) => isVillageMan(u) && isGrown(u), undefined, false);
-    add(blouse, lambert(cloth('plain')), isWoman, (u) => (u.royal ? ROYAL_GOLD : pick(BLOUSES, u.id, 4)));
+    add(shortHair, lambert(hair()), (u) => isVillageMan(u) && !(riders && isWrapped(u)), locks, false, 'hair');
+    add(beard, lambert(hair()), (u) => isMan(u) && isGrown(u) && (u.id % 3 !== 0 || isOld(u)), locks, false, 'hair');
+    add(manJewels, lambert(null), (u) => isVillageMan(u) && isGrown(u) && dress(u) === 'dhoti' && !isWrapped(u), undefined, false);
+    add(blouse, lambert(cloth('plain')), isWoman, (u) => (u.royal ? ROYAL_GOLD : pick(BLOUSES, u.id, 4)), false, 'fabric');
+    add(pallu, lambert(cloth('hem')), (u) => isWoman(u) && isGrown(u) && !isVeiled(u) && noise(u.id, 12, 17) < 0.7, (u) => pick(SHAWLS, u.id, 5), false, 'cloth');
     add(skirt, lambert(cloth('hem'), true), isWoman, (u) => (u.royal ? ROYAL_RED : pick(SKIRTS, u.id, 1)), true, 'cloth');
-    add(longHair, lambert(hair()), isWoman, locks, true, 'cloth');
+    add(longHair, lambert(hair()), isWoman, locks, true, 'hair');
     add(veil, lambert(cloth('trefoil')), isVeiled, (u) => (u.royal ? ROYAL_GOLD : u.office ? OFFICE_CLOTH[u.office] : pick(SHAWLS, u.id, 2)), true, 'cloth');
     add(womanJewels, lambert(null), (u) => isWoman(u) && isGrown(u), undefined, false);
-    add(tunic, lambert(cloth('plain')), isArmed, uniform, true, 'cloth');
+    add(tunic, lambert(cloth('plain')), (u) => isArmed(u) || (isVillageMan(u) && dress(u) === 'tunic'), garb, true, 'cloth');
     add(armour, lambert(null, true), isArmed);
     if (riders) {
-      add(turban, lambert(cloth('plain')), (u) => isGuard(u) || (!!u.office && isVillageMan(u)), (u) => (u.office ? OFFICE_CLOTH[u.office] : uniform(u)));
+      add(turban, lambert(cloth('plain')), (u) => isGuard(u) || isWrapped(u), (u) => (u.office ? OFFICE_CLOTH[u.office] : u.kind === 'villager' ? pick(SHAWLS, u.id, 7) : uniform(u)), true, 'fabric');
       const gold = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#8a6a34' });
       add(diadem, gold, (u) => !!u.royal, undefined, false);
       add(plume, lambert(null), (u) => isGuard(u) && rankOf(u.drill) >= 2, (u) => PLUMES[rankOf(u.drill) - 2]);
     }
-    else add(hood, lambert(cloth('plain')), isRaider, uniform);
+    else add(hood, lambert(cloth('plain')), isRaider, uniform, true, 'fabric');
     if (riders) add(shield, lambert(null, true), hasShield);
-    if (riders) add(shortHair, lambert(hair()), isKing);
+    if (riders) add(shortHair, lambert(hair()), isKing, undefined, true, 'hair');
     if (riders) add(cape, lambert(cloth('trefoil'), true), (u) => isKing(u) || (!!u.royal && isMan(u) && isGrown(u)), () => CLOAK, true, 'cloth');
     if (riders) add(crown, new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#8a6a34' }), isKing);
     if (riders) {
@@ -522,7 +557,10 @@ export class UnitView {
     const distant = window.zoom > DISTANT;
     const overlays = [this.rings, ...this.loads.values(), ...this.props.values(), this.bars, this.signs];
     for (const mesh of overlays) mesh.count = 0;
-    this.rig.begin(distant);
+    // From above everybody is equally far away; from the ground only those who stand close need all their detail.
+    this.rig.begin(!window.look);
+    this.near.length = 0;
+    this.high = distant;
     this.horses?.rig.begin(distant);
     if (this.looks.size > units.length + 40) {
       const alive = new Set(units.map((u) => u.id));
@@ -551,8 +589,15 @@ export class UnitView {
         const [dx, dz] = [Math.cos(look.facing) * 0.09, -Math.sin(look.facing) * 0.09];
         look.slope = THREE.MathUtils.clamp(this.ground.footingAt(x - dx, z - dz) - this.ground.footingAt(x + dx, z + dz), -0.12, 0.12);
       }
+      if (window.look ? u.kind === 'king' || Math.hypot(x - window.look.x, z - window.look.z) < CLOSE : !distant) {
+        this.near.push(u);
+        continue;
+      }
+      this.rig.fine = false;
       this.draw(u, look, selected.has(u.id), camera);
     }
+    this.rig.fine = true;
+    for (const u of this.near) this.draw(u, this.looks.get(u.id)!, selected.has(u.id), camera);
     this.drawSteed(alpha, dt, window);
     this.rig.end();
     this.horses?.rig.end();
@@ -753,7 +798,7 @@ export class UnitView {
     // Dancers turn with the drums.
     const whirl = look.deed === 'dance' ? Math.sin(look.time * 1.1 + u.id) * 1.1 * look.labour : 0;
     this.matrix.makeRotationY(look.facing + whirl).scale(this.scale).setPosition(look.x, look.y + rise, look.z);
-    for (const { mesh, who, color } of this.parts) if (who(u)) this.rig.show(mesh, row, this.matrix, color?.(u));
+    for (const { mesh, who, color, tiny } of this.parts) if (!(tiny && this.high) && who(u)) this.rig.show(mesh, row, this.matrix, color?.(u));
     for (const tool of tools) if (tool) this.rig.show(this.tools.get(tool)!, row, this.matrix);
     if (look.low > 0.25 && look.deed) {
       const prop = this.props.get(look.deed);
@@ -786,7 +831,7 @@ export class UnitView {
       const down = look.low;
       const [side, ahead] = [0.55 * down, 0.05 * down];
       this.matrix.makeRotationY(look.facing).setPosition(
-        look.x + Math.cos(look.facing) * -side + Math.sin(look.facing) * ahead, look.y + (this.rig.root.y + 1.14 * this.scale.y) * (1 - down) + 0.08 * down, look.z + Math.sin(look.facing) * side + Math.cos(look.facing) * ahead,
+        look.x + Math.cos(look.facing) * -side + Math.sin(look.facing) * ahead, look.y + (this.rig.root.y + CROWN * this.scale.y) * (1 - down) + 0.08 * down, look.z + Math.sin(look.facing) * side + Math.cos(look.facing) * ahead,
       );
       load.setMatrixAt(load.count++, this.matrix);
     }

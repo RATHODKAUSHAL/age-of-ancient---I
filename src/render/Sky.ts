@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { hourOf, rainAt, type Season, seasonAt } from '../sim/climate';
 import type { CameraRig } from './CameraRig';
 import { Dome } from './Dome';
+import { lowSun } from './grade';
 
 const DROPS = 1500;
 /** Rain falls in a box of this height around the view. */
@@ -25,7 +26,11 @@ const SEASONS: Record<Season, Mood> = {
   rains: mood('#f7f0de', 2.2, '#d5e4e8', 1.55, 0.1, '#b9c6c8'),
 };
 const RAIN = mood('#c9d6de', 0.85, '#b7c8d2', 1.5, 0.5, '#93a3aa');
-const DUSK = new THREE.Color('#ff9a55');
+const DUSK = new THREE.Color('#ff9d52');
+/** The other side of a sunset: shade is lit by a violet sky, and the air is full of golden dust. */
+const DUSK_SKY = new THREE.Color('#8d84bd');
+const DUSK_GROUND = new THREE.Color('#94623c');
+const DUSK_AIR = new THREE.Color('#cf8750');
 const MOON = new THREE.Color('#c3cdea');
 const NIGHT_SKY = new THREE.Color('#8d9ac0');
 const NIGHT_AIR = new THREE.Color('#1c2740');
@@ -45,12 +50,16 @@ export class Sky {
   private flash = 0;
   private wait = 6;
   private offset = new THREE.Vector3(-46, 66, 12);
+  private seen = new THREE.Vector3();
   /** The player may switch these off. */
   dayAndNight = true;
   weather = true;
   /** What the rest of the picture needs to know: 0 to 1. */
   night = 0;
   wet = 0;
+  gold = 0;
+  /** Where the sun stands, seen from the middle of the screen. */
+  readonly side = new THREE.Vector2();
   onThunder: (() => void) | null = null;
 
   /** Shadows are drawn into a picture this wide. */
@@ -135,8 +144,12 @@ export class Sky {
     // 1 at noon, 0 at sunrise and sunset, below 0 at night.
     const height = Math.sin((hour - 0.25) * Math.PI * 2);
     const day = THREE.MathUtils.smoothstep(height, -0.12, 0.22);
-    const moon = 1 - THREE.MathUtils.smoothstep(height, -0.32, -0.08);
+    // The sun itself still shines while the lamps are already lit.
+    const shine = THREE.MathUtils.smoothstep(height, -0.17, 0.08);
+    const moon = 1 - THREE.MathUtils.smoothstep(height, -0.34, -0.17);
     const low = Math.max(0, 1 - Math.abs(height) / 0.42) * (1 - cloud);
+    const gold = (1 - THREE.MathUtils.smoothstep(height, 0.1, 0.72)) * THREE.MathUtils.smoothstep(height, -0.2, 0) * (1 - cloud * 0.85);
+    this.gold = gold;
     this.night = 1 - day;
     if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.4);
     if (this.wet > 0.75 && moving) {
@@ -149,23 +162,29 @@ export class Sky {
     }
 
     // One lamp is sun by day and moon by night. It changes places while it is dark in between.
-    if (day > 0) this.sun.color.copy(now.sun).lerp(DUSK, low * 0.6);
+    if (shine > 0) this.sun.color.copy(now.sun).lerp(DUSK, gold * (hour < 0.5 ? 0.66 : 0.88));
     else this.sun.color.copy(MOON);
-    this.sun.intensity = day > 0 ? now.power * day : moon * (0.95 - cloud * 0.6);
-    this.hemisphere.color.copy(now.sky).lerp(NIGHT_SKY, this.night).lerp(DUSK, low * day * 0.12);
-    this.hemisphere.groundColor.copy(GROUND_DAY).lerp(GROUND_NIGHT, this.night);
-    this.hemisphere.intensity = now.fill + (0.95 - now.fill) * this.night + this.flash * 1.3;
+    this.sun.intensity = shine > 0 ? THREE.MathUtils.lerp(now.power * 0.86, 3.6, gold * (1 - cloud)) * shine : moon * (0.95 - cloud * 0.6);
+    this.hemisphere.color.copy(now.sky).lerp(NIGHT_SKY, this.night).lerp(DUSK_SKY, gold * 0.8);
+    this.hemisphere.groundColor.copy(GROUND_DAY).lerp(GROUND_NIGHT, this.night).lerp(DUSK_GROUND, gold * 0.7);
+    this.hemisphere.intensity = (now.fill * 0.88 + (0.95 - now.fill * 0.88) * this.night) * (1 - gold * 0.12) + this.flash * 1.3;
 
     // The sun moves over the side that faces the player, so walls in view are never quite in the dark.
-    const across = day > 0 ? THREE.MathUtils.clamp((hour - 0.25) / 0.5, 0, 1) : 0.62;
-    const angle = THREE.MathUtils.lerp(1.15, -0.55, across);
-    const lift = day > 0 ? 34 + Math.max(0, height) * 36 : 62;
-    this.offset.set(-Math.cos(angle) * 48, lift, Math.sin(angle) * 48);
+    const across = shine > 0 ? THREE.MathUtils.clamp((hour - 0.25) / 0.5, 0, 1) : 0.62;
+    // In the evening it goes down on the far left, and draws long shadows across the picture.
+    const angle = THREE.MathUtils.lerp(1.4, -1.0, across);
+    const lift = shine > 0 ? 14 + Math.max(0, height) ** 0.85 * 54 : 62;
+    this.offset.set(-Math.cos(angle) * 48, lift, Math.sin(angle) * 48).multiplyScalar(1.45);
+    lowSun.gold.value = gold;
+    lowSun.way.value.copy(this.offset).normalize();
+    lowSun.tone.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
+    this.seen.copy(this.offset).setY(0).normalize().transformDirection(rig.camera.matrixWorldInverse);
+    this.side.set(this.seen.x, rig.eye ? 0.25 : this.seen.y).normalize();
 
     // The camera is far away, so the haze lies between the near and the far end of what it sees.
     const { zoomed, reach } = rig;
-    this.fog.color.copy(now.air).lerp(NIGHT_AIR, this.night);
-    const haze = Math.max(now.haze, this.weather && this.dayAndNight && seasonAt(seconds) === 'winter' ? low * 0.6 : 0);
+    this.fog.color.copy(now.air).lerp(NIGHT_AIR, this.night).lerp(DUSK_AIR, gold * 0.82);
+    const haze = Math.max(now.haze, this.weather && this.dayAndNight && seasonAt(seconds) === 'winter' ? low * 0.6 : 0, gold * 0.32);
     this.fog.near = zoomed - reach * 0.7;
     this.fog.far = zoomed + reach * (0.9 + (1 - haze) * 9);
     this.dome.mesh.visible = !!rig.eye;
@@ -176,9 +195,10 @@ export class Sky {
       const { uniforms: sky } = this.dome.mesh.material;
       this.dome.mesh.position.copy(rig.camera.position);
       sky.uAir.value.copy(this.fog.color);
-      sky.uLight.value.copy(this.sun.color).multiplyScalar(day > 0 ? 0.35 + day * 0.65 : 0.7);
-      sky.uSun.value.copy(this.offset).setY(day > 0 ? 6 + Math.max(0, height) * 64 : 40).normalize();
+      sky.uLight.value.copy(this.sun.color).multiplyScalar(shine > 0 ? 0.35 + shine * 0.65 : 0.7);
+      sky.uSun.value.copy(this.offset).setY(shine > 0 ? 7 + Math.max(0, height) * 64 : 40).normalize();
       sky.uNight.value = this.night;
+      sky.uGold.value = gold;
       sky.uWet.value = this.wet;
       sky.uTime.value = (sky.uTime.value + moving) % 10000;
     }

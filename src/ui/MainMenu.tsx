@@ -96,7 +96,7 @@ function Volume({ value, onChange, children }: { value: number; onChange: (v: nu
 }
 
 const GRAPHICS_NAMES: Record<Graphics, [string, string]> = {
-  low: ['Low', 'For older computers: a softer picture, simple ground and short shadows.'],
+  low: ['Low', 'For phones and older computers: a softer picture, simple ground and short shadows.'],
   medium: ['Medium', 'Blended ground, trodden paths and dirt on the walls. Right for most computers.'],
   high: ['High', 'Adds bumps on walls, roofs and ground, and sharper shadows. Best with a graphics card.'],
 };
@@ -120,7 +120,8 @@ function Settings({ game, choices, onRestart }: { game: Game | null; choices: Ch
       <Switch on={showFps} onChange={(on) => choices.setShowFps(on)}>Show frames per second</Switch>
       <div className="row">
         {game && <button onClick={() => { game.closeMenu(); game.startTutorial(); }}>Show tutorial</button>}
-        <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}>Full screen on or off</button>
+        {/* Not on an iPhone. */}
+        {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}>Full screen on or off</button>}
       </div>
       {game && (
         <>
@@ -192,11 +193,24 @@ const KING_KEYS: [string[], string][] = [
   [['Wheel'], 'Move the view closer or further away'],
 ];
 
+const FINGERS: [string[], string][] = [
+  [['Drag'], 'Move the view'],
+  [['Pinch'], 'Zoom in and out'],
+  [['Tap'], 'Choose a person, building, animal, tree or rock. With people chosen, it tells them where to go or what to do.'],
+  [['Double tap'], 'On a person: choose everyone on the screen'],
+  [['Box button'], 'Then drag around the people you want'],
+  [['×'], 'On the card of whoever is chosen: choose nobody'],
+  [['Building'], 'Tap or drag to move it, then press Build here. Walls, streets and canals: drag a row. Two fingers move the view.'],
+  [['King'], 'The left thumb walks, or runs at the edge. Drag elsewhere to look around. The buttons on the right strike and hold up the shield.'],
+];
+
 function Controls() {
+  const touch = useHud((s) => s.touch);
   const row = ([keys, what]: [string[], string]) => <tr key={what}><th scope="row">{keys.map((k) => <kbd key={k}>{k}</kbd>)}</th><td>{what}</td></tr>;
   return (
     <>
       <h1>Controls</h1>
+      {touch && <><h2>With fingers</h2><table><tbody>{FINGERS.map(row)}</tbody></table><h2>With mouse and keyboard</h2></>}
       <table>
         <tbody>
           {KEYS.map(row)}

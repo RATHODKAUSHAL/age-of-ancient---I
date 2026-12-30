@@ -93,13 +93,14 @@ export function Overview({ game }: { game: Game }) {
 export function Guide({ game }: { game: Game }) {
   const step = useHud((s) => s.lesson);
   const folded = useFolded();
+  const fingers = useHud((s) => s.touch);
   if (step === null) return folded ? null : <Goals />;
-  const { title, text, done } = LESSONS[step];
+  const { title, text, touch, done } = LESSONS[step];
   return (
     <aside className="card lesson" aria-live="polite">
       <small className="muted">Lesson {step + 1} of {LESSONS.length}</small>
       <h2>{title}</h2>
-      <p>{text}</p>
+      <p>{(fingers && touch) || text}</p>
       <button className="small" onClick={() => game.stopTutorial()}>{done ? 'Skip tutorial' : 'Start playing'}</button>
     </aside>
   );

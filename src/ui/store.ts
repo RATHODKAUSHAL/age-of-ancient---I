@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { Season } from '../sim/climate';
 import { type BuildingKind, type BuildMenuName, type KingWeapon, type PartnerName, type Resource, RESOURCES, START, type Stock } from '../sim/defs';
-import { type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
+import { fingers, type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
 import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
 import { type Channel, savedVolume } from '../audio/Sound';
 import type { Age, Difficulty, TechName } from '../sim/ages';
@@ -99,6 +99,10 @@ export interface KingNote {
 
 /** What the HUD shows. The game pushes a snapshot a few times a second; React never reads the world. */
 interface HudState {
+  /** The player uses fingers rather than a mouse. It follows whatever was used last. */
+  touch: boolean;
+  /** One finger draws a box around people instead of moving the view. */
+  boxing: boolean;
   place: Place;
   /** Which group of buildings is open. */
   category: BuildMenuName | null;
@@ -241,11 +245,16 @@ export const preferences = () => ({
   graphics: savedGraphics(),
 });
 
+/** A phone has no room for the cards about the city until they are asked for. */
+const smallScreen = () => typeof matchMedia === 'function' && matchMedia('(max-width: 760px), (max-height: 520px)').matches;
+
 export const useHud = create<HudState>(() => ({
   ...preferences(),
+  touch: fingers(),
+  boxing: false,
   place: 'valley',
   category: null,
-  folded: false,
+  folded: smallScreen(),
   glut: { ...START },
   hour: 0.3,
   season: 'autumn',

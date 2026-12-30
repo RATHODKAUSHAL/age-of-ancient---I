@@ -1,4 +1,5 @@
 import './hud.css';
+import './touch.css';
 import type { Game } from '../../Game';
 import { AgesWindow, MomentPage } from '../Ages';
 import { Book } from '../Book';
@@ -14,16 +15,18 @@ import { Details, TrainBar } from './Details';
 import { MapFrame } from './MapFrame';
 import { KingBar, KingView, Travel } from './King';
 import { AutoNote, NavBar } from './NavBar';
+import { KingPad, PlacingBar, TouchTools } from './Touch';
 import { Clock, Goods, Guide, Overview, Profile } from './Status';
 
 /** Everything that lies over the running game. */
 export function Hud({ game, onRestart, onLeave, onTravel }: { game: Game; onRestart: () => void; onLeave: () => void; onTravel: (to: Place) => void }) {
   const on = useHud((s) => s.king.on);
   const gripped = useHud((s) => s.king.gripped);
+  const touch = useHud((s) => s.touch);
   return (
     // Keep keyboard focus on the game when buttons are clicked with the mouse. Pages with text and sliders behave as usual.
-    <div className={`hud${on ? ' kingly' : ''}${on && gripped ? ' gripped' : ''}`} onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
-      <KingView />
+    <div className={`hud${on ? ' kingly' : ''}${on && gripped ? ' gripped' : ''}${touch ? ' touch' : ''}`} onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
+      <KingView game={game} />
       <div className="left">
         <Profile game={game} />
         <Overview game={game} />
@@ -38,10 +41,13 @@ export function Hud({ game, onRestart, onLeave, onTravel }: { game: Game; onRest
       <Details game={game} />
       <div className="bottom">
         <AutoNote />
+        <PlacingBar game={game} />
         <KingBar game={game} />
         <BuildTray game={game} />
         <NavBar game={game} />
       </div>
+      <TouchTools game={game} />
+      <KingPad game={game} />
       <MarketWindow game={game} />
       <Travel game={game} onTravel={onTravel} />
       <Partners game={game} />
