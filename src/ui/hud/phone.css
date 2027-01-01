@@ -1,0 +1,194 @@
+/* A screen as small as a phone, either way up: `small` in the store sets the class.
+   The map stays free. A slim head, news as buttons at the right edge, and one sheet at a time over the map. */
+.hud.phone {
+  --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px);
+  --head: 44px;
+  --top: calc(var(--safe-top) + 6px + var(--head) + 5px);
+  /* Below the goods. */
+  --under: calc(var(--top) + 35px);
+  --nav: calc(56px + var(--safe-bottom));
+  --edge-left: calc(6px + var(--safe-left)); --edge-right: calc(6px + var(--safe-right));
+}
+.phone .card { font-size: 13.5px; }
+
+/* ---- Head */
+.phone-head { position: fixed; top: calc(6px + var(--safe-top)); left: var(--edge-left); right: var(--edge-right); height: var(--head); display: flex; gap: 6px; pointer-events: none; }
+.phone-head > * { pointer-events: auto; height: 100%; }
+.phone .profile { flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) auto 36px; gap: 4px; padding: 0 0 0 11px; }
+.phone .profile .portrait, .phone .profile p.muted { display: none; }
+.phone .profile h1 { padding: 0; font-size: 14px; }
+.phone .profile .facts { margin: 0; gap: 10px; font-size: 12.5px; white-space: nowrap; }
+.phone .profile .mood { position: static; height: 30px; padding-right: 7px; }
+.phone .profile > .fold { position: static; height: 100%; place-items: center; }
+.phone .profile > .fold .glyph { transform: rotate(180deg); }
+.phone .profile > .fold[aria-expanded='true'] .glyph { transform: none; }
+.phone .clock { flex: none; width: auto; padding: 0 5px 0 10px; gap: 6px; }
+.phone .clock img { display: none; }
+.phone .clock b { font-size: 12.5px; }
+.phone .clock small { display: block; font-size: 10.5px; line-height: 1.2; }
+.phone .round { width: 36px; height: 36px; }
+
+.phone .goods-strip { top: var(--top); left: var(--edge-left); right: var(--edge-right); width: auto; max-width: max-content; height: 30px; flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 9px; padding: 0 10px; overflow-x: auto; scrollbar-width: none; }
+.phone .stat { flex: none; column-gap: 3px; }
+.phone .stat .icon { width: 19px; height: 19px; }
+.phone .stat b { font-size: 13px; }
+.phone .stat small { display: none; }
+
+/* ---- News: a button for each, and the one that is open beside them */
+.phone-news { position: fixed; top: var(--under); right: var(--edge-right); display: flex; flex-flow: column wrap-reverse; align-content: flex-start; gap: 9px; max-height: calc(100dvh - var(--under) - var(--nav) - 160px); pointer-events: none; }
+.token { position: relative; display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border-radius: 50%; border-color: var(--line); pointer-events: auto; box-shadow: var(--frame); animation: arrive 0.3s ease-out, beckon 1.2s ease-in-out 5; }
+.token.good { background-color: #4f9a2c; }
+.token.info { background-color: #26333f; }
+.token.bad { background-color: #b56515; }
+.token.danger { background-color: #b5302a; }
+.token[aria-expanded='true'] { border-color: #ffe0a0; outline: 2px solid var(--gold); }
+.token .glyph { width: 22px; height: 22px; }
+.token em { position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%); min-width: 20px; padding: 0 5px; font-size: 10.5px; font-style: normal; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; color: var(--cotton); background: #0b0c0d; border: 1px solid var(--line); border-radius: 8px; }
+.phone-talk { position: fixed; top: var(--under); left: var(--edge-left); right: calc(var(--edge-right) + 50px); max-width: 420px; max-height: calc(100dvh - var(--under) - var(--nav) - 12px); display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: none; pointer-events: none; }
+.phone-talk > * { flex: none; pointer-events: auto; }
+.phone-talk > .notices, .phone-talk > .notices * { pointer-events: none; }
+.phone-talk > .notices { justify-items: start; }
+.phone .alert { min-width: 0; padding: 6px 12px 6px 7px; gap: 8px; font-size: 13px; }
+.phone-talk > button.alert { min-height: 44px; }
+.phone .matter > header .fold { display: none; }
+.phone .matter .answers button, .phone .request .row button { min-height: 40px; }
+.phone .lesson { position: relative; padding: 8px 12px 10px; }
+.phone .lesson > .fold { position: absolute; top: 0; right: 0; width: 44px; height: 40px; place-items: center; }
+.phone .lesson p { margin: 2px 0 7px; font-size: 13px; line-height: 1.35; }
+
+/* ---- Foot */
+.phone .bottom { left: 0; width: 100%; transform: none; gap: 6px; }
+.phone .nav-bar { width: 100%; height: var(--nav); padding: 3px calc(4px + var(--safe-right)) calc(3px + var(--safe-bottom)) calc(4px + var(--safe-left)); gap: 2px; border-radius: 0; border-inline: 0; }
+.phone :is(.nav-bar, .more-tabs) button { flex: 1 1 0; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 0; padding: 3px 0; font-size: 11.5px; font-weight: 500; }
+.phone .nav-bar .glyph { width: 24px; height: 24px; }
+.more-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; width: min(340px, calc(100vw - 12px)); padding: 9px; margin-right: var(--edge-right); justify-self: end; animation: rise 0.18s ease-out; }
+.more-tabs button { min-height: 58px; }
+.more-tabs .glyph { width: 25px; height: 25px; }
+.more-tabs button:not([aria-pressed='true']) .glyph { color: var(--gold); }
+.more-tabs .auto-button[aria-pressed='true'] { background-color: #2f7f6e; border-color: #7fd0bd; color: #fff; }
+.phone .auto-note { max-width: calc(100vw - 130px); font-size: 12px; text-align: center; }
+
+.phone .map-frame { left: var(--edge-left); bottom: calc(var(--nav) + 6px); }
+.phone .map-tools { gap: 6px; padding: 5px; border-radius: 24px; }
+.phone .map-tools .round, .phone .touch-tools .round { width: 42px; height: 42px; }
+.phone .map-tools .round:last-child:not(:first-child) .glyph { transform: rotate(180deg); fill: none; }
+.phone .map { padding: 4px; }
+.phone .map .minimap { width: 190px !important; height: 190px !important; }
+.phone .legend { position: absolute; left: 0; bottom: calc(100% + 6px); width: max-content; margin: 0; }
+.phone .legend button.line { min-height: 38px; }
+.phone .touch-tools { right: var(--edge-right); bottom: calc(var(--nav) + 6px); gap: 6px; padding: 5px; }
+
+/* ---- Building: groups, a row to push sideways, and below it why one cannot be built */
+.phone .tray { width: calc(100vw - 12px); margin-inline: 6px; }
+.phone .groups { width: 100%; }
+.phone .groups button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 4px 1px; font-size: 10.5px; line-height: 1.15; white-space: normal; align-content: center; }
+.phone .shelf { display: grid; gap: 6px; padding: 7px; border-radius: 0 0 12px 12px; }
+.phone .buildings { overscroll-behavior-x: contain; }
+.phone .building { flex: 0 0 86px; }
+.phone .building > img { height: 46px; }
+.phone .shelf .chosen { display: block; padding: 5px 4px 0; border: 0; border-top: 1px solid rgb(176 133 63 / 0.35); }
+.phone .shelf .chosen h2 { font-size: 13px; }
+.phone .shelf .chosen p { max-height: 2.6em; overflow-y: auto; }
+.phone .shelf .chosen button { display: none; }
+.phone .placing-bar { max-width: calc(100vw - 12px); margin-bottom: calc(6px + var(--safe-bottom)); }
+.phone .placing-bar .row { flex-wrap: nowrap; }
+.phone .placing-bar button { min-height: 44px; padding-inline: clamp(8px, 3.6vw, 16px); }
+/* While something finds its place, only the map, the goods and the buttons for it are needed. */
+.hud.phone:has(.tray) :is(.map-frame, .details-card, .touch-tools), .hud.phone:has(.placing-bar) :is(.tray, .nav-bar, .map-frame, .touch-tools, .phone-news, .auto-note) { display: none; }
+.hud.phone:has(.map) .touch-tools, .hud.phone:has(.more-tabs) :is(.touch-tools, .map-frame, .details-card) { display: none; }
+
+/* ---- What is chosen */
+.phone .details-card { left: var(--edge-left); right: var(--edge-right); bottom: calc(var(--nav) + 6px); width: auto; max-height: 34dvh; padding: 5px 12px 10px; }
+.phone .details-card > header { position: sticky; top: -5px; z-index: 1; margin: -5px -12px 0; padding: 4px 6px 0 12px; background: #1b1d20; }
+.phone .details-card .close { width: 40px; height: 36px; }
+.phone .details-card > .picture { display: none; }
+.phone .actions button { min-height: 42px; }
+.hud.phone:has(.details-card) .map-frame { display: none; }
+.hud.phone:has(.details-card) .touch-tools { display: none; }
+
+.phone .train-buttons { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 12px); }
+.phone .train { min-width: 66px; padding: 4px 4px 7px; }
+.phone .train > img { width: 32px; height: 32px; }
+
+/* ---- Pages take the whole screen between the head and the main bar */
+.hud.phone > .window, .hud.phone:has(> .window) > .window { inset: var(--top) 0 calc(var(--nav) + 6px); width: calc(100vw - 12px - var(--safe-left) - var(--safe-right)); min-height: 0; max-height: calc(100dvh - var(--top) - var(--nav) - 6px); padding: 10px 13px 14px; }
+.hud.phone:has(> .window) :is(.goods-strip, .map-frame, .phone-talk, .phone-news, .auto-note) { display: none; }
+.phone .window .close { flex: none; width: 40px; height: 40px; }
+.phone .city-facts { grid-template-columns: repeat(2, auto); }
+.phone .messages li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+.phone .messages time { grid-column: 1 / -1; }
+
+/* ---- The king: the left thumb walks, the right one fights, and the middle is free to look around */
+.hud.phone.kingly { --under: var(--top); }
+.hud.phone.kingly :is(.nav-bar, .map-frame, .auto-note) { display: none; }
+.king-head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0 4px; }
+.king-head .king-life { flex: 1; min-width: 0; gap: 7px; }
+.king-head .round:first-child .glyph { transform: rotate(-90deg); fill: none; stroke-width: 5; }
+.king-head .round .glyph { fill: none; stroke-width: 3.4; }
+.phone.kingly .clock > div { display: none; }
+.phone.kingly .clock { padding-left: 5px; }
+.phone .stick-field { left: 0; bottom: 0; width: 46vw; height: min(44dvh, 320px); }
+.phone .stick { position: absolute; left: calc(18px + var(--safe-left)); bottom: calc(26px + var(--safe-bottom)); }
+.phone .king-hands { right: calc(12px + var(--safe-right)); bottom: calc(22px + var(--safe-bottom)); width: 156px; height: 214px; display: block; pointer-events: none; }
+.phone .king-hands > * { position: absolute; pointer-events: auto; }
+.phone .king-hands > button { width: 56px; height: 56px; background-color: rgb(38 41 45 / 0.86); }
+.phone .king-hands > button[aria-pressed='true'] { background-color: #dfa540; }
+.phone .king-hands > button .glyph { width: 25px; height: 25px; }
+.phone .king-hands > button:has(small) .glyph { width: 22px; height: 22px; }
+.phone .king-hands > button small { margin-top: 2px; font-size: 10px; line-height: 1; }
+.phone .king-hands > button:has(small) { align-content: center; }
+.phone .king-hands > .strike { right: 0; bottom: 0; width: 86px; height: 86px; background-color: #8d3a26; }
+.phone .king-hands > .strike .glyph { width: 38px; height: 38px; }
+.phone .king-hands > .shield { right: 97px; bottom: 2px; }
+.phone .king-hands > .skill-horse { right: 80px; bottom: 67px; }
+.phone .king-hands > .skill-arms { right: 12px; bottom: 97px; }
+.phone .king-hands > .skill-hide { right: 140px; bottom: 112px; }
+.phone .king-hands > .skill-men { right: 76px; bottom: 132px; }
+.phone .weapon-choice { right: 0; bottom: 162px; display: grid; grid-template-columns: repeat(4, 62px); gap: 5px; padding: 6px; z-index: 1; animation: rise 0.18s ease-out; }
+.phone .weapon-choice button { width: 62px; height: 56px; align-content: center; gap: 2px; font-size: 12px; border-radius: 9px; }
+.phone .weapon-choice .glyph { width: 24px; height: 24px; }
+.hud.phone.kingly .king-prompt { bottom: calc(252px + var(--safe-bottom)); z-index: 2; min-height: 44px; max-width: calc(100vw - 24px); font-size: 14px; white-space: normal; background: var(--panel); border-color: var(--gold); }
+.hud.phone.kingly:has(.weapon-choice) .king-prompt { display: none; }
+.hud.phone.kingly:has(.details-card) .king-prompt { display: none; }
+.hud.phone.kingly .details-card { bottom: calc(6px + var(--safe-bottom)); max-height: 42dvh; }
+
+/* ---- On its side: little height, so everything is flatter and the goods stand in the head */
+@media (orientation: landscape) {
+  .hud.phone { --head: 40px; --under: var(--top); --nav: calc(46px + var(--safe-bottom)); }
+  .phone-head { justify-content: space-between; }
+  .phone .profile { flex: 0 0 210px; }
+  .phone .goods-strip { top: calc(6px + var(--safe-top)); left: calc(var(--edge-left) + 216px); right: calc(var(--edge-right) + 176px); height: 40px; margin: 0 auto; }
+  .phone-news { flex-flow: row-reverse wrap; max-width: 260px; max-height: none; }
+  .phone-talk { right: auto; width: min(380px, 48vw); }
+  .phone .nav-bar { width: min(400px, calc(100vw - 330px)); padding-inline: 8px; border-radius: 12px 12px 0 0; border-inline: 1px solid var(--line); }
+  .phone .nav-bar .glyph { width: 19px; height: 19px; }
+  .phone .nav-bar button { font-size: 11px; gap: 0; }
+  .more-tabs { justify-self: center; margin: 0; width: 400px; }
+  .more-tabs button { min-height: 48px; }
+  .phone .map-frame, .phone .touch-tools { bottom: calc(6px + var(--safe-bottom)); }
+  .phone .touch-tools { display: flex; }
+  .phone .map-frame:has(.map) { bottom: calc(var(--nav) + 6px); }
+  .phone .map .minimap { width: 176px !important; height: 176px !important; }
+  .phone .details-card { left: auto; width: 250px; max-height: calc(100dvh - var(--under) - var(--nav) - 62px); }
+  .phone .tray { max-width: 660px; }
+  .phone .groups button { display: flex; justify-content: center; align-items: center; gap: 4px; min-height: 34px; white-space: nowrap; }
+  .phone .groups .glyph { width: 15px; height: 15px; }
+  .phone .building > img { height: 34px; }
+  .phone .shelf .chosen { display: none; }
+  .phone .placing-bar { display: flex; align-items: center; gap: 12px; padding: 5px 10px; }
+  .phone .placing-bar p { margin: 0; }
+  .phone .placing-bar .row { flex-wrap: nowrap; }
+  .king-head { flex: 0 1 330px; }
+  .phone .stick-field { width: 42vw; height: 66dvh; }
+  .hud.phone.kingly .king-prompt { bottom: calc(20px + var(--safe-bottom)); max-width: calc(100vw - 420px); }
+  .hud.phone.kingly .details-card { max-height: calc(100dvh - var(--under) - 60px); }
+}
+
+/* One row of tabs to push sideways instead of four rows of them. */
+.phone .window .tabs { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.phone .window .tabs button { flex: none; min-height: 40px; }
+/* His soldiers have a button at the lower right as well, and are counted once chosen. */
+.phone .profile .facts button { display: none; }
+/* The date is in the city overview when the head is too narrow for it. */
+@media (max-width: 430px) { .phone .clock small { display: none; } }
+@media (max-width: 345px) { .phone .clock > div { display: none; } .phone .clock { padding-left: 5px; } }

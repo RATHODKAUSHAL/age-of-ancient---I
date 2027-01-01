@@ -7,6 +7,7 @@ import { Glyph, type GlyphName } from './Glyph';
 import { iconUrl } from './icons';
 import { Stepper } from './Market';
 import { Families } from './Families';
+import { GloryView, SealsView } from './Glory';
 import { People } from './People';
 import { CourtView, RuleView } from './Court';
 import { type BookPage, type CityNote, type MarchNote, useHud, useHudFields } from './store';
@@ -14,6 +15,8 @@ import { type BookPage, type CityNote, type MarchNote, useHud, useHudFields } fr
 const PAGES: { id: BookPage; title: string; glyph: GlyphName }[] = [
   { id: 'court', title: 'Court', glyph: 'throne' },
   { id: 'rule', title: 'Rule', glyph: 'scales' },
+  { id: 'glory', title: 'Glory', glyph: 'trophy' },
+  { id: 'seals', title: 'Seals', glyph: 'seal' },
   { id: 'people', title: 'People', glyph: 'people' },
   { id: 'families', title: 'Families', glyph: 'hut' },
   { id: 'report', title: 'Economy', glyph: 'coins' },
@@ -36,6 +39,8 @@ export function Book({ game }: { game: Game }) {
       </header>
       {book === 'court' && <CourtView game={game} />}
       {book === 'rule' && <RuleView game={game} />}
+      {book === 'glory' && <GloryView game={game} />}
+      {book === 'seals' && <SealsView />}
       {book === 'people' && <People game={game} />}
       {book === 'families' && <Families game={game} />}
       {book === 'report' && <Report game={game} />}

@@ -49,6 +49,8 @@ export class KingPlay {
   on = false;
   /** The mouse belongs to the king: it turns the view and strikes. Otherwise it works as always. */
   gripped = false;
+  /** While he takes part in a contest: whether he stands still, and what a blow means there. */
+  contest: { hold: boolean; kind: string; strike: () => void } | null = null;
   private keys = new Set<string>();
   private fast = false;
   /** The thumb stick on a touch screen, from -1 to 1 each way. */
@@ -91,6 +93,7 @@ export class KingPlay {
     this.on = false;
     this.release();
     this.letGo();
+    this.hide(false);
     this.order({ act: 'lead', on: false });
     this.use.rig.ascend();
   }
@@ -156,8 +159,26 @@ export class KingPlay {
     this.fast = Math.hypot(ahead, right) > 0.95;
   }
 
+  /** The player turned the view with a finger, so it does not come round by itself for a moment. */
+  looked() {
+    this.calm = 0;
+  }
+
   strike(on: boolean) {
-    this.striking = on;
+    if (on && this.contest) this.contest.strike();
+    else if (on && this.hidden) this.hide(false);
+    else this.striking = on;
+  }
+
+  get hidden(): boolean {
+    return this.use.world.glory.state.hidden;
+  }
+
+  /** In plain clothes nobody knows him, and people say what they think. */
+  hide(on: boolean) {
+    if (on === this.hidden) return;
+    this.use.world.issue({ type: 'glory', act: 'hide', on });
+    this.use.sound.play('rustle');
   }
 
   shield(on: boolean) {
@@ -166,8 +187,8 @@ export class KingPlay {
 
   /** A button of the mouse while it belongs to the king. */
   press(button: number) {
-    if (button === 0) this.striking = true;
-    if (button === 2) this.order({ act: 'guard', on: true });
+    if (button === 0) this.strike(true);
+    if (button === 2 && !this.contest) this.order({ act: 'guard', on: true });
   }
 
   /** True when the key was meant for the king. */
@@ -186,10 +207,12 @@ export class KingPlay {
       // On a button it presses the button, as everywhere.
       if (e.target instanceof HTMLButtonElement) return true;
       e.preventDefault();
-      this.striking = true;
+      if (!e.repeat) this.strike(true);
       return true;
     }
-    if (e.repeat) return ['KeyE', 'KeyF', 'KeyH', 'KeyR', 'Tab'].includes(code);
+    // Nothing else matters now but the contest.
+    if (this.contest && code !== 'Tab') return code !== 'Escape';
+    if (e.repeat) return ['KeyC', 'KeyE', 'KeyF', 'KeyH', 'KeyR', 'Tab'].includes(code);
     switch (code) {
       case 'Tab':
         e.preventDefault();
@@ -197,6 +220,7 @@ export class KingPlay {
         else this.grip();
         return true;
       case 'KeyE': this.act(); return true;
+      case 'KeyC': this.hide(!this.hidden); return true;
       case 'KeyF': this.rally(); return true;
       case 'KeyH': this.whistle(); return true;
       case 'KeyR': this.mount(); return true;
@@ -215,6 +239,7 @@ export class KingPlay {
 
   mount() {
     const { king } = this.use.world;
+    this.hide(false);
     if (!king.state.mounted && Math.hypot(king.state.x - king.state.horse.x, king.state.z - king.state.horse.z) > 2.6) this.whistle();
     else {
       this.order({ act: 'mount' });
@@ -255,7 +280,9 @@ export class KingPlay {
     if (world.court.atDuty) {
       world.issue({ type: 'court', act: 'duty' });
       this.use.sound.play('good');
-    } else if (king.carcass) this.order({ act: 'take' });
+    } else if (world.glory.near) world.issue({ type: 'glory', act: 'explore' });
+    else if (world.glory.talker) world.issue({ type: 'glory', act: 'listen', id: world.glory.talker.id });
+    else if (king.carcass) this.order({ act: 'take' });
     else if (this.atBorder) this.travel(true);
     else {
       const found = king.ahead();
@@ -271,8 +298,11 @@ export class KingPlay {
     const { world } = this.use;
     const { king } = world;
     const { state: s } = king;
-    if (!king.stands) return null;
+    if (!king.stands || this.contest) return null;
     if (world.court.atDuty) return { key: 'E', text: DUTY[world.court.state.duty!.kind] };
+    if (world.glory.near) return { key: 'E', text: 'Explore the ruin' };
+    const { talker } = world.glory;
+    if (talker) return { key: 'E', text: `Listen to ${talker.life!.name}` };
     if (king.carcass) return { key: 'E', text: 'Take the meat' };
     if (this.atBorder) return { key: 'E', text: 'Ride on to another land' };
     if (!s.mounted && Math.hypot(s.x - s.horse.x, s.z - s.horse.z) < 2.6) return { key: 'R', text: 'Mount your horse' };
@@ -295,7 +325,7 @@ export class KingPlay {
     // Exactly where the king is drawn, so that he does not shake in the picture.
     rig.lookAt(s.prevX + (s.x - s.prevX) * alpha, s.prevZ + (s.z - s.prevZ) * alpha);
     const { eye } = rig;
-    rig.lift = this.gripped ? LIFT[0] : LIFT[1];
+    rig.lift = this.gripped || useHud.getState().small ? LIFT[0] : LIFT[1];
     this.overlook(dt);
     if (eye) eye.height += ((s.mounted ? 1.72 : 1.2) - eye.height) * (1 - Math.exp(-dt * 6));
     if (!moving) return;
@@ -309,6 +339,7 @@ export class KingPlay {
     // Without the mouse, the view comes round behind him by itself.
     if (eye && !this.gripped && this.calm > 0.6 && ahead > 0 && s.blow === null) rig.turn(Math.atan2(Math.sin(s.facing - eye.yaw), Math.cos(s.facing - eye.yaw)) * (1 - Math.exp(-dt * 1.6)), 0);
     const [f, r] = [rig.ahead, rig.right];
+    if (this.contest?.hold) ahead = right = 0;
     const long = Math.hypot(ahead, right) || 1;
     const step = { x: (f.x * ahead + r.x * right) / long, z: (f.z * ahead + r.z * right) / long, fast: this.fast };
     const key = `${step.x.toFixed(2)} ${step.z.toFixed(2)} ${step.fast}`;
@@ -378,7 +409,9 @@ export class KingPlay {
   /** The king as the view wants him. */
   figure(alpha: number) {
     const { state } = this.use.world.king;
-    return { ...state, heading: state.facing, blow: state.blow === null ? undefined : Math.min(1, (state.blow + alpha) / (BLOW.long * TICKS_PER_SECOND)), fast: state.speed > (state.mounted ? 7.5 : 3.8) };
+    // In disguise he is drawn like anybody else.
+    if (this.hidden) return { ...state, kind: 'villager' as const, weapon: undefined, guard: undefined, heading: state.facing, fast: state.speed > 3.8 };
+    return { ...state, heading: state.facing, blow: state.blow === null ? undefined : Math.min(1, (state.blow + alpha) / (BLOW.long * TICKS_PER_SECOND)), fast: state.speed > (state.mounted ? 7.5 : 3.8), ...(this.contest?.kind === 'wrestling' && { grapples: true, working: true, focus: null }) };
   }
 
   /** What the page shows. It is stored only when something changed. */

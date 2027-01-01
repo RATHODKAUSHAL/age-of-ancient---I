@@ -44,10 +44,11 @@ function Deal({ game, name, stock, trips, problem, age }: { game: Game; name: Pa
   const [give, setGive] = useState<Resource>(() => p.wants.reduce((a, b) => (stock[b] > stock[a] ? b : a)));
   const [wanted, setGet] = useState<Resource>(p.gives[0]);
   const [chosen, setChosen] = useState<number | null>(null);
+  const [bold, setBold] = useState(false);
   const most = Math.min(game.world.fleet.room(name, give), stock[give]);
   const amount = Math.min(chosen ?? most, most);
   const get = wanted === give ? p.gives.find((r) => r !== give)! : wanted;
-  const gain = game.world.fleet.quote(name, give, amount, get);
+  const gain = Math.floor(game.world.fleet.quote(name, give, amount, get) * (bold ? VOYAGE.bold : 1));
   const level = friendship(trips);
   const reasons: Record<string, string> = {
     age: `They will trade with you once you are a ${AGES[p.age].name.toLowerCase()}.`,
@@ -78,9 +79,10 @@ function Deal({ game, name, stock, trips, problem, age }: { game: Game; name: Pa
         ))}
       </div>
       <p className="sum">You get <b><img src={iconUrl(get)} alt="" />{gain}</b> {RESOURCE_NAMES[get]}</p>
+      <label className="bold-way"><input type="checkbox" checked={bold} onChange={(e) => setBold(e.target.checked)} /><span>Take the dangerous way <small className="muted">Shorter, and pays {Math.round((VOYAGE.bold - 1) * 100)}% more. Storms and robbers wait there, and you decide what to do.</small></span></label>
       {problem ? <p className="note">{reasons[problem]}</p> : !gain && <p className="note">You have too little {RESOURCE_NAMES[give]} to send.</p>}
-      <button className="main" disabled={!!problem || !gain} onClick={() => game.sendGoods(name, give, amount, get)}>{p.bySea ? 'Send the ship' : 'Send the cart'}</button>
-      <small className="while">Away for about {Math.round(game.world.fleet.time(name))} s, and the way through your valley.</small>
+      <button className="main" disabled={!!problem || !gain} onClick={() => game.sendGoods(name, give, amount, get, bold)}>{p.bySea ? 'Send the ship' : 'Send the cart'}</button>
+      <small className="while">Away for about {Math.round(game.world.fleet.time(name) * (bold ? VOYAGE.hurry : 1))} s, and the way through your valley.</small>
     </>
   );
 }

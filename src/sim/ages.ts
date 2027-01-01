@@ -23,7 +23,7 @@ export const VICTORY: Omit<Step, 'cost'> = { people: 60, happiness: 80, traded: 
 /** The age a building belongs to. All others can be built from the start. */
 export const FROM_AGE: Partial<Record<BuildingKind, Age>> = {
   cottonField: 2, weaver: 2, shellCutter: 2, granary: 2, reservoir: 2, drain: 2, wall: 2, tower: 2, palace: 2, armoury: 2, dairy: 2,
-  beadMaker: 3, coppersmith: 3, sealCutter: 3, temple: 3, windmill: 3,
+  beadMaker: 3, coppersmith: 3, sealCutter: 3, temple: 3, windmill: 3, greatGranary: 3, pillaredHall: 3, greatDock: 3,
   greatBath: 4,
 };
 export const ageOf = (kind: BuildingKind): Age => FROM_AGE[kind] ?? 1;

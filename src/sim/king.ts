@@ -45,7 +45,9 @@ export type KingOrder =
   | { act: 'steer'; x: number; z: number; fast: boolean }
   | { act: 'strike'; facing: number }
   | { act: 'arm'; weapon: KingWeapon }
-  | { act: 'mount' | 'whistle' | 'take' };
+  | { act: 'mount' | 'whistle' | 'take' }
+  /** He takes his place for a contest. */
+  | { act: 'ready'; x: number; z: number; facing: number; mounted: boolean; weapon: KingWeapon };
 
 /** Tiles in a second: on foot, running, at a trot and at a gallop. */
 export const KING_PACE = { walk: 3, run: 5, trot: 6, gallop: 11.5 };
@@ -149,6 +151,16 @@ export class King {
           world.follow(s.horse, null);
         }
         return;
+      case 'ready': {
+        if (![o.x, o.z, o.facing].every(Number.isFinite) || !(o.weapon in KING_WEAPONS)) return;
+        const p = this.freeNear(o, 0.4);
+        Object.assign(s, { mounted: o.mounted, weapon: o.weapon, facing: o.facing, speed: 0, blow: null, guard: false });
+        this.moveTo(p);
+        this.dismiss();
+        const side = o.mounted ? p : this.freeNear({ x: p.x - Math.sin(o.facing) * 7 + Math.cos(o.facing) * 4, z: p.z - Math.cos(o.facing) * 7 - Math.sin(o.facing) * 4 }, 0.4);
+        Object.assign(s.horse, { x: side.x, z: side.z, prevX: side.x, prevZ: side.z, facing: o.facing, path: [] });
+        return;
+      }
       case 'whistle':
         if (!s.mounted) this.callHorse();
         return;

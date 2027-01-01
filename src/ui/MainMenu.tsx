@@ -177,6 +177,7 @@ const KEYS: [string[], string][] = [
   [['M'], 'Sound on or off'],
   [['C'], 'Ages and learning'],
   [['Q'], 'Play as the king, or go back above the village. A click on the king works too.'],
+  [['O'], 'In the same book, Glory shows titles, challenges, gifts, ruins and the ways to win. Seals is the album.'],
   [['Esc'], 'Cancel, or open this menu'],
 ];
 const KING_KEYS: [string[], string][] = [
@@ -188,7 +189,8 @@ const KING_KEYS: [string[], string][] = [
   [['R'], 'Mount or get off the horse, or call it'],
   [['H'], 'Call the horse'],
   [['F'], 'Soldiers follow the king, or stop following'],
-  [['E'], 'Manage a building, send people to work, take meat, or do a duty: see the line on the screen'],
+  [['C'], 'Walk in disguise and hear what people think. Only on foot.'],
+  [['E'], 'Manage a building, send people to work, take meat, listen to somebody, explore a ruin, or do a duty: see the line on the screen'],
   [['Tab'], 'Free the mouse to build and give orders from the ground, and take it back'],
   [['Wheel'], 'Move the view closer or further away'],
 ];

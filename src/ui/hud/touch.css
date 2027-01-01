@@ -1,4 +1,4 @@
-/* Fingers, and screens as small as a phone. It comes after hud.css and changes what lies there. */
+/* Fingers. It comes after hud.css and changes what lies there; phone.css then does the same for small screens. */
 
 /* The page never zooms or scrolls under the game; lists in it still do. */
 html, body { overscroll-behavior: none; }
@@ -19,126 +19,15 @@ html, body { overscroll-behavior: none; }
 .hud:has(.placing-bar) .chosen { display: none; }
 
 /* ---- The king, with two thumbs */
-.stick, .king-hands { position: fixed; bottom: 190px; z-index: 1; }
-.stick { left: 22px; width: 128px; height: 128px; display: grid; place-items: center; border-radius: 50%; touch-action: none; background: rgb(14 15 17 / 0.45); border: 1px solid var(--line); }
+.stick-field, .king-hands { position: fixed; bottom: 190px; z-index: 1; }
+.stick-field { left: 22px; touch-action: none; }
+.stick { width: 128px; height: 128px; display: grid; place-items: center; border-radius: 50%; background: rgb(14 15 17 / 0.45); border: 1px solid var(--line); }
 .stick i { width: 56px; height: 56px; border-radius: 50%; background: var(--lit) #6a5532; border: 1px solid var(--gold); pointer-events: none; }
 .king-hands { right: 18px; display: flex; align-items: flex-end; gap: 12px; }
 .king-hands button { display: grid; place-items: center; width: 62px; height: 62px; padding: 0; border-radius: 50%; touch-action: none; border-color: var(--line); }
-.king-hands button:last-child { width: 82px; height: 82px; background-color: #8d3a26; }
+.king-hands .strike { width: 82px; height: 82px; background-color: #8d3a26; }
 .king-hands .glyph { width: 32px; height: 32px; }
 button.king-prompt { pointer-events: auto; min-height: 40px; }
 .hud.touch.kingly .map-frame { display: none; }
-
-/* ---- A phone, either way up */
-@media (max-width: 760px), (max-height: 520px) {
-  .hud { --top: 58px; --nav: 58px; }
-  .hud .card { font-size: 13px; }
-
-  .left { top: 6px; left: 6px; width: calc(100vw - 186px); max-width: 230px; max-height: calc(100dvh - 190px); }
-  .profile { grid-template-columns: 1fr; height: 48px; padding: 5px 28px 4px 10px; }
-  .profile .portrait, .profile p.muted { display: none; }
-  .profile h1 { font-size: 14px; padding-right: 48px; }
-  .profile .facts { margin-top: 1px; font-size: 12.5px; }
-  .profile .mood { top: 4px; right: 6px; }
-  .profile > .fold { position: absolute; top: auto; right: 8px; bottom: 1px; width: 30px; height: 20px; place-items: center; }
-  .left .list:last-child { display: block; }
-  .left .lesson { max-height: 32dvh; padding: 7px 11px 9px; }
-  .lesson p { margin: 2px 0 7px; font-size: 12.5px; line-height: 1.35; }
-
-  .right { top: 6px; right: 6px; width: 168px; }
-  .clock { height: 48px; padding: 5px 8px; gap: 7px; }
-  .clock img { display: none; }
-  .clock b { font-size: 13px; }
-  .clock small { display: block; font-size: 10.5px; white-space: normal; line-height: 1.15; }
-  .alert { min-width: 0; padding: 5px 10px 5px 6px; gap: 7px; font-size: 12px; }
-  .request { padding: 6px 9px 7px; }
-
-  .goods-strip { top: var(--top); left: 6px; right: 6px; width: auto; max-width: max-content; flex-wrap: nowrap; justify-content: flex-start; gap: 11px; padding: 4px 11px; overflow-x: auto; scrollbar-width: none; }
-  .stat { flex: none; }
-  .stat .icon { width: 20px; height: 20px; }
-  .stat small { display: none; }
-
-  .map-frame { left: 6px; bottom: calc(var(--nav) + 6px); }
-  .map { padding: 3px; }
-  .map .minimap { width: 104px !important; height: 104px !important; }
-  .map-tools { gap: 5px; padding: 5px 4px; }
-  .legend { position: absolute; left: 0; bottom: calc(100% + 6px); width: max-content; margin: 0; }
-
-  .bottom { width: 100vw; gap: 6px; }
-  .nav-bar { width: 100%; height: var(--nav); padding: 3px 2px; gap: 0; border-radius: 0; border-inline: 0; }
-  .nav-bar button { flex: 1 1 0; min-width: 0; padding: 5px 0 3px; gap: 1px; font-size: clamp(8.5px, 2.4vw, 10.5px); letter-spacing: -0.3px; align-content: center; }
-  .nav-bar .auto-button { margin-left: 0; box-shadow: none; }
-  .nav-bar .glyph { width: 22px; height: 22px; }
-
-  /* The buildings: groups, a row to push sideways, and below it why one cannot be built. */
-  .tray { width: calc(100vw - 12px); }
-  .groups { width: 100%; }
-  .groups button { flex: 1 1 0; min-width: 0; padding: 5px 1px 4px; font-size: 10px; line-height: 1.15; white-space: normal; align-content: start; }
-  .shelf { display: grid; gap: 6px; padding: 7px; border-radius: 0 0 12px 12px; }
-  .building { flex: 0 0 82px; }
-  .building > img { height: 46px; }
-  .shelf .chosen { display: block; padding: 5px 4px 0; border: 0; border-top: 1px solid rgb(176 133 63 / 0.35); }
-  .shelf .chosen h2 { font-size: 13px; }
-  .shelf .chosen p { max-height: 2.6em; overflow-y: auto; }
-  .shelf .chosen button { display: none; }
-  .hud:has(.tray) :is(.map-frame, .details-card, .touch-tools), .hud:has(.placing-bar) :is(.tray, .map-frame, .touch-tools) { display: none; }
-  .placing-bar { max-width: calc(100vw - 12px); }
-
-  .touch-tools { right: 6px; bottom: calc(var(--nav) + 6px); gap: 7px; padding: 6px 5px; }
-
-  .details-card { bottom: calc(var(--nav) + 6px); right: 6px; padding: 7px 12px 10px; }
-  .details-card > .picture { display: none; }
-  .actions button { min-height: 38px; }
-
-  .train-buttons { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 12px); }
-  .train { min-width: 66px; padding: 4px 4px 7px; }
-  .train > img { width: 32px; height: 32px; }
-
-  .hud > .window, .hud:has(> .window) > .window { inset: var(--top) 0 calc(var(--nav) + 6px); width: calc(100vw - 12px); min-height: 0; max-height: calc(100dvh - var(--top) - var(--nav) - 12px); padding: 10px 13px 14px; }
-  .hud:has(> .window) :is(.goods-strip, .map-frame) { display: none; }
-  .window .close { flex: none; width: 34px; height: 34px; }
-  .city-facts { grid-template-columns: repeat(2, auto); }
-  .messages li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
-  .messages time { grid-column: 1 / -1; }
-
-  .king-bar { padding: 5px 9px 6px; margin-bottom: 6px; }
-  .king-tools { gap: 4px; margin-top: 5px; }
-  .king-tools button { min-width: 48px; padding: 4px 5px 3px; font-size: 10.5px; }
-  .king-tools .glyph { width: 21px; height: 21px; }
-  .hud.kingly :is(.nav-bar, .left) { display: none; }
-  .hud.touch.kingly .king-prompt { bottom: 330px; font-size: 13.5px; }
-}
-
-/* Upright: the cards on the left and right begin below the goods, and what is chosen fills the width. */
-@media (max-width: 760px) and (orientation: portrait) {
-  .left > .profile, .right > .clock { margin-bottom: 34px; }
-  .details-card { left: 6px; width: auto; max-height: 32dvh; }
-  .hud:has(.details-card) .map-frame { display: none; }
-  .hud:has(.details-card) .touch-tools { right: 6px; bottom: calc(var(--nav) + 32dvh + 12px); }
-}
-
-/* On its side: little height, so the goods stand between the cards and everything is flatter. */
-@media (max-height: 520px) and (orientation: landscape) {
-  .hud { --top: 60px; --nav: 46px; }
-  .left { width: 200px; max-height: calc(100dvh - 180px); }
-  .left .lesson { max-height: none; }
-  .goods-strip { top: 6px; left: 212px; right: 180px; height: 34px; margin: 0 auto; }
-  .nav-bar { width: fit-content; border-radius: 12px 12px 0 0; }
-  .nav-bar button { min-width: 56px; }
-  .nav-bar .glyph { width: 18px; height: 18px; }
-  .map-frame { bottom: 6px; }
-  .details-card { width: 226px; max-height: calc(100dvh - 72px - var(--nav)); }
-  .hud:has(.details-card) .touch-tools { right: 240px; }
-  .tray { max-width: 640px; }
-  .groups button { display: flex; justify-content: center; align-items: center; gap: 4px; }
-  .groups button { white-space: nowrap; }
-  .groups .glyph { width: 15px; height: 15px; }
-  .building > img { height: 34px; }
-  .shelf .chosen { display: none; }
-  .placing-bar { display: flex; align-items: center; gap: 12px; padding: 6px 10px; }
-  .placing-bar p { margin: 0; }
-  .placing-bar .row { flex-wrap: nowrap; }
-  .stick, .king-hands { bottom: 16px; }
-  .king-bar { max-width: calc(100vw - 370px); }
-  .hud.touch.kingly .king-prompt { bottom: 128px; }
-}
+/* They would lie under the button to strike. They wait until he is back. */
+.hud.touch.kingly .request:not(.duty) { display: none; }

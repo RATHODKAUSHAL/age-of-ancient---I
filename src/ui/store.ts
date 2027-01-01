@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import type { Season } from '../sim/climate';
-import { type BuildingKind, type BuildMenuName, type KingWeapon, type PartnerName, type Resource, RESOURCES, START, type Stock } from '../sim/defs';
+import { type BuildingKind, type BuildMenuName, type Cost, type KingWeapon, type PartnerName, type Resource, RESOURCES, START, type Stock } from '../sim/defs';
 import { fingers, type Graphics, type Place, readSetting, savedGraphics, type Setting, writeSetting } from '../storage';
 import { TRACK_SETTING, type TrackName, TRACKS } from '../audio/Music';
 import { type Channel, savedVolume } from '../audio/Sound';
@@ -17,11 +17,15 @@ import type { PersonCard, PersonNote } from '../persons';
 import type { CourtNote, CourtPage, RulePage } from '../courtnotes';
 import type { Office, Quarter } from '../sim/courtdefs';
 import type { Gear } from '../sim/army';
+import type { ContestNote } from '../Contest';
+import type { GloryNote, GloryPage } from '../glorynotes';
+import type { Contest } from '../sim/games';
+import type { GlyphName } from './Glyph';
 
 export type MenuPage = 'story' | 'settings' | 'controls' | 'music' | 'indus' | 'developer';
 
 /** Pages of the city book, which lies open beside the game. */
-export type BookPage = 'court' | 'rule' | 'people' | 'families' | 'report' | 'cities' | 'lessons' | 'messages';
+export type BookPage = 'court' | 'rule' | 'people' | 'families' | 'report' | 'cities' | 'lessons' | 'messages' | 'glory' | 'seals';
 
 /** What the player may know of another city, or of their own (number 0). */
 export interface CityNote {
@@ -76,6 +80,16 @@ export interface Goal {
   /** How far it has come. */
   have: number;
   need: number;
+  reward: Cost;
+}
+
+/** Something to be glad about, shown for a few seconds. */
+export interface Feat {
+  id: number;
+  glyph: GlyphName;
+  title: string;
+  text: string;
+  reward?: Cost;
 }
 
 export interface KingNote {
@@ -97,6 +111,9 @@ export interface KingNote {
   prompt: { key: string; text: string } | null;
 }
 
+/** On a small screen these wait behind a button: the city, the map, the rest of the main bar, the weapons, or one piece of news. */
+export type Sheet = 'city' | 'map' | 'more' | 'weapons' | `news-${string}`;
+
 /** What the HUD shows. The game pushes a snapshot a few times a second; React never reads the world. */
 interface HudState {
   /** The player uses fingers rather than a mouse. It follows whatever was used last. */
@@ -106,6 +123,10 @@ interface HudState {
   place: Place;
   /** Which group of buildings is open. */
   category: BuildMenuName | null;
+  /** A screen as small as a phone, either way up. */
+  small: boolean;
+  /** What lies open over the map on a small screen: one thing at a time, or nothing. */
+  sheet: Sheet | null;
   /** The cards about the city are folded away. */
   folded: boolean;
   /** How far prices at the market have dropped. */
@@ -220,6 +241,15 @@ interface HudState {
   /** The list of other lands to ride to is open. */
   travelling: boolean;
   goals: Goal[];
+  goalsDone: number;
+  goalsAll: number;
+  feats: Feat[];
+  /** The festival games, while they are held: contests left, those the king took part in, and his best results. */
+  games: { seconds: number; left: number; played: Contest[]; best: Partial<Record<Contest, number>> } | null;
+  gamesOpen: boolean;
+  contest: ContestNote | null;
+  glory: GloryNote;
+  gloryPage: GloryPage | null;
   /** Own trade: what is under way, trips made with each partner, and why nothing can be sent there now. */
   fleet: {
     voyages: { id: number; partner: PartnerName; phase: Voyage['phase']; get: Resource; seconds: number }[];
@@ -245,8 +275,7 @@ export const preferences = () => ({
   graphics: savedGraphics(),
 });
 
-/** A phone has no room for the cards about the city until they are asked for. */
-const smallScreen = () => typeof matchMedia === 'function' && matchMedia('(max-width: 760px), (max-height: 520px)').matches;
+const phone = typeof matchMedia === 'function' ? matchMedia('(max-width: 760px), (max-height: 520px)') : null;
 
 export const useHud = create<HudState>(() => ({
   ...preferences(),
@@ -254,7 +283,9 @@ export const useHud = create<HudState>(() => ({
   boxing: false,
   place: 'valley',
   category: null,
-  folded: smallScreen(),
+  small: phone?.matches ?? false,
+  sheet: null,
+  folded: false,
   glut: { ...START },
   hour: 0.3,
   season: 'autumn',
@@ -332,12 +363,27 @@ export const useHud = create<HudState>(() => ({
   king: { on: false, gripped: false, hp: 1, most: 1, weapon: 'sword', mounted: false, hurt: 0, rally: false, followers: 0, soldiers: 0, foes: 0, beasts: 0, prompt: null },
   travelling: false,
   goals: [],
+  goalsDone: 0,
+  goalsAll: 0,
+  feats: [],
+  games: null,
+  gamesOpen: false,
+  contest: null,
+  glory: { title: null, waits: null, news: null, hidden: false, words: null },
+  gloryPage: null,
   fleet: { voyages: [], trust: {} as Record<PartnerName, number>, problems: {} as Record<PartnerName, string | null> },
   partnersOpen: false,
   partner: 'river',
   caravan: null,
   saving: 'on',
 }));
+
+// Turning the phone or changing the window chooses the other interface at once.
+phone?.addEventListener('change', (e) => useHud.setState({ small: e.matches, sheet: null }));
+
+/** Opens one of the sheets of a small screen in place of any other, or closes it. */
+export const toggleSheet = (sheet: Sheet) => useHud.setState((s) => ({ sheet: s.sheet === sheet ? null : sheet }));
+
 
 /** Reads a few fields, and redraws only when one of them changes. */
 export function useHudFields<K extends keyof HudState>(...keys: K[]): Pick<HudState, K> {

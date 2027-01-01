@@ -84,13 +84,31 @@ export const groundGrain = () => paint(256, 256, (c) => {
   });
 });
 
-export const bark = () => paint(64, 128, (c) => {
-  fill(c, '#7a5a3d');
-  scatter(c, 130, 51, (x, y, a, b) => {
-    c.fillStyle = a > 0.5 ? `rgb(44 28 16 / ${0.3 + b * 0.4})` : `rgb(176 140 102 / ${0.2 + b * 0.35})`;
-    c.fillRect(x, y, 1 + b * 2.5, 12 + a * 26);
+export const bark = () => shared('bark', () => paint(128, 256, (c) => {
+  fill(c, '#7d6148');
+  scatter(c, 90, 50, (x, y, a, b) => {
+    c.fillStyle = `hsl(${24 + a * 14} ${14 + b * 16}% ${26 + b * 34}% / 0.4)`;
+    dot(c, x, y, 3 + a * 8, 10 + b * 26);
   });
-});
+  // Plates of old bark: a dark crack, and a bright edge beside it where the light falls.
+  scatter(c, 120, 51, (x, y, a, b) => {
+    const high = 16 + a * 46;
+    const wide = 1.2 + b * 3;
+    const bend = (b - 0.5) * 9;
+    for (const [dx, color] of [[wide * 0.9, `rgb(206 174 136 / ${0.25 + a * 0.35})`], [0, `rgb(30 18 10 / ${0.45 + b * 0.4})`]] as const) {
+      c.fillStyle = color;
+      c.beginPath();
+      c.moveTo(x + dx, y);
+      c.quadraticCurveTo(x + dx + bend + wide, y + high / 2, x + dx + bend * 0.3, y + high);
+      c.quadraticCurveTo(x + dx + bend - wide, y + high / 2, x + dx, y);
+      c.fill();
+    }
+  });
+  scatter(c, 150, 53, (x, y, a, b) => {
+    c.fillStyle = a > 0.5 ? `rgb(38 24 14 / ${0.2 + b * 0.35})` : `rgb(196 166 130 / ${0.15 + b * 0.3})`;
+    c.fillRect(x, y, 2 + b * 7, 1 + a * 1.6);
+  });
+}));
 
 /** Left half: bark. Right half: a cut trunk with its rings and the cracks of drying. */
 export const cutWood = () => paint(256, 256, (c) => {

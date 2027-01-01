@@ -3,7 +3,7 @@ import type { Game } from '../../Game';
 import { OVERLAYS, type OverlayName } from '../../render/Overlay';
 import { Glyph, type GlyphName } from '../Glyph';
 import { Minimap } from '../Minimap';
-import { useHudFields } from '../store';
+import { toggleSheet, useHud, useHudFields } from '../store';
 
 const SIGNS: Record<OverlayName, GlyphName> = { water: 'drop', happiness: 'face', streets: 'road', flood: 'waves' };
 
@@ -12,6 +12,15 @@ export function MapFrame({ game }: { game: Game }) {
   const { overlay, wholeMap } = useHudFields('overlay', 'wholeMap');
   const [choosing, setChoosing] = useState(false);
   const shown = overlay && OVERLAYS[overlay];
+  const small = useHud((s) => s.small);
+  const open = useHud((s) => s.sheet === 'map');
+  if (small && !open) {
+    return (
+      <div className="map-frame">
+        <div className="card map-tools"><button className="round" aria-label="Small map" aria-pressed={!!overlay || wholeMap} onClick={() => toggleSheet('map')}><Glyph name="land" /></button></div>
+      </div>
+    );
+  }
   return (
     <div className="map-frame">
       <div className="card map"><Minimap game={game} /></div>
@@ -19,6 +28,7 @@ export function MapFrame({ game }: { game: Game }) {
         <button className="round" aria-pressed={choosing || !!overlay} aria-expanded={choosing} aria-label="Layers" title="Show on the ground (V)" onClick={() => setChoosing(!choosing)}><Glyph name="layers" /></button>
         <button className="round" aria-label="Back to the village" title="Back to the village (H)" onClick={() => game.goHome()}><Glyph name="pin" /></button>
         <button className="round" aria-pressed={wholeMap} aria-label="All land" title="Show all known land (Z)" onClick={() => game.setWholeMap(!wholeMap)}><Glyph name="expand" /></button>
+        {small && <button className="round" aria-label="Close the map" onClick={() => toggleSheet('map')}><Glyph name="chevron" /></button>}
       </div>
       {(choosing || shown) && (
         <aside className="card legend" aria-label="Layers">

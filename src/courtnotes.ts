@@ -14,6 +14,8 @@ export interface MatterNote {
   title: string;
   text: string;
   seconds: number;
+  /** An earlier decision comes back. */
+  later: boolean;
   choices: { text: string; hint: string; cost: Cost | null; blocked: string | null }[];
 }
 export interface DutyNote {
@@ -49,7 +51,7 @@ export function courtNote(world: World): CourtNote {
   const story = matter && EVENTS[matter.kind];
   return {
     matter: matter && story && {
-      id: matter.id, title: story.title, text: story.text(matter.args), seconds: left(world, matter.until),
+      id: matter.id, title: story.title, text: story.text(matter.args), seconds: left(world, matter.until), later: !!story.later,
       choices: story.choices.map((c) => ({ text: c.text, hint: c.hint, cost: (typeof c.cost === 'function' ? c.cost(world, matter.args) : c.cost) ?? null, blocked: c.blocked?.(world, matter.args) ?? null })),
     },
     duty: duty && { id: duty.id, kind: duty.kind, text: duty.text, seconds: left(world, duty.heir ?? duty.until), sent: duty.heir !== undefined, heirMayGo: court.heirMayGo },

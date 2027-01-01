@@ -21,7 +21,6 @@ export function shortOf(stock: Stock, cost: Cost): Resource[] {
 
 /** Everything in nature comes in three sizes, and the size decides how much it holds. */
 export type Size = 0 | 1 | 2;
-export const SIZE_NAMES = ['Small', 'Medium', 'Big'] as const;
 export type NodeKind = 'tree' | 'bush' | 'stone' | 'clay' | 'copper' | 'gold';
 export const NODES: Record<NodeKind, {
   name: string;
@@ -72,7 +71,9 @@ export const NEW_FISH_EVERY = 20;
 export type BuildingKind = 'center' | 'bridge' | 'woodWall' | 'woodTower' | 'storehouse' | 'house' | 'farm' | 'garden' | 'brickyard' | 'kiln' | 'tradingYard' | 'well' | 'granary' | 'greatBath'
   | 'guardhouse' | 'tower' | 'wall' | 'gate' | 'market' | 'cattleShed' | 'temple' | 'windmill'
   | 'cottonField' | 'weaver' | 'beadMaker' | 'shellCutter' | 'coppersmith' | 'sealCutter' | 'road' | 'drain' | 'canal' | 'dock' | 'reservoir' | 'healer' | 'burialGround'
-  | 'dryingYard' | 'dairy' | 'palace' | 'camp' | 'drillYard' | 'armoury';
+  | 'dryingYard' | 'dairy' | 'palace' | 'camp' | 'drillYard' | 'armoury' | 'greatGranary' | 'pillaredHall' | 'greatDock';
+/** Great works, which are built in stages. */
+export type GreatKind = 'greatGranary' | 'pillaredHall' | 'greatDock';
 export interface BuildingDef {
   name: string;
   w: number;
@@ -87,6 +88,18 @@ export interface BuildingDef {
   strength?: number;
   about: string;
 }
+/** Each stage is paid for when it begins. */
+export const GREAT: Record<GreatKind, { stages: { name: string; cost: Cost }[]; power: string }> = {
+  greatGranary: { power: 'Meals take 15% less food, and nothing in store ever spoils.', stages: [
+    { name: 'The platform', cost: { bricks: 90, stone: 30 } }, { name: 'Walls and air shafts', cost: { bricks: 80, wood: 80 } }, { name: 'The roof and the loading bays', cost: { wood: 90, copper: 15, gold: 10 } },
+  ] },
+  pillaredHall: { power: 'People learn half as fast again, and one more law can hold.', stages: [
+    { name: 'The platform', cost: { bricks: 80, stone: 40 } }, { name: 'Twenty pillars', cost: { wood: 120, bricks: 60 } }, { name: 'The roof and the colours', cost: { wood: 60, cloth: 12, gold: 15 } },
+  ] },
+  greatDock: { power: 'Ships come home a quarter sooner, and partners across the water pay a quarter more.', stages: [
+    { name: 'The basin', cost: { wood: 60, stone: 50 } }, { name: 'Walls of baked brick', cost: { bricks: 160, clay: 40 } }, { name: 'The wharf and the warehouse', cost: { wood: 90, copper: 15, gold: 15 } },
+  ] },
+};
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   center: { name: 'Main building', w: 5, d: 4, cost: { wood: 120, stone: 60 }, work: 70, strength: 900, stores: RESOURCES, floodproof: true, about: 'The heart of the village. New villagers come from here, and goods are stored here.' },
   bridge: { name: 'Bridge', w: 8, d: 2, cost: { wood: 40 }, work: 24, floodproof: true, about: 'Crosses the river, so everyone can reach the other side.' },
@@ -114,7 +127,10 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   healer: { name: 'Healer\'s house', w: 3, d: 2, cost: { wood: 35, stone: 10 }, work: 18, about: 'Up to 2 healers go to whoever is ill and cure them with herbs. Clean water and drains keep people healthy in the first place.' },
   burialGround: { name: 'Burial ground', w: 5, d: 4, cost: { wood: 10, stone: 15 }, work: 16, floodproof: true, about: 'The dead rest here with their pots, as at Harappa. With a place to say farewell, people grieve much less.' },
   granary: { name: 'Granary', w: 6, d: 5, cost: { bricks: 50, wood: 40 }, work: 50, stores: ['food'], floodproof: true, about: 'Baked brick, safe from floods. Takes in food. Your people eat a quarter less.' },
-  greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, stone: 40, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'Baked brick, safe from floods. The pride of the city.' },
+  greatBath: { name: 'Great Bath', w: 7, d: 6, cost: { bricks: 150, wood: 80, stone: 40, copper: 60 }, work: 150, floodproof: true, strength: 700, about: 'The pride of the city. Clean water for all: people fall ill half as often. Needed to win.' },
+  greatGranary: { name: 'Great Granary', w: 8, d: 6, cost: GREAT.greatGranary.stages[0].cost, work: 170, stores: ['food'], floodproof: true, strength: 800, about: `A great work in 3 stages, like the vast hall beside the Great Bath of Mohenjo-daro. ${GREAT.greatGranary.power}` },
+  pillaredHall: { name: 'Pillared Hall', w: 8, d: 6, cost: GREAT.pillaredHall.stages[0].cost, work: 170, floodproof: true, strength: 800, about: `A great work in 3 stages, after the hall with twenty pillars in Mohenjo-daro. ${GREAT.pillaredHall.power}` },
+  greatDock: { name: 'Great Dock', w: 10, d: 6, cost: GREAT.greatDock.stages[0].cost, work: 180, floodproof: true, strength: 800, about: `A great work in 3 stages, like the basin of Lothal. Must lie close to the river. ${GREAT.greatDock.power}` },
   palace: { name: 'Palace', w: 9, d: 7, cost: { bricks: 90, wood: 80, stone: 40 }, work: 110, floodproof: true, strength: 1000, about: 'The house of the king and his family, on a high platform. Officers serve here. It grows room by room.' },
   market: { name: 'Market house', w: 4, d: 3, cost: { bricks: 20, wood: 40 }, work: 26, about: 'Sell your goods for gold, food or anything else, at any time. Villagers sent here keep selling for you.' },
   cattleShed: { name: 'Cattle shed', w: 4, d: 4, cost: { wood: 45, stone: 10 }, work: 22, about: 'Humped cattle live here. Up to 4 herders milk them, and the herd grows. One animal can be taken for meat.' },
@@ -137,7 +153,7 @@ export const BUILD_MENUS = {
   trade: ['market', 'tradingYard', 'dock'],
   ways: ['road', 'drain', 'canal', 'reservoir', 'bridge'],
   defence: ['guardhouse', 'camp', 'drillYard', 'armoury', 'woodWall', 'wall', 'woodTower', 'tower', 'gate'],
-  city: ['palace', 'temple', 'greatBath'],
+  city: ['palace', 'temple', 'greatGranary', 'pillaredHall', 'greatDock', 'greatBath'],
 } satisfies Record<string, BuildingKind[]>;
 export type BuildMenuName = keyof typeof BUILD_MENUS;
 
@@ -268,7 +284,7 @@ export const BOATS: Record<BoatKind, { name: string; cost: Cost; time: number; p
   ship: { name: 'Trade ship', cost: { wood: 110 }, time: 24, pace: 1.5, most: 2 },
 };
 /** `fish` for one trip of a fishing boat, which casts its net for `cast` seconds. A ship and a cart hold goods worth so much gold. */
-export const VOYAGE = { fish: 18, cast: 14, ship: 30, cart: 15, trust: 0.05, trustMost: 0.5 };
+export const VOYAGE = { fish: 18, cast: 14, ship: 30, cart: 15, trust: 0.05, trustMost: 0.5, bold: 1.4, hurry: 0.75 };
 
 export type PartnerName = 'river' | 'khetri' | 'timber' | 'coast' | 'magan' | 'dilmun' | 'gulf';
 /** Places the village can send its own goods to. The names are those of ROUTES in story/sites.ts, `asks` is the same place in REQUESTERS. */

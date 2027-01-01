@@ -98,7 +98,7 @@ export class Progress {
     const { state, world } = this;
     if (state.study) {
       const { name } = state.study;
-      state.study.progress += (world.court.has('lipikara') ? 1.33 : 1) / (TECHS[name].time * TICKS_PER_SECOND);
+      state.study.progress += ((world.court.has('lipikara') ? 1.33 : 1) * (world.has('pillaredHall') ? 1.5 : 1)) / (TECHS[name].time * TICKS_PER_SECOND);
       if (state.study.progress >= 1) {
         state.known.push(name);
         state.study = null;

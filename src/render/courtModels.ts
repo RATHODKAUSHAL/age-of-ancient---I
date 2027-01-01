@@ -8,14 +8,14 @@ const RED = '#9c3a26';
 const GOLD = '#e0b04a';
 
 /** A red pillar with a golden head and foot. */
-function pillar(b: Builder, x: number, y: number, z: number, h: number, r = 0.075) {
+export function pillar(b: Builder, x: number, y: number, z: number, h: number, r = 0.075) {
   b.color('#a5402a', new THREE.CylinderGeometry(r, r * 1.2, h - 0.16, 12).translate(x, y + h / 2, z));
   b.color('#e3b04a', new THREE.CylinderGeometry(r * 1.65, r, 0.1, 12).translate(x, y + h - 0.05, z));
   b.color('#e3b04a', new THREE.CylinderGeometry(r * 1.45, r * 1.65, 0.08, 12).translate(x, y + 0.04, z));
 }
 
 /** A hall with a flat roof, bands of colour and a row of rounded battlements. */
-function hall(b: Builder, wall: 'plaster' | 'mudbrick' | 'brick', w: number, h: number, d: number, x: number, y: number, z: number) {
+export function hall(b: Builder, wall: 'plaster' | 'mudbrick' | 'brick', w: number, h: number, d: number, x: number, y: number, z: number) {
   b.box(wall, w, h, d, x, y, z);
   b.colorBox(RED, w + 0.015, 0.09, d + 0.015, x, y + 0.08, z);
   b.colorBox(GOLD, w + 0.012, 0.045, d + 0.012, x, y + h - 0.24, z);

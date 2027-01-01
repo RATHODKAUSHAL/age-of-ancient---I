@@ -228,7 +228,7 @@ export class Governor {
   private construct(all: Building[], center: Building): void {
     const { world } = this;
     const { progress } = world;
-    const open = all.filter((b) => (b.progress < 1 || b.hp < 100) && !b.fire && this.moves(b));
+    const open = all.filter((b) => (b.progress < 1 || b.hp < 100) && !b.waits && !b.fire && this.moves(b));
     if (open.length) {
       const builders = world.units.filter((u) => u.task.type === 'build').length;
       const free = this.people.filter((u) => u.task.type !== 'build' && !u.carry);

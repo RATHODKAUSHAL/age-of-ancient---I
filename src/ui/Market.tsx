@@ -25,7 +25,7 @@ export function Stepper({ value, step, max, label, onChange }: { value: number; 
 /** Buying and selling. The village goes on working while it is open. */
 export function Market({ game, info }: { game: Game; info: BuildingInfo }) {
   // `glut` is read so that the prices are drawn again when they change.
-  const { stock, glut } = useHudFields('stock', 'glut');
+  const { stock, glut, glory } = useHudFields('stock', 'glut', 'glory');
   const [tab, setTab] = useState(0);
   const [give, setGive] = useState<Resource>('pottery');
   const [wanted, setWanted] = useState<Resource>('gold');
@@ -71,6 +71,7 @@ export function Market({ game, info }: { game: Game; info: BuildingInfo }) {
             ))}
           </div>
           <p className="sum">You get <b><img src={iconUrl(get)} alt="" />{gain}</b> {RESOURCE_NAMES[get]}</p>
+          {glory.news && <p className="news-note">{glory.news.text}: {Math.round(Math.abs(glory.news.by - 1) * 100)}% {glory.news.by > 1 ? 'more' : 'less'} for {glory.news.seconds} s. <button className="small" onClick={() => setGive(glory.news!.good)}>{RESOURCE_NAMES[glory.news.good]}</button></p>}
           {glut[give] > 0.15 && <p className="note">The buyers have plenty of this, so the price is {Math.round(glut[give] * 100)}% lower for a while.</p>}
           <button className="main" disabled={!gain} onClick={() => game.sell(give, get, amount)}>{give === 'gold' ? 'Buy now' : 'Sell now'}</button>
           <div className="auto">

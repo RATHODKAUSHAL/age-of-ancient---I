@@ -8,15 +8,16 @@ import { LESSONS } from '../../tutorial';
 import { useNextAge } from '../Ages';
 import { Glyph, type GlyphName } from '../Glyph';
 import { moodIconUrl, skyIconUrl } from '../icons';
-import { Icon } from '../Price';
-import { useHud, useHudFields } from '../store';
+import { Icon, Price } from '../Price';
+import { toggleSheet, useHud, useHudFields } from '../store';
 
-/** Hides the cards below the name of the village. */
-const useFolded = () => useHud((s) => s.folded);
+/** Hides the cards below the name of the village. On a small screen they are a sheet that is asked for. */
+const useFolded = () => useHud((s) => (s.small ? s.sheet !== 'city' : s.folded));
 
 /** The name of the village, its people and their mood. */
 export function Profile({ game }: { game: Game }) {
   const { place, people, housing, guards, happiness, age } = useHudFields('place', 'people', 'housing', 'guards', 'happiness', 'age');
+  const title = useHud((s) => s.glory.title);
   const folded = useFolded();
   const face = happiness >= 70 ? 'happy' : happiness >= 40 ? 'calm' : 'worried';
   return (
@@ -24,14 +25,14 @@ export function Profile({ game }: { game: Game }) {
       <img className="portrait" src={game.thumbnails.center} alt="" />
       <div>
         <h1>{place === 'valley' ? 'Valley village' : SITES[place].name}</h1>
-        <p className="muted">{AGES[age].name}, Indus Valley</p>
+        <p className="muted">{AGES[age].name}{title ? ` of King ${game.world.court.king?.name ?? ''} ${title}` : ', Indus Valley'}</p>
         <p className="facts">
           <span className={people >= housing ? 'short' : ''} title="People and homes"><Glyph name="hut" />{people} / {housing}</span>
           {guards > 0 && <button className="plain" title="Choose all soldiers (G)" onClick={() => game.selectGuards()}><Glyph name="shield" />{guards}</button>}
         </p>
       </div>
       <button className="plain mood" title="Happiness. Happy people work faster." onClick={() => game.openBook('people')}><img src={moodIconUrl(face)} alt="Happiness" />{happiness}%</button>
-      <Fold folded={folded} label="Overview and goals" onClick={() => useHud.setState({ folded: !folded })} />
+      <Fold folded={folded} label="Overview and goals" onClick={() => (useHud.getState().small ? toggleSheet('city') : useHud.setState({ folded: !folded }))} />
     </header>
   );
 }
@@ -62,6 +63,8 @@ const WORDS = { good: 'Good', fair: 'Fair', low: 'Low' };
 export function Overview({ game }: { game: Game }) {
   const { stock, rates, hungry, needs, happiness, people, housing, guards, idle, ill } = useHudFields('stock', 'rates', 'hungry', 'needs', 'happiness', 'people', 'housing', 'guards', 'idle', 'ill');
   const next = useNextAge();
+  const small = useHud((s) => s.small);
+  const date = useHud((s) => dateOf(s.seconds, s.hour, s.dayAndNight));
   if (useFolded()) return null;
   const foods = RESOURCES.filter(isFood);
   const eaten = foods.reduce((sum, r) => sum + rates[r].out, 0);
@@ -74,6 +77,7 @@ export function Overview({ game }: { game: Game }) {
   const homes = Math.round((people / Math.max(1, housing)) * 100);
   return (
     <Card title="City overview" glyph="chart">
+      {small && <Line glyph="sun" name="Date">{date}</Line>}
       <p className="line"><Glyph name="face" /><span>Happiness</span><span className="bar"><i className={happiness < 40 ? 'low' : ''} style={{ width: `${happiness}%` }} /></span><b>{happiness}%</b></p>
       <Line glyph="grain" name="Food supply" tone={food} title="How long the food in store lasts if nothing comes in">{hungry ? 'Hungry' : WORDS[food]}{Number.isFinite(lasts) && !hungry && <small> ({lasts < 1 ? '<1' : lasts > 99 ? '99+' : Math.floor(lasts)}m)</small>}</Line>
       <Line glyph="drop" name="Water supply" tone={water} title="Homes with water nearby">{WORDS[water]}</Line>
@@ -94,25 +98,37 @@ export function Guide({ game }: { game: Game }) {
   const step = useHud((s) => s.lesson);
   const folded = useFolded();
   const fingers = useHud((s) => s.touch);
+  const small = useHud((s) => s.small);
+  // On a small screen a lesson that was read can make room; the next one opens again.
+  const [read, setRead] = useState<number | null>(null);
   if (step === null) return folded ? null : <Goals />;
   const { title, text, touch, done } = LESSONS[step];
   return (
     <aside className="card lesson" aria-live="polite">
       <small className="muted">Lesson {step + 1} of {LESSONS.length}</small>
+      {small && <Fold folded={read === step} label={title} onClick={() => setRead(read === step ? null : step)} />}
       <h2>{title}</h2>
-      <p>{(fingers && touch) || text}</p>
-      <button className="small" onClick={() => game.stopTutorial()}>{done ? 'Skip tutorial' : 'Start playing'}</button>
+      {(!small || read !== step) && (
+        <>
+          <p>{(fingers && touch) || text}</p>
+          <button className="small" onClick={() => game.stopTutorial()}>{done ? 'Skip tutorial' : 'Start playing'}</button>
+        </>
+      )}
     </aside>
   );
 }
 
 function Goals() {
-  const goals = useHud((s) => s.goals);
-  const open = goals.filter((g) => !g.done);
+  const { goals, goalsDone, goalsAll } = useHudFields('goals', 'goalsDone', 'goalsAll');
   return (
-    <Card title={open.length || !goals.length ? 'Active goals' : 'All goals reached'} glyph="trophy">
-      {open.slice(0, 3).map((g) => <p key={g.text} className="line"><i className="dot" /><span>{g.text}</span>{g.need > 1 && <b>{g.have} / {g.need}</b>}</p>)}
-      <p className="line muted"><Glyph name="check" /><span>Reached</span><b>{goals.length - open.length} / {goals.length}</b></p>
+    <Card title="Goals" glyph="trophy">
+      {goals.map((g) => (
+        <div key={g.text} className="goal-line">
+          <p className="line"><i className="dot" /><span>{g.text}</span>{g.need > 1 && <b>{g.have} / {g.need}</b>}</p>
+          <Price cost={g.reward} short="" />
+        </div>
+      ))}
+      <p className="line muted"><Glyph name="check" /><span>Reached</span><b>{goalsDone} / {goalsAll}</b></p>
     </Card>
   );
 }
@@ -120,10 +136,12 @@ function Goals() {
 /** What every village needs is always shown, other goods only when there are some. */
 const BASIC: readonly Resource[] = ['food', 'wood', 'stone', 'clay', 'bricks', 'gold'];
 const amount = new Intl.NumberFormat('en');
+/** Short enough for a small screen, and never more than there is. */
+const brief = (n: number) => (n < 1000 ? `${n}` : n < 100_000 ? `${Math.floor(n / 100) / 10}k` : `${Math.floor(n / 1000)}k`);
 
 /** What lies in the stores, and how it changed in the last minute. */
 export function Goods() {
-  const { stock, rates, hungry } = useHudFields('stock', 'rates', 'hungry');
+  const { stock, rates, hungry, small } = useHudFields('stock', 'rates', 'hungry', 'small');
   return (
     <div className="card goods-strip" role="group" aria-label="Goods in store">
       {RESOURCES.filter((r) => stock[r] > 0 || BASIC.includes(r)).map((r) => {
@@ -131,13 +149,19 @@ export function Goods() {
         return (
           <span key={r} className={r === 'food' && hungry ? 'stat short' : 'stat'} title={`${RESOURCE_NAMES[r]}: ${change < 0 ? '−' : '+'}${Math.abs(change)} in the last minute`}>
             <Icon resource={r} />
-            <b>{amount.format(stock[r])}</b>
+            <b>{small ? brief(stock[r]) : amount.format(stock[r])}</b>
             <small className={change < 0 ? 'low' : change ? 'good' : ''}>{change < 0 ? '−' : '+'}{Math.abs(change)}</small>
           </span>
         );
       })}
     </div>
   );
+}
+
+/** The year and the day, such as "Year 2, Night 3". */
+function dateOf(seconds: number, hour: number, dayAndNight: boolean): string {
+  const night = dayAndNight && (hour < 0.24 || hour > 0.76);
+  return `Year ${Math.floor(seconds / YEAR) + 1}, ${night ? 'Night' : 'Day'} ${Math.floor(seconds / 120 + 0.3) + 1}`;
 }
 
 /** Season, day and the speed of the game. */
@@ -152,7 +176,7 @@ export function Clock({ game }: { game: Game }) {
       <img src={skyIconUrl(sign)} alt="" />
       <div>
         <b>{SEASON_NAMES[season]}{raining && season !== 'rains' ? ', rain' : ''}</b>
-        <small>Year {Math.floor(seconds / YEAR) + 1}, {night ? 'Night' : 'Day'} {Math.floor(seconds / 120 + 0.3) + 1}{showFps && `, ${fps} fps`}</small>
+        <small>{dateOf(seconds, hour, dayAndNight)}{showFps && `, ${fps} fps`}</small>
       </div>
       <button className="round" aria-pressed={!speed} aria-label={speed ? 'Pause' : 'Go on'} title={`${speed ? 'Pause' : 'Go on'} (Space)`} onClick={() => game.setSpeed(speed ? 0 : 1)}><Glyph name={speed ? 'pause' : 'play'} /></button>
       <button className="round" aria-pressed={speed > 1} aria-label={`Speed ${speed}, change to ${faster}`} title="Faster" onClick={() => game.setSpeed(faster)}><Glyph name="forward" />{speed > 1 && <em>{speed}×</em>}</button>

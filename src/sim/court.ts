@@ -86,6 +86,10 @@ export interface CourtState {
   matter: Matter | null;
   nextMatter: number | null;
   matters: number;
+  /** Stories that go on: what comes up, about whom, and when. */
+  threads: { kind: EventKind; args: AskArgs; at: number }[];
+  /** Stories that begin only once, and have begun. */
+  told: EventKind[];
   duty: Duty | null;
   nextDuty: number | null;
   duties: number;
@@ -111,7 +115,7 @@ export type CourtOrder =
 
 const newCourt = (): CourtState => ({
   royals: [], king: 0, reigns: 0, regent: null, lesson: 'justice', heir: null, offices: {}, unpaid: 0, rooms: [], works: null, tax: 'none', taken: { gold: 0, food: 0 }, change: 0,
-  laws: [], council: 0, party: null, feasted: null, feasts: 0, moods: [], boons: [], matter: null, nextMatter: null, matters: 0, duty: null, nextDuty: null, duties: 0, opened: [], quarters: [], chronicle: [],
+  laws: [], council: 0, party: null, feasted: null, feasts: 0, moods: [], boons: [], matter: null, nextMatter: null, matters: 0, threads: [], told: [], duty: null, nextDuty: null, duties: 0, opened: [], quarters: [], chronicle: [],
 });
 
 /** Royals have numbers of their own, far from those of the people. */
@@ -256,7 +260,7 @@ export class Court {
   }
 
   get lawRoom(): number {
-    return this.world.age + (this.room('lawCourt') ? 1 : 0);
+    return this.world.age + (this.room('lawCourt') ? 1 : 0) + (this.world.has('pillaredHall') ? 1 : 0);
   }
 
   price(cost: Cost): Cost {
@@ -850,7 +854,16 @@ export class Court {
     }
     if (world.units.length < MATTERS.from || world.progress.state.lost) return;
     state.nextMatter ??= world.tick + MATTERS.first * TICKS_PER_SECOND;
-    if (world.tick < state.nextMatter || world.raids.state.raiders.length || this.feasting) return;
+    if (world.raids.state.raiders.length || this.feasting) return;
+    const due = state.threads.find((t) => t.at <= world.tick);
+    if (due && world.tick >= state.nextMatter - (MATTERS.between - MATTERS.patience) * TICKS_PER_SECOND) {
+      state.threads = state.threads.filter((t) => t !== due);
+      // A little quiet after it, before something new comes up.
+      state.nextMatter = world.tick + MATTERS.between * TICKS_PER_SECOND;
+      this.ask(due.kind, undefined, due.args);
+      return;
+    }
+    if (world.tick < state.nextMatter) return;
     state.nextMatter = world.tick + MATTERS.between * TICKS_PER_SECOND;
     const luck = createRng(world.seed * 89 + state.matters * 13 + 5);
     const open = EVENT_LIST.filter((k) => k !== this.last && (EVENTS[k].when?.(world) ?? true));
@@ -863,12 +876,20 @@ export class Court {
 
   private last: EventKind | null = null;
 
-  /** Puts a matter before the king. */
-  ask(kind: EventKind, luck: () => number = createRng(this.world.seed * 97 + this.world.tick)): void {
+  /** What was decided has consequences: another part of the story comes up later. */
+  plan(kind: EventKind, args: AskArgs, seconds: number): void {
+    const { state, world } = this;
+    state.threads = state.threads.filter((t) => t.kind !== kind);
+    state.threads.push({ kind, args, at: world.tick + seconds * TICKS_PER_SECOND });
+  }
+
+  /** Puts a matter before the king. `args` belong to a story that goes on. */
+  ask(kind: EventKind, luck: () => number = createRng(this.world.seed * 97 + this.world.tick), args?: AskArgs): void {
     const { state, world } = this;
     this.last = kind;
     state.matters++;
-    state.matter = { id: world.takeId(), kind, args: EVENTS[kind].args?.(world, luck) ?? {}, until: world.tick + MATTERS.patience * TICKS_PER_SECOND };
+    if (ONCE.includes(kind)) state.told.push(kind);
+    state.matter = { id: world.takeId(), kind, args: args ?? EVENTS[kind].args?.(world, luck) ?? {}, until: world.tick + MATTERS.patience * TICKS_PER_SECOND };
   }
 
   private choose(id: number, choice: number): void {
@@ -984,6 +1005,8 @@ export class Court {
   }
 }
 
+/** Great stories begin only once in a village. */
+const ONCE: EventKind[] = ['foundling', 'brother'];
 const DEEDS: Record<DutyKind, { virtue: Virtue; mood: number; seconds: number; text: string }> = {
   inspect: { virtue: 'wealth', mood: 2, seconds: 90, text: 'The craftsmen were praised' },
   open: { virtue: 'justice', mood: 5, seconds: 150, text: 'A new building was opened' },
@@ -993,5 +1016,5 @@ const DEEDS: Record<DutyKind, { virtue: Virtue; mood: number; seconds: number; t
 };
 /** Workshops that a visit of the king spurs on, and that gain from a quarter of their own. */
 const WORKS: Partial<Record<BuildingKind, true>> = { kiln: true, brickyard: true, weaver: true, beadMaker: true, shellCutter: true, coppersmith: true, sealCutter: true };
-const GRAND: BuildingKind[] = ['temple', 'greatBath', 'granary', 'market', 'reservoir', 'dock', 'palace', 'tradingYard', 'windmill'];
+const GRAND: BuildingKind[] = ['greatGranary', 'pillaredHall', 'greatDock', 'temple', 'greatBath', 'granary', 'market', 'reservoir', 'dock', 'palace', 'tradingYard', 'windmill'];
 const ordinal = (n: number) => ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'][n - 1] ?? `${n}th`;

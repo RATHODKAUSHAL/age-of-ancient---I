@@ -3,6 +3,7 @@ import { BOATS, type BoatKind, type Cost, MARKET, PARTNERS, type PartnerName, RE
 import { tileAt, VALLEY_SIZE, VALLEY_START } from './map';
 import { findPath, type Point } from './pathfinding';
 import { createRng } from './rng';
+import { SEA_LIST } from './sea';
 import { type Building, distanceTo, REACH, TICKS_PER_SECOND, type Walker, type World } from './world';
 
 /** A fishing boat. It goes out whenever somebody works at its landing. */
@@ -32,6 +33,8 @@ export interface Voyage extends Walker {
   give: Cost;
   get: Cost;
   tries: number;
+  /** It took the short and dangerous way. `seen` once something has happened there. */
+  bold?: 'yes' | 'seen';
 }
 
 /** What is stored with a village. */
@@ -228,13 +231,17 @@ export class Fleet {
   quote(name: PartnerName, give: Resource, amount: number, get: Resource): number {
     const p = PARTNERS[name];
     if (!p.wants.includes(give) || !p.gives.includes(get) || !(amount > 0)) return 0;
-    const pays = p.pays + Math.min(VOYAGE.trustMost, this.trust(name) * VOYAGE.trust);
-    return Math.floor((amount * MARKET.worth[give] * pays * this.world.progress.rules.reward * this.world.rivals.market) / MARKET.worth[get] + 1e-9);
+    const pays = (p.pays + Math.min(VOYAGE.trustMost, this.trust(name) * VOYAGE.trust)) * (p.bySea && this.world.has('greatDock') ? 1.25 : 1);
+    return Math.floor((amount * MARKET.worth[give] * pays * this.world.progress.rules.reward * this.world.rivals.market * this.world.glory.price(give)) / (MARKET.worth[get] * this.world.glory.price(get)) + 1e-9);
   }
 
   /** Seconds beyond the map, there and back. */
   time(name: PartnerName): number {
-    return PARTNERS[name].time * (this.world.progress.knows(PARTNERS[name].bySea ? 'sails' : 'carts') ? 0.75 : 1);
+    return PARTNERS[name].time * (this.world.progress.knows(PARTNERS[name].bySea ? 'sails' : 'carts') ? 0.75 : 1) * (PARTNERS[name].bySea && this.world.has('greatDock') ? 0.75 : 1);
+  }
+
+  private span(v: Voyage): number {
+    return this.time(v.partner) * (v.bold ? VOYAGE.hurry : 1);
   }
 
   /** The landing with a free ship, or the yard whose cart is at home. */
@@ -253,10 +260,11 @@ export class Fleet {
     return this.base(p.bySea) ? null : p.bySea ? 'ship' : 'cart';
   }
 
-  send(name: PartnerName, give: Resource, amount: number, get: Resource): void {
+  /** The dangerous way is shorter, and whoever takes it is paid better. */
+  send(name: PartnerName, give: Resource, amount: number, get: Resource, bold = false): void {
     const { world } = this;
     if (!Object.hasOwn(PARTNERS, name) || this.problem(name) || !Number.isInteger(amount) || amount > this.room(name, give)) return;
-    const gain = this.quote(name, give, amount, get);
+    const gain = Math.floor(this.quote(name, give, amount, get) * (bold ? VOYAGE.bold : 1));
     const { bySea } = PARTNERS[name];
     const home = this.base(bySea)!;
     if (gain <= 0 || world.stock[give] < amount) return;
@@ -271,6 +279,7 @@ export class Fleet {
       pace: bySea ? BOATS.ship.pace : 1,
     };
     if (bySea) v.swims = true;
+    if (bold) v.bold = 'yes';
     world.follow(v, way.path);
     this.state.voyages.push(v);
   }
@@ -319,7 +328,7 @@ export class Fleet {
     v.prevZ = v.z;
     if (!v.far) return;
     const { tick } = this.world;
-    const total = this.time(v.partner) * TICKS_PER_SECOND;
+    const total = this.span(v) * TICKS_PER_SECOND;
     const left = v.until - tick;
     let go = (Math.min(left, Math.max(0, total - left)) / TICKS_PER_SECOND) * 2.6 * (v.pace ?? 1);
     let from = v.exit;
@@ -345,6 +354,12 @@ export class Fleet {
   private sail(v: Voyage): void {
     const { world } = this;
     if (v.phase === 'away') {
+      if (v.bold === 'yes' && world.tick >= v.until - 0.5 * this.span(v) * TICKS_PER_SECOND && !world.court.state.matter) {
+        v.bold = 'seen';
+        world.court.ask(SEA_LIST[Math.floor(createRng(world.seed * 41 + v.id)() * SEA_LIST.length)], undefined, { voyage: v.id, to: PARTNERS[v.partner].name });
+      }
+      // They wait for the word of the king.
+      if (world.court.state.matter?.args.voyage === v.id) v.until = Math.max(v.until, world.tick + TICKS_PER_SECOND);
       if (world.tick < v.until) {
         this.roam(v);
         return;
@@ -360,8 +375,8 @@ export class Fleet {
     if (v.phase === 'leaving') {
       if (Math.hypot(v.x - v.exit.x, v.z - v.exit.z) < 1.5 || ++v.tries > MAX_TRIES) {
         v.phase = 'away';
-        v.until = world.tick + Math.round(this.time(v.partner) * TICKS_PER_SECOND);
-        const far = this.wayOn(v, this.time(v.partner));
+        v.until = world.tick + Math.round(this.span(v) * TICKS_PER_SECOND);
+        const far = this.wayOn(v, this.span(v));
         if (far) v.far = far;
       } else world.follow(v, findPath(this.mapOf(v), v, v.exit));
       return;
@@ -370,6 +385,14 @@ export class Fleet {
     // Without a landing, or with no way through, the goods are carried the last part.
     if (!home || distanceTo(home, v.x, v.z) <= REACH + (v.swims ? 4 : 0) || ++v.tries > MAX_TRIES) this.unload(v);
     else this.headHome(v);
+  }
+
+  /** It never comes home. A new ship must be built. */
+  lose(v: Voyage): void {
+    const { world, state } = this;
+    state.voyages = state.voyages.filter((o) => o !== v);
+    const home = world.buildings.get(v.home);
+    if (v.swims && home?.ships) home.ships--;
   }
 
   private mapOf(v: Voyage) {

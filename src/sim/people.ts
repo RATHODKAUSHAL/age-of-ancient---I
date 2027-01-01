@@ -451,7 +451,7 @@ export class People {
   private sicken(): void {
     const { world, state } = this;
     const { units, tick } = world;
-    const sickness = world.progress.rules.sickness * (world.court.law('cleanStreets') ? 0.5 : 1);
+    const sickness = world.progress.rules.sickness * (world.court.law('cleanStreets') ? 0.5 : 1) * (world.has('greatBath') ? 0.5 : 1);
     if (units.length < ILL.from) return;
     const town = units.length >= ILL.town;
     const wet = seasonAt(world.seconds) === 'rains' ? 1.6 : 1;

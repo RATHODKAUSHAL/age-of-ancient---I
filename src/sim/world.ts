@@ -20,6 +20,10 @@ import { newProgress, Progress, type ProgressState } from './progress';
 import { closedCopy, isOpen, Raids, type RaidState, strengthOf } from './raids';
 import { createRng } from './rng';
 import { droughtAt, growthAt, hourOf, rainAt, seasonAt } from './climate';
+import { type GoalState, Goals, newGoals } from './goals';
+import { Great } from './great';
+import { Glory, type GloryOrder, type GloryState, newGlory } from './glory';
+import { Games, type GamesOrder, type GamesState, newGames } from './games';
 import { Hazards, type HazardState, newHazards } from './hazards';
 import { King, type KingOrder, type KingState } from './king';
 import { LESSONS, type Mind, newMind, practised, reflect } from './mind';
@@ -84,6 +88,9 @@ export interface Building extends Rect {
   water?: number;
   /** Burial grounds only: how many rest there. */
   graves?: number;
+  /** Great works only: stages paid so far, and whether the next one waits for goods. */
+  paid?: number;
+  waits?: boolean;
   /** How fiercely it burns, from 0 to 1. Missing when it does not. */
   fire?: number;
 }
@@ -217,7 +224,7 @@ export type Command =
   | { type: 'slaughter'; id: number }
   | { type: 'answer'; id: number }
   | { type: 'boat'; id: number; kind: BoatKind }
-  | { type: 'send'; partner: PartnerName; give: Resource; amount: number; get: Resource }
+  | { type: 'send'; partner: PartnerName; give: Resource; amount: number; get: Resource; bold?: boolean }
   | { type: 'advance' }
   | { type: 'study'; name: TechName }
   | { type: 'attack'; unitIds: number[]; id: number }
@@ -231,6 +238,8 @@ export type Command =
   | { type: 'equip'; gear: Gear }
   | ({ type: 'court' } & CourtOrder)
   | ({ type: 'king' } & KingOrder)
+  | ({ type: 'games' } & GamesOrder)
+  | ({ type: 'glory' } & GloryOrder)
   | { type: 'raids'; on: boolean };
 
 export interface NodeChanges {
@@ -292,6 +301,9 @@ export interface WorldSave {
   court?: CourtState;
   army?: ArmyState;
   hazards?: HazardState;
+  goals?: GoalState;
+  games?: GamesState;
+  glory?: GloryState;
 }
 
 /** The whole game state. Knows nothing about Three.js, React or the DOM. */
@@ -313,6 +325,10 @@ export class World {
   readonly court = new Court(this);
   readonly army = new Army(this);
   readonly hazards = new Hazards(this);
+  readonly goals = new Goals(this);
+  readonly great = new Great(this);
+  readonly games = new Games(this);
+  readonly glory = new Glory(this);
   mind = newMind();
   readonly units: Unit[] = [];
   readonly buildings = new Map<number, Building>();
@@ -440,6 +456,9 @@ export class World {
       court: this.court.state,
       army: this.army.state,
       hazards: this.hazards.state,
+      goals: this.goals.state,
+      games: this.games.state,
+      glory: this.glory.state,
     });
   }
 
@@ -504,6 +523,9 @@ export class World {
     else this.court.start();
     this.army.state = { ...newArmy(), ...s.army };
     this.hazards.state = { ...newHazards(), ...s.hazards };
+    this.goals.state = { ...newGoals(), ...s.goals };
+    this.games.state = { ...newGames(), ...s.games };
+    this.glory.state = { ...newGlory(), ...s.glory };
   }
 
   /** A village from before main buildings gets one, on the free ground closest to its storehouse. */
@@ -732,6 +754,10 @@ export class World {
     this.people.step();
     this.progress.step();
     this.fog.step();
+    this.great.step();
+    this.goals.step();
+    this.games.step();
+    this.glory.step();
     if (this.tick % TICKS_PER_SECOND === 11) this.learn();
   }
 
@@ -784,6 +810,14 @@ export class World {
       this.court.order(command);
       return;
     }
+    if (command.type === 'glory') {
+      this.glory.order(command);
+      return;
+    }
+    if (command.type === 'games') {
+      this.games.order(command);
+      return;
+    }
     if (command.type === 'equip') {
       this.army.equip(command.gear);
       return;
@@ -810,7 +844,7 @@ export class World {
       return;
     }
     if (command.type === 'send') {
-      this.fleet.send(command.partner, command.give, command.amount, command.get);
+      this.fleet.send(command.partner, command.give, command.amount, command.get, command.bold);
       return;
     }
     if (command.type === 'boat') {
@@ -1285,6 +1319,7 @@ export class World {
     x = r.x;
     if (x < 0 || z < 0 || x + w > map.size || z + d > map.size) return 'Outside the map';
     if (!this.fog.knows(x + w / 2, z + d / 2)) return 'Nobody has seen this land yet';
+    if (this.glory.covers(x, z, w, d)) return 'An old ruin lies here. The king should look at it first';
     const owner = this.rivals.owner(x + w / 2, z + d / 2);
     if (owner) return `This land belongs to ${owner.name}`;
     let onWall = false;
@@ -1303,6 +1338,7 @@ export class World {
         if ((kind === 'farm' || kind === 'cottonField') && map.riverDist[i] > PLAIN_REACH && !map.moist![i]) return `Too dry here. Dig a canal from the river, or ${kind === 'farm' ? 'farm' : 'plant'} closer to it`;
       }
     }
+    if (kind === 'greatDock' && this.nearestRiver(r) > 4) return 'Too far from the river: the basin needs its water';
     if (kind === 'shellCutter' && this.nearestRiver(r) > PLAIN_REACH) return 'Too far from the water, where the shells are';
     return null;
   }
@@ -1663,7 +1699,7 @@ export class World {
   /** Unfinished work is refunded in full. The last main building stays, or the village could never recover. */
   private demolish(b: Building): void {
     if (b.progress < 1) {
-      this.receive(BUILDINGS[b.kind].cost);
+      this.receive(this.great.spent(b));
     } else if (this.isLastCenter(b)) {
       return;
     }
@@ -1736,8 +1772,8 @@ export class World {
     if (give === get || !(amount > 0)) return 0;
     const drop = this.dropFor(give, amount);
     // The price falls while the sale goes on, so the middle of the fall counts.
-    const price = MARKET.worth[give] * this.court.prices * (1 - (this.glut[give] + drop) / 2);
-    return Math.floor((amount * price * (1 - (this.progress.knows('weights') ? 0.05 : MARKET.fee))) / MARKET.worth[get] + 1e-9);
+    const price = MARKET.worth[give] * this.glory.price(give) * this.court.prices * (1 - (this.glut[give] + drop) / 2);
+    return Math.floor((amount * price * (1 - (this.progress.knows('weights') ? 0.05 : MARKET.fee))) / (MARKET.worth[get] * this.glory.price(get)) + 1e-9);
   }
 
   private dropFor(give: Resource, amount: number): number {
@@ -1864,7 +1900,7 @@ export class World {
 
   private runYear(): void {
     if (this.tick % (MEAL_EVERY * TICKS_PER_SECOND) === 0) {
-      const meal = Math.ceil((this.units.length + this.people.state.children.length / 2) * (this.has('granary') ? 0.75 : 1) * this.court.helpings);
+      const meal = Math.ceil((this.units.length + this.people.state.children.length / 2) * (this.has('granary') ? 0.75 : 1) * (this.has('greatGranary') ? 0.85 : 1) * this.court.helpings);
       const hungry = larder(this.stock) < meal;
       if (hungry && !this.hungry) this.mind.hunger++;
       if (hungry && !this.hungry) this.notify('Food has run out. Hungry villagers work at half pace.', 'bad');
@@ -2317,10 +2353,15 @@ export class World {
       b.hp = Math.min(100, b.hp + (100 / REPAIR_TIME) * effort);
       return;
     }
-    b.progress = Math.min(1, b.progress + effort / BUILDINGS[b.kind].work);
+    if (!this.great.goesOn(b)) {
+      this.rest(u);
+      return;
+    }
+    b.progress = Math.min(this.great.limit(b), b.progress + effort / BUILDINGS[b.kind].work);
     // Walls come by the dozen; announcing each piece would bury everything else.
     if (b.progress >= 1 && (b.kind === 'bridge' || isLow(b.kind))) this.solidify(b);
     if (b.progress >= 1 && !isLine(b.kind)) this.notify(`${BUILDINGS[b.kind].name} finished.`, 'good', b);
+    if (b.progress >= 1) this.great.celebrate(b);
   }
 
   private nextSite(u: Unit): void {
@@ -2328,7 +2369,7 @@ export class World {
     let bestDist = 16;
     for (const b of this.buildings.values()) {
       const d = distanceTo(b, u.x, u.z);
-      if (b.progress < 1 && d < bestDist) {
+      if (b.progress < 1 && !b.waits && d < bestDist) {
         best = b;
         bestDist = d;
       }

@@ -1,5 +1,6 @@
 import './hud.css';
 import './touch.css';
+import './phone.css';
 import type { Game } from '../../Game';
 import { AgesWindow, MomentPage } from '../Ages';
 import { Book } from '../Book';
@@ -15,28 +16,37 @@ import { Details, TrainBar } from './Details';
 import { MapFrame } from './MapFrame';
 import { KingBar, KingView, Travel } from './King';
 import { AutoNote, NavBar } from './NavBar';
+import { ContestView, Feats, GamesWindow } from './Games';
 import { KingPad, PlacingBar, TouchTools } from './Touch';
 import { Clock, Goods, Guide, Overview, Profile } from './Status';
+import { PhoneTop, useTidySheets } from './Phone';
 
 /** Everything that lies over the running game. */
 export function Hud({ game, onRestart, onLeave, onTravel }: { game: Game; onRestart: () => void; onLeave: () => void; onTravel: (to: Place) => void }) {
   const on = useHud((s) => s.king.on);
   const gripped = useHud((s) => s.king.gripped);
   const touch = useHud((s) => s.touch);
+  const small = useHud((s) => s.small);
+  const contest = useHud((s) => s.contest?.kind);
+  useTidySheets();
   return (
     // Keep keyboard focus on the game when buttons are clicked with the mouse. Pages with text and sliders behave as usual.
-    <div className={`hud${on ? ' kingly' : ''}${on && gripped ? ' gripped' : ''}${touch ? ' touch' : ''}`} onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
+    <div className={`hud${on ? ' kingly' : ''}${on && gripped ? ' gripped' : ''}${touch ? ' touch' : ''}${small ? ' phone' : ''}${contest ? ` contesting${{ race: ' racing', archery: ' aiming', wrestling: '' }[contest]}` : ''}`} onMouseDown={(e) => (e.target as Element).closest('.overlay') || e.preventDefault()}>
       <KingView game={game} />
-      <div className="left">
-        <Profile game={game} />
-        <Overview game={game} />
-        <Guide game={game} />
-      </div>
-      <Goods />
-      <div className="right">
-        <Clock game={game} />
-        <Alerts game={game} />
-      </div>
+      {small ? <PhoneTop game={game} /> : (
+        <>
+          <div className="left">
+            <Profile game={game} />
+            <Overview game={game} />
+            <Guide game={game} />
+          </div>
+          <Goods />
+          <div className="right">
+            <Clock game={game} />
+            <Alerts game={game} />
+          </div>
+        </>
+      )}
       <MapFrame game={game} />
       <Details game={game} />
       <div className="bottom">
@@ -48,6 +58,9 @@ export function Hud({ game, onRestart, onLeave, onTravel }: { game: Game; onRest
       </div>
       <TouchTools game={game} />
       <KingPad game={game} />
+      <ContestView game={game} />
+      <Feats />
+      <GamesWindow game={game} />
       <MarketWindow game={game} />
       <Travel game={game} onTravel={onTravel} />
       <Partners game={game} />

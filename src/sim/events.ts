@@ -1,54 +1,13 @@
-import type { Cost, Resource } from './defs';
+import type { Resource } from './defs';
 import { RESOURCE_NAMES } from './defs';
-import { ageOf, type Job, JOBS, LIFE, MEN, WOMEN } from './people';
-import type { Unit, World } from './world';
+import { type Job, JOBS, MEN, WOMEN } from './people';
+import { SAGAS, type SagaKind } from './sagas';
+import { SEA, type SeaKind } from './sea';
+import { grown, join, like, met, pick, room, single, soldiers, type Story } from './storykit';
 
-/** Names, numbers and words that fill in a story. They are saved with the matter, so it reads the same after loading. */
-export type AskArgs = Record<string, string | number>;
-export type EventKind = 'craftsman' | 'quarrel' | 'envoy' | 'demand' | 'thief' | 'offering' | 'marriage' | 'reward' | 'petition' | 'plot' | 'merchant' | 'refugees' | 'singers' | 'elephant';
+export type { AskArgs } from './storykit';
+export type EventKind = 'craftsman' | 'quarrel' | 'envoy' | 'demand' | 'thief' | 'offering' | 'marriage' | 'reward' | 'petition' | 'plot' | 'merchant' | 'refugees' | 'singers' | 'elephant' | SagaKind | SeaKind;
 
-interface Choice {
-  text: string;
-  /** What the player can expect. */
-  hint: string;
-  cost?: Cost | ((world: World, a: AskArgs) => Cost);
-  /** Why it cannot be chosen, if so. */
-  blocked?: (world: World, a: AskArgs) => string | null;
-  /** Does it, and says what came of it. */
-  does: (world: World, a: AskArgs) => string;
-}
-interface Story {
-  title: string;
-  text: (a: AskArgs) => string;
-  when?: (world: World) => boolean;
-  /** Compared to others. */
-  often?: (world: World) => number;
-  args?: (world: World, luck: () => number) => AskArgs;
-  choices: Choice[];
-  /** What happens when nobody answers. It costs nothing. */
-  mild: number;
-}
-
-const pick = <T,>(list: readonly T[], luck: () => number) => list[Math.floor(luck() * list.length)];
-const grown = (w: World) => w.units.filter((u) => u.kind === 'villager' && u.life && !u.life.ill);
-const met = (w: World) => w.rivals.cities.filter((c) => c.met);
-const city = (w: World, a: AskArgs) => w.rivals.cities.find((c) => c.id === a.city);
-const like = (w: World, a: AskArgs, by: number) => {
-  const c = city(w, a);
-  if (c) c.feel[0] = Math.max(-100, Math.min(100, c.feel[0] + by));
-};
-const soldiers = (w: World) => w.units.filter((u) => u.kind !== 'villager');
-/** Somebody comes to live here, if there is a door to come from. */
-function join(w: World, change?: (u: Unit) => void): Unit | null {
-  const seat = [...w.buildings.values()].find((b) => b.kind === 'center' && b.progress >= 1);
-  const spot = seat ? w.pickSpot({ x: seat.x + seat.w / 2, z: seat.z + seat.d }, seat, false) : -1;
-  if (spot < 0) return null;
-  const { x, z } = w.center(spot);
-  const u = w.addVillager(x, z);
-  change?.(u);
-  return u;
-}
-const room = (n: number) => (w: World) => (w.units.length + n <= w.housing ? null : 'No free home');
 const CRAFTS: Job[] = ['kiln', 'beadMaker', 'weaver', 'coppersmith', 'farm', 'build', 'heal', 'sealCutter'];
 
 export const EVENTS: Record<EventKind, Story> = {
@@ -62,13 +21,18 @@ export const EVENTS: Record<EventKind, Story> = {
     choices: [
       { text: 'Give a home', hint: 'One more villager, already a master', cost: { food: 15 }, blocked: room(1), does: (w, a) => {
         const u = join(w, (n) => (n.life!.skills[a.job as Job] = 1000));
+        if (u) w.court.plan('school', { master: u.life!.name, job: a.job, what: a.what }, 260);
         return u ? `${u.life!.name}, a master from ${a.from}, now lives here.` : 'The stranger could not find a way in.';
       } },
       { text: 'Buy the tools', hint: '6 copper for 20 grain', cost: { food: 20 }, does: (w) => {
         w.stock.copper += 6;
         return 'The stranger sold you good tools and went on.';
       } },
-      { text: 'Send away', hint: 'Nothing changes', does: () => 'The stranger went on to the next town.' },
+      { text: 'Send away', hint: 'Nothing changes', does: (w, a) => {
+        const [c] = met(w);
+        if (c) w.court.plan('regret', { city: c.id, name: c.name, what: a.what, job: a.job }, 240);
+        return 'The stranger went on to the next town.';
+      } },
     ],
     mild: 2,
   },
@@ -85,11 +49,13 @@ export const EVENTS: Record<EventKind, Story> = {
       { text: 'Share it', hint: 'People like a fair judge', does: (w, a) => {
         w.court.cheer('A fair judgement', 4, 120);
         w.court.grow('justice', 0.5);
+        w.court.plan('neighbours', { one: a.one, two: a.two }, 280);
         return `${a.one} and ${a.two} share the strip, and the stone stands in the middle.`;
       } },
-      { text: 'Take it for the crown', hint: '35 grain, but people grumble', does: (w) => {
+      { text: 'Take it for the crown', hint: '35 grain, but people grumble', does: (w, a) => {
         w.stock.food += 35;
         w.court.cheer('The king took a field', -5, 150);
+        w.court.plan('landless', { one: a.one, two: a.two }, 220);
         return 'The strip now belongs to the king, and nobody dares to complain aloud.';
       } },
       { text: 'Let them wrestle', hint: 'A good laugh, but no justice', does: (w, a) => {
@@ -172,6 +138,7 @@ export const EVENTS: Record<EventKind, Story> = {
       { text: 'Forgive, and give food', hint: 'People see a kind king', cost: { food: 15 }, does: (w, a) => {
         w.court.cheer('A kind king', 5, 150);
         w.court.grow('justice', 0.5);
+        w.court.plan('thanks', { who: a.who }, 230);
         return `${a.who} will not forget this day.`;
       } },
     ],
@@ -296,6 +263,7 @@ export const EVENTS: Record<EventKind, Story> = {
       { text: 'Ask about the sea', hint: 'The heir listens with big eyes', does: (w) => {
         const { heir } = w.court;
         if (heir) heir.virtues.wealth = Math.min(10, heir.virtues.wealth + 0.5);
+        w.court.plan('seaMap', {}, 200);
         return 'The captain told of Dilmun and Magan until the fire had burned down.';
       } },
     ],
@@ -309,6 +277,7 @@ export const EVENTS: Record<EventKind, Story> = {
         let n = 0;
         for (let i = 0; i < 3; i++) if (join(w)) n++;
         w.court.cheer('The city took in people in need', 3, 120);
+        w.court.plan('grateful', {}, 260);
         return `${n} people have found a new home here.`;
       } },
       { text: 'Give food for the way', hint: 'A kind word costs little', cost: { food: 15 }, does: (w) => {
@@ -317,6 +286,7 @@ export const EVENTS: Record<EventKind, Story> = {
       } },
       { text: 'Send them on', hint: 'People will talk', does: (w) => {
         w.court.cheer('People in need were sent away', -4, 120);
+        w.court.plan('illFame', {}, 200);
         return 'They walked on along the river without a word.';
       } },
     ],
@@ -328,6 +298,7 @@ export const EVENTS: Record<EventKind, Story> = {
     choices: [
       { text: 'Let them play, and feed them', hint: 'A happy evening for everyone', cost: { food: 20 }, does: (w) => {
         w.court.cheer('Singers in the town', 6, 150);
+        w.court.plan('song', {}, 220);
         return 'The drums could be heard on the other side of the river.';
       } },
       { text: 'There is work to do', hint: 'Nothing changes', does: () => 'The singers went on to the next village.' },
@@ -342,6 +313,7 @@ export const EVENTS: Record<EventKind, Story> = {
       { text: 'Lead it back to its herd', hint: 'Takes courage and some fruit', cost: { food: 20 }, does: (w) => {
         w.court.grow('valour', 0.5);
         w.court.cheer('The elephant went home', 4, 120);
+        w.court.plan('elephantBack', {}, 260);
         return 'The king walked before the elephant with a basket of fruit, all the way to the forest.';
       } },
       { text: 'Let it carry logs', hint: '40 wood', does: (w) => {
@@ -355,9 +327,8 @@ export const EVENTS: Record<EventKind, Story> = {
     ],
     mild: 1,
   },
+  ...SAGAS,
+  ...SEA,
 };
-export const EVENT_LIST = Object.keys(EVENTS) as EventKind[];
-
-function single(w: World) {
-  return w.court.state.royals.filter((r) => r.role === 'child' && r.mate === null && ageOf(r, w.tick) >= LIFE.marry - 1);
-}
+/** What may come up by chance. The rest follows from an earlier answer. */
+export const EVENT_LIST = (Object.keys(EVENTS) as EventKind[]).filter((k) => !EVENTS[k].later);

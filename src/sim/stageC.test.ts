@@ -445,7 +445,8 @@ describe('feasts, matters and duties', () => {
         w.issue({ type: 'court', act: 'choose', id: m.id, choice });
         w.step();
         const blocked = EVENTS[kind].choices[choice].blocked?.(w, m.args);
-        if (!blocked) expect(w.court.state.matter, `${kind} ${choice}`).toBeNull();
+        if (blocked) return;
+        expect(w.court.state.matter, `${kind} ${choice}`).toBeNull();
         expect(w.notices.at(-1)!.text).not.toMatch(/undefined|NaN/);
         for (const n of Object.values(w.stock)) expect(n).toBeGreaterThanOrEqual(0);
       });

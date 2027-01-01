@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 /** Symbols as if cut into clay with a reed, drawn on a square of 48. */
 const PATHS = {
   hut: 'M5 25L24 7L43 25M10 22V41H38V22M20 41V30H28V41M15 16V11',
@@ -53,6 +54,7 @@ const PATHS = {
   eye: 'M3 24Q24 4 45 24Q24 44 3 24ZM24 17A7 7 0 1 1 23.9 17M24 23V25',
   drum: 'M6 14A18 7 0 0 1 42 14A18 7 0 0 1 6 14V34Q8 42 24 42Q40 42 42 34V14M6 16L15 40L24 21L33 40L42 16',
   flame: 'M24 45Q8 43 9 28Q10 19 18 13Q18 20 22 21Q21 10 29 3Q29 12 35 18Q41 25 39 32Q36 44 24 45ZM24 45Q17 40 20 32Q25 34 26 26Q32 34 29 41',
+  menu: 'M6 11H42M6 24H42M6 37H42',
   plus: 'M18 5H30V18H43V30H30V43H18V30H5V18H18ZM24 19L29 24L24 29L19 24Z',
   box: 'M5 14V5H14M22 5H28M36 5H43V14M43 22V28M43 36V43H36M28 43H22M14 43H5V36M5 28V22',
   tent: 'M24 7L45 42H3ZM24 7L16 42M24 7L32 42M24 7V2L31 4.5L24 7',
@@ -60,6 +62,6 @@ const PATHS = {
 };
 export type GlyphName = keyof typeof PATHS;
 
-export function Glyph({ name }: { name: GlyphName }) {
-  return <svg className="glyph" viewBox="0 0 48 48" aria-hidden><path d={PATHS[name]} /></svg>;
+export function Glyph({ name, style }: { name: GlyphName; style?: CSSProperties }) {
+  return <svg className="glyph" style={style} viewBox="0 0 48 48" aria-hidden><path d={PATHS[name]} /></svg>;
 }

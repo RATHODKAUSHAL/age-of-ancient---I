@@ -7,12 +7,13 @@ import type { Building } from '../sim/world';
 import type { Graphics } from '../storage';
 import { ROOM_LIST, type Room } from '../sim/courtdefs';
 import { armoury, camp, dairyYard, drillYard, dryingYard, palace } from './courtModels';
+import { greatDock, greatGranary, pillaredHall } from './greatModels';
 import { type BumpName, bump, photo, type TextureName } from './photoTextures';
 import { ALONE, gate, type Joins, stoneTower, stoneWall, woodTower, woodWall } from './defences';
 import { bark, bricks, clods, soil, strokes, tint, unshared } from './textures';
 import { lamplit } from './lamps';
 import { herb, leafBall } from './plants';
-import { weather } from './weathering';
+import { sunworn, weather } from './weathering';
 
 /** Photographed surfaces, with a drawn one in case a picture is missing. */
 export function makeMaterials() {
@@ -21,14 +22,14 @@ export function makeMaterials() {
   const plain = () => strokes('#b8936a', 32, 62, false);
   return {
     brick: weather(real('brick', 0.55, () => bricks(17, 42, 52), '#fff0e4')),
-    mud: weather(real('mud', 0.6, plain, '#fff4e6'), '#7a5334', [1, 0.35]),
-    plaster: weather(real('plaster', 0.4, plain, '#fff6e6'), undefined, [1, 1]),
-    mudbrick: weather(real('mudbrick', 0.55, () => bricks(30, 34, 60), '#fff0dc'), undefined, [0.75, 0]),
+    mud: weather(real('mud', 0.6, plain, '#fff4e6'), '#7a5334', [1, 0.6]),
+    plaster: weather(real('plaster', 0.4, plain, '#fff6e6'), undefined, [1, 0]),
+    mudbrick: weather(real('mudbrick', 0.55, () => bricks(30, 34, 60), '#f4ece0'), undefined, [0.75, 0]),
     paving: lamplit(real('paving', 0.5, () => bricks(32, 26, 66), '#fff4e2')),
     stone: weather(real('stonewall', 0.6, () => bricks(32, 10, 60), '#fff6ea')),
-    thatch: lamplit(real('thatch', 0.6, () => strokes('#c9ad6c', 42, 66, true), '#fff0cc')),
-    planks: lamplit(real('planks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffe8cc')),
-    roof: lamplit(real('roofplanks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffd9b8')),
+    thatch: sunworn(real('thatch', 0.6, () => strokes('#c9ad6c', 42, 66, true), '#f3e2bd')),
+    planks: sunworn(real('planks', 0.6, () => strokes('#7a5434', 26, 40, true), '#fff0da'), 0.6),
+    roof: sunworn(real('roofplanks', 0.6, () => strokes('#7a5434', 26, 40, true), '#ffd9b8')),
     dark: new THREE.MeshLambertMaterial({ color: '#2c1d14' }),
     /** Trunks with their bark on. */
     log: weather(new THREE.MeshLambertMaterial({ map: bark(), color: '#e6d2bd' }), '#6b4a30'),
@@ -172,6 +173,8 @@ function sag(g: THREE.BufferGeometry, w: number, d: number, by: number, rough: n
   g.computeVertexNormals();
   return g;
 }
+/** The name of a shape that throws no shadow. */
+const FINE = 'fine';
 /** Loose ends of straw along the lower edge of a slope of thatch. */
 function fringe(long: number, slope: number, side: number, thick: number): THREE.BufferGeometry {
   const n = Math.round(long / 0.075);
@@ -184,13 +187,15 @@ function fringe(long: number, slope: number, side: number, thick: number): THREE
     const [a, b, t] = [noise(i, 1, 431), noise(i, 2, 431), tones[Math.floor(noise(i, 3, 431) * 3.99)]];
     const z = side * (slope - 0.03);
     const h = thick * (0.25 + b * 0.6);
-    for (const [px, py, pz] of [[x - 0.045, h, z], [x + 0.045, h, z], [x + (a - 0.5) * 0.12, h - 0.05 - a * 0.08, z + side * (0.06 + b * 0.1)]]) {
+    // Wound so that each side of the roof shows its face to the sky.
+    for (const [px, py, pz] of [[x - 0.045 * -side, h, z], [x + 0.045 * -side, h, z], [x + (a - 0.5) * 0.12, h - 0.05 - a * 0.08, z + side * (0.06 + b * 0.1)]]) {
       position.push(px, py, pz);
       normal.push(0, 1, 0);
       color.push(t.r, t.g, t.b);
     }
   }
   const g = new THREE.BufferGeometry();
+  g.name = FINE;
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 6), 2));
@@ -207,6 +212,8 @@ function worn(w: number, h: number, d: number, x: number, y: number, z: number):
   const normals: number[] = [];
   const uv: number[] = [];
   const chip = Math.min(0.042, Math.min(w, h, d) * 0.16);
+  // Thick walls lean inwards as they rise.
+  const batter = h > 0.85 && Math.min(w, d) > 0.8 ? 0.032 : 0;
   for (let i = 0; i < position.count; i++) {
     const [nx, ny] = [normal.getX(i), normal.getY(i)];
     if (ny < -0.5) continue;
@@ -222,6 +229,9 @@ function worn(w: number, h: number, d: number, x: number, y: number, z: number):
       if (ey) py -= bite * 0.8;
       if (ez) pz -= Math.sign(pz) * bite;
     }
+    const high = py / h + 0.5;
+    px *= 1 - (batter * 2 * high) / w;
+    pz *= 1 - (batter * 2 * high) / d;
     keep.push(px + x, py + y + h / 2, pz + z);
     normals.push(nx, ny, normal.getZ(i));
   }
@@ -284,7 +294,7 @@ export function heightOf(b: { kind: BuildingKind; level: number }): number {
     center: 4.4, bridge: 0.7, woodWall: 1.35, woodTower: 4, storehouse: 2.1, house: [1.7, 1.9, 2.6, 2.9][b.level - 1], farm: 0.4, garden: 0.5, brickyard: 1.2, kiln: 1.5,
     tradingYard: 1.6, guardhouse: 3.3, tower: 4.1, wall: 1.35, gate: 2.3, well: 1.3, granary: 2.3, greatBath: 1.8, market: 1.7, cattleShed: 1.5, temple: 3.2, windmill: 4,
     cottonField: 0.5, weaver: 1.7, beadMaker: 1.6, shellCutter: 1.5, coppersmith: 1.7, sealCutter: 1.6, road: 0.1, drain: 0.1, canal: 0.1, dock: 1.5, reservoir: 0.72, healer: 1.6, burialGround: 0.6,
-    dryingYard: 1.1, dairy: 1.6, palace: 4.6, camp: 1.9, drillYard: 1.2, armoury: 2.2,
+    dryingYard: 1.1, dairy: 1.6, palace: 4.6, camp: 1.9, drillYard: 1.2, armoury: 2.2, greatGranary: 3.7, pillaredHall: 3.9, greatDock: 2.3,
   }[b.kind];
 }
 
@@ -294,10 +304,26 @@ export function deckHeight(b: { x: number; w: number }, x: number): number {
   return 0.03 + 0.55 * Math.sin(Math.PI * Math.min(1, Math.max(0, t))) ** 0.7;
 }
 
+/** Never seen itself. */
+const SHADE = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+/** Beads, handles and beam ends are too small for a shadow that anyone would miss. */
+function throwsShadow(g: THREE.BufferGeometry): boolean {
+  // So many corners for so little shade: jars throw the shadow of a plainer shape, see `shades`.
+  if (g.name === FINE) return false;
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  return Math.hypot(max.x - min.x, max.y - min.y, max.z - min.z) > 0.3;
+}
+
 export class Builder {
   readonly parts = new Map<Material, THREE.BufferGeometry[]>();
   /** Smoke has blackened the walls here: a place and how far it reaches. */
   private smoked: [x: number, y: number, z: number, r: number][] = [];
+
+  /** Seen only by the sun. */
+  readonly shades: THREE.BufferGeometry[] = [];
+  /** Flat roofs behind their low walls: dirt gathers and little light falls along the edges. */
+  private sunk: [x0: number, z0: number, x1: number, z1: number, y: number][] = [];
 
   put(m: Material, g: THREE.BufferGeometry) {
     const flat = unshared(g);
@@ -323,12 +349,98 @@ export class Builder {
     this.put(m, scaleUv(new THREE.CylinderGeometry(r * 0.9, r, h, 8, 1), r * 6, h).translate(x, y + h / 2, z));
   }
 
-  /** Harappan pots: red clay with black bands. */
+  /** Colours that change with height: the dirty foot of a pot, the bright shoulder of a sack. */
+  private graded(g: THREE.BufferGeometry, color: string, y: number, h: number, foot = 0.5, top = 1.16) {
+    const flat = tint(g, color);
+    flat.name = FINE;
+    const { position, color: c } = flat.attributes;
+    for (let i = 0; i < c.count; i++) {
+      const k = foot + (top - foot) * Math.min(1, Math.max(0, (position.getY(i) - y) / h));
+      c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+    }
+    this.put('paint', flat);
+  }
+  /** Harappan pots: fired clay with black bands. No two came out of the kiln in the same colour or shape. */
   pot(x: number, z: number, s = 1, y = 0) {
-    const shape = [[0.05, 0], [0.12, 0.06], [0.155, 0.16], [0.13, 0.25], [0.07, 0.3], [0.09, 0.34]].map(([r, h]) => new THREE.Vector2(r * s, h * s));
-    this.color('#b4583a', new THREE.LatheGeometry(shape, 12).translate(x, y, z));
-    this.color('#2b1712', new THREE.CylinderGeometry(0.149 * s, 0.1575 * s, 0.03 * s, 12, 1, true).translate(x, y + 0.185 * s, z));
-    this.color('#1d100c', new THREE.CircleGeometry(0.078 * s, 10).rotateX(-Math.PI / 2).translate(x, y + 0.325 * s, z));
+    const pick = Math.floor(noise(x * 9.1 + y * 3, z * 7.7, 433) * 997);
+    // Round water jars, tall ones for oil and grain, and wide open ones.
+    const shape = [
+      [[0.05, 0], [0.12, 0.06], [0.155, 0.16], [0.13, 0.25], [0.07, 0.3], [0.09, 0.34]],
+      [[0.045, 0], [0.1, 0.09], [0.145, 0.22], [0.14, 0.31], [0.08, 0.39], [0.068, 0.42], [0.09, 0.45]],
+      [[0.06, 0], [0.14, 0.07], [0.168, 0.17], [0.15, 0.24], [0.125, 0.265], [0.15, 0.29]],
+    ][pick % 3];
+    const top = shape[shape.length - 1];
+    this.graded(new THREE.LatheGeometry(shape.map(([r, h]) => new THREE.Vector2(r * s, h * s)), 10).translate(x, y, z), ['#a5583a', '#b56a42', '#8f4a33', '#b88257', '#9c6244'][pick % 5], y, 0.24 * s);
+    const belly = shape[2];
+    this.shades.push(new THREE.CylinderGeometry(belly[0] * 0.7 * s, belly[0] * 0.9 * s, top[1] * s, 5, 1, true).translate(x, y + (top[1] / 2) * s, z).toNonIndexed());
+    if (pick % 4) this.color('#2b1712', new THREE.CylinderGeometry((belly[0] - 0.004) * s, (belly[0] + 0.003) * s, 0.024 * s, 10, 1, true).translate(x, y + (belly[1] + 0.03) * s, z));
+    this.color('#1d100c', new THREE.CircleGeometry(top[0] * 0.86 * s, 10).rotateX(-Math.PI / 2).translate(x, y + (top[1] - 0.012) * s, z));
+  }
+  /** A flat basket with what was dried or picked. */
+  basket(x: number, z: number, y: number, s: number, load: string) {
+    this.graded(new THREE.CylinderGeometry(0.17 * s, 0.12 * s, 0.1 * s, 10, 1, true).translate(x, y + 0.05 * s, z), '#b08a52', y, 0.1 * s);
+    this.color('#7d5a36', new THREE.CylinderGeometry(0.182 * s, 0.176 * s, 0.024 * s, 10, 1, true).translate(x, y + 0.096 * s, z));
+    this.color(load, new THREE.SphereGeometry(0.16 * s, 8, 2, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.4, 1).translate(x, y + 0.075 * s, z));
+  }
+  /** Firewood, stacked against a wall. It lies along x. */
+  firewood(x: number, y: number, z: number, long = 0.5) {
+    for (let i = 0; i < 7; i++) {
+      const row = i < 4 ? 0 : 1;
+      const at = i < 4 ? i - 1.5 : i - 5;
+      const r = 0.036 + noise(i, x, 437) * 0.014;
+      this.color(['#6f4d30', '#85613f', '#5d4029'][i % 3], new THREE.CylinderGeometry(r, r, long * (0.85 + noise(i, z, 438) * 0.25), 5).rotateZ(Math.PI / 2).translate(x + (noise(i, 1, 439) - 0.5) * 0.06, y + 0.04 + row * 0.07, z + at * 0.088));
+    }
+  }
+  /** Washing on a rope between two sticks. */
+  washing(x0: number, x1: number, z: number, y: number) {
+    for (const x of [x0, x1]) this.post(x, y, z, 0.52, 0.018);
+    const long = x1 - x0;
+    this.color('#8a6540', new THREE.BoxGeometry(long, 0.012, 0.012).translate((x0 + x1) / 2, y + 0.5, z));
+    const n = Math.max(2, Math.round(long / 0.24));
+    for (let i = 0; i < n; i++) {
+      const wide = (long / n) * 0.84;
+      const h = 0.26 + noise(i, x0 * 7, 441) * 0.14;
+      this.drape(['#c9b88f', '#95523c', '#66706e', '#b08f50', '#d3c6a4'][Math.floor(noise(i, z * 5 + x0, 442) * 4.99)], wide, h, x0 + ((i + 0.5) / n) * long, y + 0.5, z);
+    }
+  }
+  /** Cloth that hangs straight down in folds. */
+  drape(color: string, w: number, h: number, x: number, y: number, z: number, side: 'x' | 'z' = 'z') {
+    const g = new THREE.PlaneGeometry(w, h, 7, 1).translate(0, -h / 2, 0);
+    const { position } = g.attributes;
+    for (let i = 0; i < position.count; i++) position.setZ(i, Math.sin((position.getX(i) / w) * 17 + x * 9) * 0.016 * (0.4 - position.getY(i) / h));
+    g.computeVertexNormals();
+    if (side === 'x') g.rotateY(-Math.PI / 2);
+    this.graded(g.translate(x, y, z), color, y - h, h, 0.72, 1.08);
+    const sheet = new THREE.PlaneGeometry(w, h);
+    if (side === 'x') sheet.rotateY(-Math.PI / 2);
+    this.shades.push(sheet.translate(x, y - h / 2, z).toNonIndexed());
+  }
+  /** A long red cloth with a golden border and the sign of the city, hanging from a rod on a wall that faces the front. */
+  hanging(x: number, y: number, z: number, w: number, h: number, color: string, still = false) {
+    this.color('#6b4a30', new THREE.CylinderGeometry(0.022, 0.022, w + 0.16, 6).rotateZ(Math.PI / 2).translate(x, y, z));
+    for (const s of [-1, 1]) this.color('#d9a94a', new THREE.SphereGeometry(0.036, 7, 5).translate(x + s * (w / 2 + 0.08), y, z));
+    const cloth = (g: THREE.BufferGeometry, tone: string, out: number) => {
+      const { position, uv } = g.attributes;
+      // Only a little of the wave of a flag, and more towards the free end.
+      for (let i = 0; i < position.count; i++) uv.setXY(i, Math.max(0, -position.getY(i) / h) * 0.42, position.getX(i));
+      this.put(still ? 'paint' : 'cloth', tint(g.translate(x, y, z + out), tone));
+    };
+    const sheet = new THREE.PlaneGeometry(w, h, 2, 5).translate(0, -h / 2, 0);
+    const { position } = sheet.attributes;
+    // It ends in a point.
+    for (let i = 0; i < position.count; i++) if (position.getY(i) < -h + 0.01 && Math.abs(position.getX(i)) < 0.01) position.setY(i, -h - w * 0.28);
+    cloth(sheet, color, 0.012);
+    const gold = '#cf9f45';
+    for (const s of [-1, 1]) cloth(new THREE.PlaneGeometry(w * 0.055, h, 1, 5).translate(s * w * 0.41, -h / 2, 0), gold, 0.02);
+    cloth(new THREE.PlaneGeometry(w * 0.82, h * 0.03, 1, 1).translate(0, -h * 0.07, 0), gold, 0.02);
+    const mid = -h * 0.46;
+    cloth(new THREE.RingGeometry(w * 0.2, w * 0.265, 4, 1).translate(0, mid, 0), gold, 0.02);
+    cloth(new THREE.CircleGeometry(w * 0.085, 4).translate(0, mid, 0), gold, 0.02);
+    for (const [dx, dy] of [[0, 1], [0, -1]]) cloth(new THREE.CircleGeometry(w * 0.075, 4).translate(dx, mid + dy * w * 0.37, 0), gold, 0.02);
+  }
+  /** Flat pillars against a wall, as thick walls of mud have them. */
+  ribs(m: Material, n: number, w: number, h: number, x: number, y: number, z: number, thick = 0.07) {
+    for (let i = 0; i < n; i++) this.put(m, slab(0.17, h, thick * 2).translate(x + (i / (n - 1) - 0.5) * w, y + h / 2, z));
   }
   plant(x: number, z: number, s = 1, bloom = '#e8583c', y = 0) {
     const seed = Math.round(Math.abs(x * 97 + z * 57) * 10) + 1;
@@ -341,9 +453,16 @@ export class Builder {
     place('dark', w, h, 0.06, 0, 0);
     // Lamps and hearths behind a door or a window have blackened the wall over it.
     if (noise(x * 5.3 + z, y * 4.1 + z * 3.7, 419) > (door ? 0.25 : 0.5)) this.soot(x, y + h + 0.05, z, door ? 0.55 : 0.4);
-    place('planks', w + 0.16, 0.08, 0.13, 0, h);
+    place('planks', w + 0.2, 0.085, 0.17, 0, h);
+    // The threshold stands out from the wall.
+    if (door) place('planks', w + 0.14, 0.05, 0.26, 0, -0.012);
     for (const s of [-1, 1]) place('planks', 0.07, h, 0.11, s * (w / 2 + 0.02), 0);
-    if (door) place('planks', w * 0.46, h * 0.96, 0.09, -w * 0.25, 0);
+    const curtain = door && w < 0.5 && noise(x * 3.7 + y, z * 5.9, 443) > 0.45;
+    if (curtain) {
+      const tone = ['#8a4030', '#59625f', '#ad8646', '#6d4a35'][Math.floor(noise(z * 4.3, x * 6.1, 444) * 3.99)];
+      if (side === 'z') this.drape(tone, w * 0.66, h * 0.92, x - w * 0.16, y + h - 0.01, z + 0.065);
+      else this.drape(tone, w * 0.66, h * 0.92, x - 0.065, y + h - 0.01, z - w * 0.16, 'x');
+    } else if (door) place('planks', w * 0.46, h * 0.96, 0.09, -w * 0.25, 0);
     else {
       place('planks', w + 0.12, 0.05, 0.13, 0, -0.05);
       for (const t of [-0.25, 0, 0.25]) place('planks', 0.03, h, 0.09, w * t, 0);
@@ -358,13 +477,25 @@ export class Builder {
     for (const s of [-1, 1]) {
       const soft = m === 'thatch';
       const long = along + over * 2;
-      const g = soft ? slab(long, thick, slope, 7, 4) : slab(long, thick, slope);
-      g.translate(0, thick / 2, s * (slope / 2));
-      if (soft) sag(g, long, slope * 2, 0.055, 0.03);
       const set = (part: THREE.BufferGeometry) => part.rotateX(s * angle).translate(0, rise, 0).rotateY(turn).translate(x, y, z);
-      this.put(m, set(g));
-      // Straw hangs unevenly over the eaves.
-      if (soft) this.put('paint', set(fringe(long, slope, s, thick)));
+      if (!soft) {
+        this.put(m, set(slab(long, thick, slope).translate(0, thick / 2, s * (slope / 2))));
+        continue;
+      }
+      // Straw is laid from the eaves up, each layer over the one below, and its ends hang out unevenly.
+      const LAYERS = 3;
+      for (let i = 0; i < LAYERS; i++) {
+        const end = (slope * (i + 1)) / LAYERS;
+        const deep = slope / LAYERS + (i ? 0.24 : 0);
+        const g = slab(long - i * 0.02, thick * 0.8, deep, 7, 2);
+        // The upper edge of a layer goes under the next one.
+        g.rotateX(s * 0.045).translate(0, thick * 0.42 + (LAYERS - 1 - i) * 0.028, s * (end - deep / 2));
+        this.put(m, set(sag(g, long, slope * 2, 0.055, 0.02)));
+        const ends = sag(fringe(long, end, s, thick * 0.8 + (LAYERS - 1 - i) * 0.03), long, slope * 2, 0.055, 0.02);
+        const { normal } = ends.attributes;
+        for (let k = 0; k < normal.count; k++) normal.setXYZ(k, 0, 1, 0);
+        this.put('paint', set(ends));
+      }
     }
     this.put('planks', slab(along + over * 2 + 0.04, 0.08, 0.12).translate(0, rise + thick, 0).rotateY(turn).translate(x, y, z));
     for (const s of [-1, 1]) {
@@ -377,16 +508,32 @@ export class Builder {
       this.put(wall, g.rotateY(turn).translate(x, y, z));
     }
   }
-  /** A flat roof with a low wall around it and the ends of its beams showing. */
+  /** A flat roof with a low wall around it, raised at the corners, and the ends of its beams showing on the sides in view. */
   flatRoof(m: Material, w: number, d: number, x: number, y: number, z: number, wall = 0.16) {
-    this.box('mud', w - 0.1, 0.05, d - 0.1, x, y, z);
+    const [fw, fd] = [w - 0.2, d - 0.2];
+    const floor = new THREE.PlaneGeometry(1, 1, 4, 4).rotateX(-Math.PI / 2);
+    const { position, uv } = floor.attributes;
+    const at = (t: number, long: number) => (Math.abs(t) > 0.4 ? Math.sign(t) * (long / 2) : Math.abs(t) > 0.1 ? Math.sign(t) * (long / 2 - Math.min(0.2, long * 0.22)) : 0);
+    for (let i = 0; i < position.count; i++) {
+      const [px, pz] = [at(position.getX(i), fw), at(position.getZ(i), fd)];
+      position.setXYZ(i, px, 0, pz);
+      uv.setXY(i, px + x * 0.7, pz + z * 0.7 + y);
+    }
+    this.put('mud', floor.translate(x, y + 0.05, z));
+    this.sunk.push([x - fw / 2, z - fd / 2, x + fw / 2, z + fd / 2, y + 0.05]);
     for (const s of [-1, 1]) {
       this.box(m, w, wall, 0.12, x, y, z + s * (d / 2 - 0.06));
       this.box(m, 0.12, wall, d - 0.24, x + s * (w / 2 - 0.06), y, z);
+      if (wall > 0.13) for (const t of [-1, 1]) this.put(m, slab(0.19, wall + 0.09, 0.19).translate(x + s * (w / 2 - 0.085), y + wall / 2 + 0.045, z + t * (d / 2 - 0.085)));
     }
-    const beams = Math.max(3, Math.round(w / 0.45));
-    for (let i = 0; i < beams; i++) {
-      this.put('planks', new THREE.CylinderGeometry(0.04, 0.04, 0.2, 6).rotateX(Math.PI / 2).translate(x + (i - (beams - 1) / 2) * (w / beams), y - 0.12, z + d / 2 + 0.05));
+    const beam = (turned: boolean, along: number) => {
+      const g = new THREE.CylinderGeometry(0.036, 0.042, 0.24, 5);
+      if (turned) this.put('planks', g.rotateZ(Math.PI / 2).translate(x - w / 2 - 0.05, y - 0.12, z + along));
+      else this.put('planks', g.rotateX(Math.PI / 2).translate(x + along, y - 0.12, z + d / 2 + 0.05));
+    };
+    for (const [long, turned] of [[w, false], [d, true]] as const) {
+      const beams = Math.max(2, Math.round(long / 0.4));
+      for (let i = 0; i < beams; i++) beam(turned, (i - (beams - 1) / 2) * (long / beams));
     }
   }
   /** A mat of reeds on poles, sloping down towards the front by `tilt`. */
@@ -412,13 +559,43 @@ export class Builder {
       this.box(m, Math.abs(step) + 0.01, (height * (i + 1)) / n, width, x0 + step * (i + 0.5), y, z);
     }
   }
-  /** Cloth stretched over poles. */
-  awning(color: string, w: number, d: number, x: number, y: number, z: number, tilt = 0.2) {
-    const g = new THREE.PlaneGeometry(w, d, 8, 4).rotateX(-Math.PI / 2);
+  /** Cloth stretched over poles. It sags between them, and its front edge hangs down in tongues. With `band`, it is woven in stripes. */
+  awning(color: string, w: number, d: number, x: number, y: number, z: number, tilt = 0.2, band?: string) {
+    const n = Math.max(6, Math.round(w / 0.15));
+    const g = unshared(new THREE.PlaneGeometry(w, d, n, 3).rotateX(-Math.PI / 2));
+    const drop = Math.min(0.07, w * 0.05);
+    const low = (px: number, pz: number) => -drop * Math.cos((px / w) * Math.PI * 2.02) * (1 - 0.3 * Math.abs(pz / d)) - 0.03 + Math.sin(px * 23 + pz * 5) * 0.004;
+    const tongues: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [(i / n - 0.5) * w, ((i + 1) / n - 0.5) * w];
+      const [ya, yb] = [low(a, d / 2), low(b, d / 2)];
+      const long = 0.075;
+      tongues.push(a, ya, d / 2, b, yb, d / 2, (a + b) / 2, (ya + yb) / 2 - long * 1.35, d / 2 + 0.02);
+    }
     const { position } = g.attributes;
-    for (let i = 0; i < position.count; i++) position.setY(i, -0.07 * Math.cos((position.getX(i) / w) * Math.PI * 2.02) - 0.03);
+    for (let i = 0; i < position.count; i++) position.setY(i, low(position.getX(i), position.getZ(i)));
+    const edge = new THREE.BufferGeometry();
+    edge.setAttribute('position', new THREE.Float32BufferAttribute(tongues, 3));
+    edge.setAttribute('normal', new THREE.Float32BufferAttribute(tongues.map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+    edge.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 6), 2));
+    const [one, two, dark] = [new THREE.Color(color), new THREE.Color(band ?? color), new THREE.Color()];
+    for (const part of [g, edge]) {
+      const at = part.attributes.position;
+      const tones = new Float32Array(at.count * 3);
+      for (let i = 0; i < at.count; i += 3) {
+        const middle = (at.getX(i) + at.getX(i + 1) + at.getX(i + 2)) / 3 / w + 0.5;
+        const stripe = Math.min(n - 1, Math.floor(middle * n));
+        for (let k = i; k < i + 3; k++) {
+          // Bleached where it is stretched, dusty where it hangs through.
+          const wear = 1.06 + (at.getY(k) + 0.03) * 2.6 + (noise(at.getX(k) * 6 + x, at.getZ(k) * 6 + z, 445) - 0.5) * 0.16;
+          dark.copy(stripe % 2 ? two : one).multiplyScalar(part === edge ? 0.86 : wear);
+          tones.set([dark.r, dark.g, dark.b], k * 3);
+        }
+      }
+      part.setAttribute('color', new THREE.BufferAttribute(tones, 3));
+    }
     g.computeVertexNormals();
-    this.color(color, g.rotateX(tilt).translate(x, y, z));
+    for (const part of [g, edge]) this.put('paint', part.rotateX(tilt).translate(x, y, z));
   }
   /** A small tree in a clay tub. */
   tub(x: number, z: number, s = 1, y = 0) {
@@ -428,8 +605,8 @@ export class Builder {
   }
   /** A sleeping mat with stripes. */
   mat(x: number, y: number, z: number, w = 0.34, d = 0.5) {
-    this.colorBox('#e9e2d0', w, 0.015, d, x, y, z);
-    for (const t of [-0.3, 0, 0.3]) this.colorBox('#a9b6b8', w * 0.92, 0.018, 0.03, x, y, z + t * d);
+    this.colorBox('#c4a873', w, 0.015, d, x, y, z);
+    for (const t of [-0.3, 0, 0.3]) this.colorBox('#8a4a34', w * 0.92, 0.018, 0.03, x, y, z + t * d);
   }
   fence(x0: number, z0: number, x1: number, z1: number) {
     const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.22));
@@ -465,7 +642,7 @@ export class Builder {
 
   /** Darkens the earthen walls near fires, and bends everything a little. */
   private age(g: THREE.BufferGeometry, name: Material, crooked: number, seed: number) {
-    if (this.smoked.length && EARTHEN.includes(name)) {
+    if ((this.smoked.length || this.sunk.length) && EARTHEN.includes(name)) {
       const { position } = g.attributes;
       const soot = new Float32Array(position.count);
       for (let i = 0; i < soot.length; i++) {
@@ -476,6 +653,15 @@ export class Builder {
           if (far < 1) soot[i] = Math.max(soot[i], 1 - far);
         }
       }
+      if (name === 'mud') {
+        for (const [x0, z0, x1, z1, y] of this.sunk) {
+          for (let i = 0; i < soot.length; i++) {
+            const [px, pz] = [position.getX(i), position.getZ(i)];
+            if (Math.abs(position.getY(i) - y) > 0.004 || px < x0 - 0.01 || px > x1 + 0.01 || pz < z0 - 0.01 || pz > z1 + 0.01) continue;
+            if (Math.min(px - x0, x1 - px, pz - z0, z1 - pz) < 0.07) soot[i] = Math.max(soot[i], 0.62);
+          }
+        }
+      }
       g.setAttribute('aSoot', new THREE.BufferAttribute(soot, 1));
     }
     if (crooked) lean(g, crooked, seed);
@@ -483,13 +669,37 @@ export class Builder {
 
   group(materials: Materials, crooked = 0, seed = 0): THREE.Group {
     const model = new THREE.Group();
+    const solid: Float32Array[] = [];
     for (const [name, list] of this.parts) {
       const mesh = new THREE.Mesh(mergeGeometries(list), materials[name]);
       this.age(mesh.geometry, name, crooked, seed);
+      if (name !== 'dark' && name !== 'water' && name !== 'tank') {
+        const { array } = mesh.geometry.attributes.position;
+        let from = 0;
+        for (const g of list) {
+          const to = from + g.attributes.position.count * 3;
+          if (throwsShadow(g)) solid.push(array.subarray(from, to) as Float32Array);
+          from = to;
+        }
+      }
       for (const g of list) g.dispose();
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.receiveShadow = true;
       model.add(mesh);
     }
+    for (const g of this.shades) solid.push(g.attributes.position.array as Float32Array);
+    // One plain shape throws the shadow of the whole house, instead of every surface on its own.
+    const all = new Float32Array(solid.reduce((n, a) => n + a.length, 0));
+    let at = 0;
+    for (const a of solid) {
+      all.set(a, at);
+      at += a.length;
+    }
+    const shade = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(all, 3)), SHADE);
+    shade.castShadow = true;
+    // The shadow is drawn before the picture, where nothing is left of it.
+    shade.onBeforeRender = () => shade.geometry.setDrawRange(0, 0);
+    shade.onAfterRender = () => shade.geometry.setDrawRange(0, Infinity);
+    model.add(shade);
     return model;
   }
 }
@@ -539,6 +749,8 @@ function hut(b: Builder, w: number, d: number, look: number) {
     b.box('fertile', w * 0.3, 0.1, d - 0.2, w * 0.33, -0.05, 0);
     for (let i = 0; i < 6; i++) b.plant(w * (0.25 + (i % 2) * 0.17), -d * 0.34 + Math.floor(i / 2) * d * 0.32, 0.8, ['#e8483c', '#f4c23a', '#d65a9a'][i % 3]);
     b.pot(x - 0.62, 0.72, 0.85);
+    b.pot(x - 0.78, 0.5, 0.7);
+    b.basket(x + 0.56, 0.86, 0, 0.9, '#b8522e');
   } else if (look === 1) {
     // Reed walls and a steep thatched roof over a porch.
     b.box('mud', w * 0.74, 1.25, d * 0.72, -w * 0.08, -0.3, -d * 0.1);
@@ -549,17 +761,28 @@ function hut(b: Builder, w: number, d: number, look: number) {
     b.pot(w * 0.4, d * 0.3);
     b.pot(w * 0.42, d * 0.08, 0.8);
     b.pot(w * 0.33, d * 0.45, 0.65);
+    b.firewood(-w * 0.32, 0, d * 0.33, 0.42);
+    b.basket(w * 0.12, d * 0.46, 0, 0.9, '#d8b264');
+    b.mat(w * 0.08, 0.005, d * 0.38, 0.5, 0.26);
   } else if (look === 2) {
     // A mud house with a flat roof, a ladder and a striped awning.
     b.box('mud', w * 0.8, 1.5, d * 0.85, w * 0.06, -0.3, -d * 0.06);
     b.flatRoof('mud', w * 0.8, d * 0.85, w * 0.06, 1.2, -d * 0.06);
     b.opening('z', w * 0.18, 0, d * 0.37, 0.42, 0.78, true);
     b.opening('z', -w * 0.18, 0.42, d * 0.37, 0.34, 0.32);
-    for (let i = 0; i < 6; i++) b.color(i % 2 ? '#f0e4c8' : '#c04a34', new THREE.BoxGeometry(0.14, 0.03, 0.5).rotateX(0.35).translate(w * 0.18 + (i - 2.5) * 0.14, 0.95, d * 0.47));
+    b.awning('#cfbb90', w * 0.52, 0.5, w * 0.17, 1.04, d * 0.5, 0.24, '#8f4635');
+    for (const s of [-1, 1]) b.post(w * 0.17 + s * w * 0.24, 0, d * 0.5 + 0.2, 0.92, 0.022);
     for (const s of [-1, 1]) b.color('#8a6540', new THREE.CylinderGeometry(0.02, 0.02, 1.65, 5).rotateZ(-0.24).translate(-w * 0.43, 0.75, -d * 0.1 + s * 0.13));
     for (let i = 0; i < 5; i++) b.colorBox('#a57c50', 0.03, 0.03, 0.28, -w * 0.485 + i * 0.065, 0.2 + i * 0.27, -d * 0.1);
     b.pot(-w * 0.3, d * 0.44, 0.9);
-    b.pot(w * 0.25, -d * 0.2, 0.75, 1.24);
+    b.pot(-w * 0.41, d * 0.46, 0.65);
+    b.pot(w * 0.33, -d * 0.3, 0.85, 1.25);
+    b.pot(w * 0.2, -d * 0.34, 0.65, 1.25);
+    b.mat(w * 0.26, 1.25, d * 0.08, 0.36, 0.5);
+    b.basket(-w * 0.18, d * 0.12, 1.25, 1, '#a83c22');
+    b.basket(-w * 0.02, d * 0.2, 1.25, 0.85, '#d9b45e');
+    b.washing(-w * 0.24, w * 0.12, -d * 0.24, 1.25);
+    b.firewood(-w * 0.13, 0, d * 0.45, 0.4);
   } else {
     // Mud walls under a sloping mat of reeds, with a small yard fenced with sticks.
     b.box('mud', w * 0.7, 1.15, d * 0.8, -w * 0.12, -0.3, -d * 0.06);
@@ -576,6 +799,8 @@ function hut(b: Builder, w: number, d: number, look: number) {
     b.pot(-w * 0.36, d * 0.46, 0.8);
     b.pot(-w * 0.27, d * 0.5, 0.6);
     b.pot(w * 0.4, d * 0.3, 0.7);
+    b.firewood(w * 0.36, 0, -d * 0.34, 0.4);
+    b.basket(w * 0.2, d * 0.4, 0, 0.9, '#c98f3a');
   }
 }
 
@@ -588,8 +813,9 @@ function brickHouse(b: Builder, w: number, d: number, look: number) {
   b.box('mudbrick', wide + 0.08, 0.38, d + 0.04, x, -0.3, 0);
   b.box('mudbrick', wide, top + 0.3, d * 0.94, x, -0.3, 0);
   b.flatRoof('mudbrick', wide, d * 0.94, x, top, 0, 0.17);
-  b.box('plaster', wide + 0.05, 0.05, 0.16, x, top + 0.16, d * 0.44);
-  b.box('plaster', 0.16, 0.05, d * 0.94, x - wide / 2 + 0.05, top + 0.16, 0);
+  // Ribs of brick hold the long wall, and a course stands out under the roof.
+  b.ribs('mudbrick', 4, wide - 0.17, top - 0.12, x, 0, d * 0.47, 0.045);
+  b.box('mudbrick', wide + 0.05, 0.05, d * 0.94 + 0.05, x, top - 0.02, 0);
   b.opening('z', x + wide * (look % 2 ? 0.05 : 0.22), 0.04, d * 0.475, 0.42, 0.82, true);
   b.opening('z', x - wide * 0.28, 0.55, d * 0.475, 0.32, 0.26);
   b.opening('x', x - wide / 2 - 0.01, 0.55, -d * 0.12, 0.3, 0.26);
@@ -611,11 +837,18 @@ function brickHouse(b: Builder, w: number, d: number, look: number) {
       b.box('mud', wide * 0.4, 0.06, d * 0.5, x - wide * 0.27, roof + 0.62, -d * 0.2);
       b.opening('z', x - wide * 0.27, roof, d * 0.035, 0.26, 0.46, true);
     } else {
-      b.colorBox('#c9a868', 0.5, 0.03, 0.4, x + wide * 0.02, roof, d * 0.1);
-      for (let i = 0; i < 6; i++) b.color('#c8402c', new THREE.IcosahedronGeometry(0.035, 0).translate(x + wide * 0.02 + ((i % 3) - 1) * 0.14, roof + 0.05, d * 0.1 + (i < 3 ? -0.09 : 0.09)));
+      for (const [i, load] of ['#a83c22', '#d9b45e', '#6f3420'].entries()) b.basket(x + wide * (i * 0.13 - 0.16), d * (i % 2 ? 0.06 : -0.06), roof, 1, load);
     }
   }
   b.pot(x + wide * 0.44, d * 0.54, 0.95);
+  b.pot(x + wide * 0.36, d * 0.57, 0.6);
+  // Shade over the door.
+  const door = x + wide * (look % 2 ? 0.05 : 0.22);
+  const [cloth, band] = [['#c9b48a', '#8a4030'], ['#b98a3e', '#cfbb90'], ['#cfbb90', '#5d6a6c'], ['#9c4a34', undefined]][look] as [string, string | undefined];
+  b.awning(cloth, 0.74, 0.44, door, 1.02, d * 0.475 + 0.2, 0.3, band);
+  for (const s of [-1, 1]) b.post(door + s * 0.34, 0, d * 0.475 + 0.38, 0.93, 0.02);
+  if (!stairs) b.washing(x - wide * 0.08, x + wide * 0.38, -d * 0.36, roof);
+  b.basket(x + wide * 0.06, d * 0.24, roof, 0.95, '#c9a45a');
 }
 
 /** Two floors around a tiled court, with a gallery of wood. */
@@ -632,6 +865,13 @@ function courtyardHouse(b: Builder, w: number, d: number, look: number) {
     b.flatRoof(wall, w * 0.25, d * 0.56, s * w * 0.375, 1.13, d * 0.22, 0.14);
   }
   b.colorBox('#8c3d2c', w * 0.965, 0.07, d * 0.43, 0, 1.12, -d * 0.27);
+  b.ribs(wall, 5, w * 0.9, 0.86, 0, 1.18, -d * 0.06, 0.04);
+  b.colorBox('#a5703a', w * 0.968, 0.04, d * 0.432, 0, 1.98, -d * 0.27);
+  // Cloth from the gallery shades the court; reeds shade a corner of the roof.
+  b.awning('#cdb88e', w * 0.46, d * 0.26, 0, 1.12, d * 0.2, 0.22, '#9c4a34');
+  for (const px of [0.12, 0.42]) for (const pz of [-0.42, -0.13]) b.post(w * px, 2.13, d * pz, 0.5, 0.022);
+  b.reeds(w * 0.36, d * 0.34, w * 0.27, 2.62, -d * 0.275, 0.08);
+  b.washing(-w * 0.42, -w * 0.12, -d * 0.36, 2.13);
   // The gallery.
   b.box('planks', w * 0.5, 0.05, 0.24, 0, 1.12, d * 0.02);
   for (let i = 0; i < 4; i++) {
@@ -655,7 +895,12 @@ function courtyardHouse(b: Builder, w: number, d: number, look: number) {
   b.tub(w * 0.18, d * 0.3, 0.85, 0.1);
   b.pot(w * 0.36, d * 0.2, 0.7, 1.18);
   b.pot(-w * 0.36, d * 0.3, 0.6, 1.18);
-  b.mat(w * 0.1, 2.13, -d * 0.27);
+  b.mat(w * 0.27, 2.13, -d * 0.27);
+  b.pot(-w * 0.2, -d * 0.18, 0.8, 2.13);
+  b.pot(-w * 0.28, -d * 0.16, 0.6, 2.13);
+  b.basket(-w * 0.38, d * 0.12, 1.18, 0.9, '#d9b45e');
+  b.basket(w * 0.38, d * 0.34, 1.18, 0.9, '#a83c22');
+  b.hanging(-w * 0.375, 1.02, d * 0.5 + 0.03, 0.2, 0.44, '#8c2a22', true);
 }
 
 /** The house of a rich trader: a terrace with blue cloth, outside stairs, a room on the roof and a bath. */
@@ -668,16 +913,23 @@ function greatHouse(b: Builder, w: number, d: number, look: number) {
   b.flatRoof(wall, w * 0.98, d * 0.56, 0, 1.32, -d * 0.21, 0.18);
   b.colorBox('#8c3d2c', w * 0.985, 0.08, d * 0.565, 0, 0.5, -d * 0.21);
   const x = flip * w * 0.24;
-  b.color('#9a4a3a', new THREE.BoxGeometry(w * 0.42, 1.0, d * 0.44).translate(x, 1.87, -d * 0.24));
+  b.box(look < 2 ? 'mudbrick' : 'plaster', w * 0.42, 1.0, d * 0.44, x, 1.37, -d * 0.24);
+  b.colorBox('#8c3d2c', w * 0.425, 0.07, d * 0.445, x, 2.18, -d * 0.24);
+  b.ribs(wall, 6, w * 0.92, 0.66, 0, 0.6, d * 0.07, 0.045);
+  b.hanging(flip * w * 0.02, 1.24, d * 0.07 + 0.07, 0.24, 0.66, '#8c2a22', true);
   b.flatRoof('plaster', w * 0.46, d * 0.48, x, 2.37, -d * 0.24, 0.13);
   for (const s of [-1, 1]) b.opening('z', x + s * w * 0.1, 1.55, -d * 0.015, 0.24, 0.46, true);
   b.opening('x', x - w * 0.21 - 0.01, 1.6, -d * 0.24, 0.26, 0.42);
   // Blue cloth over the terrace.
   const t = -flip * w * 0.24;
   for (const px of [-1, 1]) for (const pz of [-0.42, 0.03]) b.post(t + px * w * 0.18, 1.37, d * pz, 0.62, 0.024);
-  b.awning('#2f5f9c', w * 0.42, d * 0.52, t, 2.02, -d * 0.2, 0.12);
+  b.awning('#5d6a6c', w * 0.42, d * 0.52, t, 2.02, -d * 0.2, 0.12);
   b.pot(t - 0.2, -d * 0.1, 0.8, 1.37);
   b.pot(t + 0.12, 0, 0.65, 1.37);
+  b.awning('#cfbb90', 0.8, 0.46, flip * w * 0.2, 1.12, d * 0.07 + 0.24, 0.28, '#8f4635');
+  for (const s of [-1, 1]) b.post(flip * w * 0.2 + s * 0.37, 0.12, d * 0.07 + 0.42, 0.9, 0.022);
+  for (const [px, pz, s] of [[0.33, 0.44, 1.15], [0.24, 0.47, 0.85], [-0.33, 0.46, 1]]) b.pot(flip * w * px, d * pz, s, 0.13);
+  b.basket(x - 0.1, -d * 0.2, 2.42, 0.9, '#d9b45e');
   b.stairs('plaster', -flip * w * 0.02, -flip * w * 0.47, d * 0.17, 1.34, 0.26, 0.1);
   b.opening('z', flip * w * 0.2, 0.12, d * 0.075, 0.44, 0.8, true);
   b.opening('z', flip * w * 0.4, 0.6, d * 0.075, 0.24, 0.3);
@@ -703,13 +955,20 @@ function mainBuilding(b: Builder, w: number, d: number, age: Age) {
   for (const [h, t, color] of [[0.12, 0.02, '#9c3a26'], [1.12, 0.02, '#9c3a26'], [1.04, 0.015, '#e0b04a']] as const) {
     b.colorBox(color, w - 0.9 + t, h === 1.04 ? 0.05 : 0.09, d * 0.6 + t, 0, y + h, back);
   }
+  // Thick ribs along the walls, a step in the terrace, and the long red cloths of the village.
+  for (const s of [-1, 1]) {
+    for (const px of [0.17, 0.375]) b.put('plaster', slab(0.2, 1.3, 0.16).translate(s * w * px, y + 0.65, front + 0.02));
+    for (const pz of [-0.24, 0, 0.24]) b.put('plaster', slab(0.14, 1.3, 0.22).translate(-(w - 0.9) / 2 - 0.02, y + 0.65, back + pz * d));
+    b.hanging(s * w * 0.4, y + 1.28, front + 0.76, 0.34, 0.9, '#8c2219');
+  }
+  for (const pz of [-0.12, 0.12]) b.pot(-w / 2 + 0.17, back + pz * d, 1.05, 0.32);
   // The porch, on red pillars with golden heads.
   const porch = front + 0.62;
   for (let i = 0; i < 6; i++) {
     const x = (i - 2.5) * ((w - 1.2) / 5);
-    b.color('#a5402a', new THREE.CylinderGeometry(0.075, 0.095, 1.06, 12).translate(x, y + 0.6, porch));
-    b.color('#e3b04a', new THREE.CylinderGeometry(0.13, 0.08, 0.12, 12).translate(x, y + 1.16, porch));
-    b.color('#e3b04a', new THREE.CylinderGeometry(0.115, 0.13, 0.1, 12).translate(x, y + 0.05, porch));
+    b.color('#8f3a28', new THREE.CylinderGeometry(0.075, 0.1, 1.06, 12).translate(x, y + 0.6, porch));
+    b.color('#c9974a', new THREE.CylinderGeometry(0.13, 0.08, 0.12, 12).translate(x, y + 1.16, porch));
+    b.color('#b98a4a', new THREE.CylinderGeometry(0.115, 0.13, 0.1, 12).translate(x, y + 0.05, porch));
   }
   b.box('planks', w - 0.8, 0.12, 0.85, 0, y + 1.22, front + 0.36);
   b.opening('z', 0, y, front + 0.01, 0.66, 0.98, true);
@@ -724,7 +983,24 @@ function mainBuilding(b: Builder, w: number, d: number, age: Age) {
   // The upper hall.
   const top = y + 1.5;
   if (age === 1) {
-    b.gable('thatch', 'mudbrick', w - 1, d * 0.58, 0, top, back, 0.95, false, 0.2, 0.14);
+    // A terrace with a room of brick on it, reeds for shade, and everything the council needs on a hot night.
+    b.flatRoof('plaster', w - 1.1, d * 0.56, 0, top - 0.02, back, 0.1);
+    const deck = top + 0.03;
+    b.box('mudbrick', w * 0.36, 0.86, d * 0.4, -w * 0.2, deck, back - d * 0.04);
+    b.flatRoof('mudbrick', w * 0.38, d * 0.42, -w * 0.2, deck + 0.86, back - d * 0.04, 0.15);
+    b.colorBox('#9c3a26', w * 0.363, 0.07, d * 0.403, -w * 0.2, deck + 0.7, back - d * 0.04);
+    b.opening('z', -w * 0.24, deck, back + d * 0.16 + 0.005, 0.36, 0.6, true);
+    b.opening('z', -w * 0.1, deck + 0.26, back + d * 0.16 + 0.005, 0.24, 0.26);
+    b.opening('x', -w * 0.38 - 0.005, deck + 0.24, back - d * 0.04, 0.3, 0.3);
+    for (const px of [0.06, 0.22, 0.38]) for (const pz of [-0.2, 0.17]) b.post(w * px, deck, back + d * pz, 0.72, 0.035);
+    b.reeds(w * 0.4, d * 0.46, w * 0.22, deck + 0.76, back - d * 0.01, 0.1);
+    b.mat(w * 0.16, deck, back, 0.44, 0.6);
+    b.mat(w * 0.29, deck, back - d * 0.04, 0.44, 0.6);
+    b.pot(w * 0.39, back + d * 0.02, 0.9, deck);
+    b.pot(-w * 0.14, back + d * 0.02, 0.8, deck + 0.91);
+    b.basket(-w * 0.25, back - d * 0.08, deck + 0.91, 1.1, '#d9b45e');
+    b.basket(w * 0.02, back + d * 0.2, deck, 1, '#a83c22');
+    for (const s of [-1, 1]) b.tub(s * (w / 2 - 0.42), d / 2 - 0.42, 1.1, 0.62);
     for (const s of [-1, 1]) {
       b.banner(s * (w / 2 - 0.55), y + 1.5, front, 1.1, s < 0 ? '#b8322a' : '#2f7f88');
       b.pot(s * (w / 2 - 0.16), d / 2 - 0.16, 0.95, 0.32);
@@ -941,6 +1217,9 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
     case 'guardhouse': armyHouse(m, w, d); break;
     case 'palace': palace(m, w, d, rooms); break;
     case 'camp': camp(m, w, d); break;
+    case 'greatGranary': greatGranary(m, w, d); break;
+    case 'pillaredHall': pillaredHall(m, w, d); break;
+    case 'greatDock': greatDock(m, w, d); break;
     case 'drillYard': drillYard(m, w, d); break;
     case 'armoury': armoury(m, w, d); break;
     case 'dryingYard': dryingYard(m, w, d); break;
@@ -961,7 +1240,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       m.opening('z', 0, 0.25, d * 0.105, 0.72, 0.85, true);
       for (const s of [-1, 1]) {
         // Tied sacks of grain.
-        for (let i = 0; i < 3; i++) m.color(i % 2 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.85, 0.85).translate(s * (0.72 + (i === 2 ? 0.12 : i * 0.3)), 0.4 + (i === 2 ? 0.26 : 0), d * 0.3));
+        for (let i = 0; i < 3; i++) m.color(i % 2 ? '#b89c68' : '#a5895a', new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.85, 0.85).translate(s * (0.72 + (i === 2 ? 0.12 : i * 0.3)), 0.4 + (i === 2 ? 0.26 : 0), d * 0.3));
       }
       for (let i = 0; i < 6; i++) m.color('#7b5532', new THREE.CylinderGeometry(0.06, 0.06, 0.75, 7).rotateX(Math.PI / 2).translate(w / 2 - 0.2 - (i % 3) * 0.13, 0.31 + Math.floor(i / 3) * 0.12, 0.35));
       m.pot(-0.25, d / 2 - 0.12, 1.1, 0.25);
@@ -1019,7 +1298,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       for (let i = 0; i < stalls; i++) {
         const x = (i - (stalls - 1) / 2) * ((w - 0.16) / stalls);
         const wide = (w - 0.16) / stalls;
-        if (i === 1) m.awning('#2f5f9c', wide - 0.02, d * 0.56, x, 1.06, d * 0.15, 0.13);
+        if (i === 1) m.awning('#5d6a6c', wide - 0.02, d * 0.56, x, 1.06, d * 0.15, 0.13);
         else m.reeds(wide - 0.05, d * 0.52, x, 1.05, d * 0.15, 0.13);
         box('planks', wide - 0.18, 0.05, 0.34, x, 0.42, d * 0.24);
         box('mudbrick', wide - 0.24, 0.34, 0.24, x, 0.08, d * 0.24);
@@ -1039,7 +1318,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       m.post(w * 0.42, 0.08, d * 0.44, 0.62, 0.02);
       box('planks', 0.46, 0.03, 0.035, w * 0.42, 0.68, d * 0.44);
       for (const s of [-1, 1]) m.color('#d08a4c', new THREE.CylinderGeometry(0.09, 0.05, 0.035, 12).translate(w * 0.42 + s * 0.2, 0.46, d * 0.44));
-      for (let i = 0; i < 3; i++) m.color(i % 2 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.16, 10, 8).scale(1, 0.85, 0.85).translate(-w * 0.42 + i * 0.26, 0.2, d * 0.46));
+      for (let i = 0; i < 3; i++) m.color(i % 2 ? '#b89c68' : '#a5895a', new THREE.SphereGeometry(0.16, 10, 8).scale(1, 0.85, 0.85).translate(-w * 0.42 + i * 0.26, 0.2, d * 0.46));
       m.pot(-w * 0.3, -d * 0.3, 0.9, 1.28);
       m.pot(-w * 0.2, -d * 0.25, 0.7, 1.28);
       m.mat(w * 0.2, 1.28, -d * 0.3, 0.5, 0.36);
@@ -1110,7 +1389,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       for (let i = 0; i < 11; i++) {
         const a = i * 2.4;
         const out = i ? 0.14 + (i % 3) * 0.1 : 0;
-        m.color(['#5f7a38', '#7b9448', '#4c6630'][i % 3], new THREE.IcosahedronGeometry(0.2, 1).scale(1, 0.72, 1).translate(tx + Math.cos(a) * out, 1.3 + (i % 4) * 0.12, tz + Math.sin(a) * out));
+        m.put('paint', leafBall(i * 7 + 5, 0.3).translate(tx + Math.cos(a) * out, 1.3 + (i % 4) * 0.12, tz + Math.sin(a) * out));
       }
       m.tub(w * 0.38, d * 0.33, 1.1, 0.36);
       break;
@@ -1139,7 +1418,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       for (let i = 0; i < 8; i++) m.color(i % 2 ? '#dccfae' : '#a8452f', sag(new THREE.BoxGeometry((w - 0.1) / 8, 0.03, d * 0.66, 2, 1, 8).translate((i - 3.5) * ((w - 0.1) / 8), 0, 0), w, d * 0.66, 0.16, 0.012).rotateX(0.12).translate(0, 1.42, -d * 0.2));
       box('planks', 1.1, 0.35, 0.45, -0.75, 0.12, -0.35);
       for (let i = 0; i < 3; i++) m.color(['#d65a3a', '#e3b04a', '#3f8c86'][i], new THREE.CylinderGeometry(0.09, 0.09, 0.4, 8).rotateX(Math.PI / 2).translate(-1.05 + i * 0.28, 0.56, -0.35));
-      for (let i = 0; i < 3; i++) m.color(i === 1 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.23, 10, 8).scale(1, 0.85, 0.9).translate(0.6 + (i % 2) * 0.45, 0.3 + (i === 2 ? 0.3 : 0), -0.6));
+      for (let i = 0; i < 3; i++) m.color(i === 1 ? '#b89c68' : '#a5895a', new THREE.SphereGeometry(0.23, 10, 8).scale(1, 0.85, 0.9).translate(0.6 + (i % 2) * 0.45, 0.3 + (i === 2 ? 0.3 : 0), -0.6));
       for (let i = 0; i < 4; i++) m.pot(-1.45 + i * 0.4, d / 2 - 0.35, 1.05, 0.12);
       // Balance scales: the Harappans were known for their exact stone weights.
       box('planks', 0.05, 0.75, 0.05, 1.05, 0.12, 0.75);
@@ -1160,14 +1439,14 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       break;
     }
     case 'weaver': {
-      workshop(m, w, d, '#e9dcc0');
+      workshop(m, w, d, '#cdbd98');
       // A loom pegged out on the ground, and finished cloth drying on the roof.
       for (const z of [0.12, 0.44]) m.post(-w * 0.02, 0.08, d * z, 0.05, 0.02);
-      for (let i = 0; i < 9; i++) m.colorBox(i % 3 ? '#b8322a' : '#f0e4c8', 0.085, 0.02, d * 0.34, -w * 0.1 + i * 0.087, 0.09, d * 0.28);
+      for (let i = 0; i < 9; i++) m.colorBox(i % 3 ? '#93402f' : '#d8c8a2', 0.085, 0.02, d * 0.34, -w * 0.1 + i * 0.087, 0.09, d * 0.28);
       for (const z of [0.1, 0.46]) m.color('#7b5532', new THREE.CylinderGeometry(0.025, 0.025, 0.95, 6).rotateZ(Math.PI / 2).translate(w * 0.02, 0.11, d * z));
       for (const x of [-0.42, 0.42]) m.post(w * x, 1.16, -d * 0.3, 0.55, 0.022);
       m.color('#a57c50', new THREE.CylinderGeometry(0.012, 0.012, w * 0.84, 4).rotateZ(Math.PI / 2).translate(0, 1.68, -d * 0.3));
-      ['#b8322a', '#2f5f9c', '#e3b04a', '#7a3a5c'].forEach((color, i) => m.colorBox(color, 0.46, 0.42, 0.015, (i - 1.5) * 0.56, 1.26, -d * 0.3));
+      ['#93382b', '#4c5f70', '#bb9148', '#6a3f50'].forEach((color, i) => m.drape(color, 0.46, 0.44, (i - 1.5) * 0.56, 1.69, -d * 0.3));
       for (let i = 0; i < 4; i++) m.color('#f8f4ea', new THREE.IcosahedronGeometry(0.1, 1).translate(-w * 0.4 + (i % 2) * 0.13, 0.13 + (i > 1 ? 0.1 : 0), d * 0.36 + (i % 3) * 0.05));
       break;
     }
@@ -1316,7 +1595,7 @@ export function buildModel(b: Building, materials: Materials, age: Age = 2, join
       // A ladder up to the hatch, and sacks waiting to go in.
       for (const s of [-1, 1]) m.color('#8a6540', new THREE.CylinderGeometry(0.026, 0.026, 1.85, 6).rotateX(-0.2).translate(r * 0.62 + s * 0.15, 1.05, r * 0.86));
       for (let i = 0; i < 7; i++) m.colorBox('#a57c50', 0.32, 0.035, 0.035, r * 0.62, 0.32 + i * 0.23, r * 0.86 + 0.15 - i * 0.047);
-      for (let i = 0; i < 5; i++) m.color(i % 2 ? '#d9c08c' : '#cbb07a', new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.85, 0.85).translate(-r * 0.66 + (i % 3) * 0.32, 0.36 + (i > 2 ? 0.26 : 0), d * 0.44));
+      for (let i = 0; i < 5; i++) m.color(i % 2 ? '#b89c68' : '#a5895a', new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.85, 0.85).translate(-r * 0.66 + (i % 3) * 0.32, 0.36 + (i > 2 ? 0.26 : 0), d * 0.44));
       for (const s of [-1, 1]) m.tub(s * w * 0.42, d * 0.38, 1.1, 0.2);
       m.pot(w * 0.42, d * 0.12, 1.1, 0.2);
       break;

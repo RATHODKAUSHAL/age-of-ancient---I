@@ -1,29 +1,84 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { type NodeKind, NODES } from '../sim/defs';
 import type { ResourceNode } from '../sim/map';
+import { createRng } from '../sim/rng';
 import type { World } from '../sim/world';
 import { DrawnWindow, type Window } from './CameraRig';
 import { makeRoom } from './patches';
 import type { Ground } from './scenery';
 import { photo } from './photoTextures';
-import { bushShapes, type PlantShape, treeShapes } from './plants';
+import { bushShapes, LEAFY_TREES, type PlantShape, treeShapes } from './plants';
 import { cutWood, rock } from './textures';
 
-/** Only big shapes get the finer mesh: there are hundreds of trees on a map. */
-const blob = (r: number, x: number, y: number, z: number, squash = 1) =>
-  new THREE.IcosahedronGeometry(r, r > 0.6 ? 1 : 0).scale(1, squash, 1).translate(x, y, z);
+const blob = (r: number, x: number, y: number, z: number, squash = 1) => new THREE.IcosahedronGeometry(r, 0).scale(1, squash, 1).translate(x, y, z);
+
+/** A boulder: a ball that frost and rivers have split along a few planes, with rounded edges and dark, earthy feet. */
+function boulder(seed: number, r: number, x: number, y: number, z: number, squash = 1, cuts = 13): THREE.BufferGeometry {
+  const rng = createRng(seed);
+  const ball = new THREE.IcosahedronGeometry(1, r > 0.35 ? 4 : 2);
+  ball.deleteAttribute('uv');
+  ball.deleteAttribute('normal');
+  const g = mergeVertices(ball, 0.001);
+  const p = new THREE.Vector3();
+  const planes = Array.from({ length: cuts }, () => new THREE.Vector4(...new THREE.Vector3(rng() - 0.5, (rng() - 0.35) * 0.9, rng() - 0.5).normalize(), 0.68 + rng() * 0.22));
+  const { position } = g.attributes;
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i);
+    for (const { x: nx, y: ny, z: nz, w } of planes) {
+      const over = p.x * nx + p.y * ny + p.z * nz - w;
+      if (over > 0) p.set(p.x - nx * over, p.y - ny * over, p.z - nz * over);
+    }
+    p.multiplyScalar(1 + Math.sin(p.x * 9 + seed) * Math.sin(p.y * 11) * Math.sin(p.z * 8 + seed) * 0.05);
+    position.setXYZ(i, p.x * r + x, p.y * r * squash + y, p.z * r + z);
+  }
+  g.computeVertexNormals();
+  const flat = g.toNonIndexed();
+  const { position: at, normal } = flat.attributes;
+  const uv = new Float32Array(at.count * 2);
+  const color = new Float32Array(at.count * 3);
+  const face = new THREE.Vector3();
+  for (let i = 0; i < at.count; i += 3) {
+    face.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) face.add(p.fromBufferAttribute(normal, i + k));
+    const [ax, ay, az] = [Math.abs(face.x), Math.abs(face.y), Math.abs(face.z)];
+    for (let k = i; k < i + 3; k++) {
+      const [px, py, pz] = [at.getX(k), at.getY(k), at.getZ(k)];
+      uv.set(ay > ax && ay > az ? [px, pz] : ax > az ? [pz, py] : [px, py], k * 2);
+      const light = 0.42 + 0.66 * Math.min(1, Math.max(0, py / 0.34)) * (0.75 + 0.25 * normal.getY(k));
+      color.set([light, light * 0.97, light * 0.92], k * 3);
+    }
+  }
+  flat.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  flat.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  return flat;
+}
+/** Ore shows on a rock in crusts and veins. */
+function seam(material: THREE.MeshLambertMaterial, ore: string, much: number): THREE.MeshLambertMaterial {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uOre = { value: new THREE.Color(ore) };
+    shader.uniforms.uMuch = { value: much };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uOre;\nuniform float uMuch;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float grain = dot(diffuseColor.rgb, vec3(0.6));
+        float crust = sin(vMapUv.x * 5.3 + sin(vMapUv.y * 6.1) * 1.7) * sin(vMapUv.y * 4.7 + sin(vMapUv.x * 7.3) * 1.3) + (grain - 0.4) * 1.6;
+        diffuseColor.rgb = mix(diffuseColor.rgb, uOre * (0.4 + grain * 1.5), smoothstep(1.0 - uMuch, 1.3 - uMuch, crust) * 0.85);`);
+  };
+  material.customProgramCacheKey = () => 'seam';
+  return material;
+}
 
 /** Leaves disappear from a felled tree before the trunk is used up. */
 type Shape = Omit<PlantShape, 'material'> & { material: THREE.Material };
-const surface = (map: THREE.Texture, color = '#ffffff') => new THREE.MeshLambertMaterial({ map, color, flatShading: true });
+const surface = (map: THREE.Texture, color = '#ffffff') => new THREE.MeshLambertMaterial({ map, color, vertexColors: true });
 
 const ROCKS: Record<Exclude<NodeKind, 'tree' | 'bush'>, () => Shape[]> = {
-  stone: () => [{ geometry: mergeGeometries([blob(0.42, 0, 0.17, 0, 0.85), blob(0.28, 0.32, 0.1, 0.2, 0.9), blob(0.2, -0.28, 0.08, 0.26, 0.9)]), material: surface(photo('rock', 1.2) ?? rock(36, 6), '#f0ebe4') }],
-  clay: () => [{ geometry: mergeGeometries([blob(0.5, 0, 0, 0, 0.42), blob(0.3, 0.3, 0.02, 0.25, 0.5), blob(0.24, -0.2, 0.13, -0.12, 0.5)]), material: surface(photo('mud', 1) ?? rock(17, 42), '#d08a68') }],
-  copper: () => [{ geometry: mergeGeometries([blob(0.42, 0, 0.16, 0, 0.8), blob(0.26, 0.28, 0.1, 0.22, 0.9), blob(0.17, -0.14, 0.42, 0.14, 0.7)]), material: surface(rock(28, 14, '#3f9c88')) }],
+  stone: () => [{ geometry: mergeGeometries([boulder(1, 0.46, 0, 0.17, 0, 0.9), boulder(2, 0.3, 0.34, 0.1, 0.2, 0.9), boulder(3, 0.2, -0.3, 0.06, 0.28, 0.9), boulder(4, 0.13, 0.12, 0.03, 0.46)]), material: surface(photo('rock', 1.1) ?? rock(36, 6), '#fff4e2') }],
+  clay: () => [{ geometry: mergeGeometries([boulder(5, 0.54, 0, 0, 0, 0.46, 5), boulder(6, 0.32, 0.3, 0.02, 0.25, 0.55, 5), boulder(7, 0.25, -0.2, 0.13, -0.12, 0.55, 5)]), material: surface(photo('mud', 1) ?? rock(17, 42), '#e08d66') }],
+  copper: () => [{ geometry: mergeGeometries([boulder(8, 0.46, 0, 0.16, 0, 0.86), boulder(9, 0.28, 0.3, 0.1, 0.22, 0.9), boulder(10, 0.19, -0.16, 0.4, 0.12, 0.75), boulder(11, 0.13, -0.36, 0.03, 0.26)]), material: seam(surface(photo('rock', 1.1) ?? rock(28, 14), '#d9b79c'), '#2f8f7c', 0.72) }],
   gold: () => [
-    { geometry: mergeGeometries([blob(0.42, 0, 0.16, 0, 0.85), blob(0.27, 0.3, 0.1, 0.18, 0.9), blob(0.2, -0.24, 0.1, 0.24, 0.9), blob(0.18, -0.08, 0.4, -0.06, 0.8)]), material: surface(rock(30, 16, '#e2a51e')) },
+    { geometry: mergeGeometries([boulder(12, 0.46, 0, 0.16, 0, 0.88), boulder(13, 0.29, 0.31, 0.1, 0.18, 0.9), boulder(14, 0.21, -0.25, 0.1, 0.24, 0.9), boulder(15, 0.19, -0.08, 0.4, -0.06, 0.8)]), material: seam(surface(photo('rock', 1.1) ?? rock(30, 16), '#e6cfae'), '#d9971c', 0.6) },
     {
       // Nuggets that catch the light.
       geometry: mergeGeometries([[0.02, 0.36, 0.3, 0.07], [0.33, 0.3, 0.3, 0.055], [-0.26, 0.24, 0.38, 0.06], [-0.3, 0.32, 0.02, 0.065], [0.1, 0.52, 0.06, 0.06], [-0.14, 0.14, 0.44, 0.045], [0.42, 0.14, 0.36, 0.04]].map(([x, y, z, r]) => blob(r, x, y, z, 0.8))),
@@ -147,6 +202,8 @@ export class NodeView {
           }
           // Crowns are lit by their own colours. Looking up shadows for so many leaves would cost a third of the frame.
           mesh.receiveShadow = !leafy;
+          // Crowns come first, so that the branches and the ground they hide need no paint.
+          if (leafy) mesh.renderOrder = -1;
           mesh.frustumCulled = false;
           this.group.add(mesh);
           return { mesh, leafy: !!leafy };
@@ -159,12 +216,20 @@ export class NodeView {
     this.group.add(this.stumps);
   }
 
+  /** Date palms keep their feet in water: they stand along the rivers, and only here and there on the dry plain. */
+  private sort({ id, x, z }: ResourceNode): number {
+    const { map } = this.world;
+    const chance = map.riverDist[z * map.size + x] < 8 ? 0.62 : 0.08;
+    const palm = ((id * 7919 + x * 31) % 101) / 101 < chance;
+    return palm ? LEAFY_TREES + ((id * 7 + x) % (this.varieties.get('tree')! - LEAFY_TREES)) : (id * 7 + x) % LEAFY_TREES;
+  }
+
   /** The nodes of a square of land. The first time, their places are worked out. */
   private plot(key: number, nodes: readonly ResourceNode[]): Item[] {
     let list = this.plots.get(key);
     if (list) return list;
     list = nodes.map((node) => {
-      const look = `${node.kind}${(node.id * 7 + node.x) % this.varieties.get(node.kind)!}`;
+      const look = `${node.kind}${node.kind === 'tree' ? this.sort(node) : (node.id * 7 + node.x) % this.varieties.get(node.kind)!}`;
       const item: Item = { node, look, shapes: new Float32Array(16 * this.shapes.get(look)!.length), stump: null };
       this.items.set(node.id, item);
       if (node.kind === 'tree' && node.fell <= 0) this.tipped.set(node.id, 1);

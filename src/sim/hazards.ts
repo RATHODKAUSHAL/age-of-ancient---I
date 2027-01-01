@@ -219,6 +219,7 @@ export class Hazards {
   // ---- Food ----------------------------------------------------------------------
 
   private spoil(): void {
+    if (this.world.has('greatGranary')) return;
     const { world, state } = this;
     const { stock } = world;
     const keep = world.court.storage;

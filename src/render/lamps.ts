@@ -43,16 +43,19 @@ export function glow(shader: THREE.WebGLProgramParametersWithUniforms) {
       uniform int uLampCount;`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       #ifdef LAMPS
-      float warm = 0.0;
-      for (int i = 0; i < ${MOST}; i++) {
-        if (i >= uLampCount) break;
-        vec3 way = uLamps[i].xyz - vSpot;
-        float d = length(way);
-        if (d > 3.4) continue;
-        float fade = 1.0 - d / 3.4;
-        warm += uLamps[i].w * fade * fade * (0.35 + 0.65 * max(0.0, dot(vFace, way / max(d, 0.05))));
+      // By day no lamp burns, and nothing is worked out.
+      if (uLampCount > 0) {
+        float warm = 0.0;
+        for (int i = 0; i < ${MOST}; i++) {
+          if (i >= uLampCount) break;
+          vec3 way = uLamps[i].xyz - vSpot;
+          float d = length(way);
+          if (d > 3.4) continue;
+          float fade = 1.0 - d / 3.4;
+          warm += uLamps[i].w * fade * fade * (0.35 + 0.65 * max(0.0, dot(vFace, way / max(d, 0.05))));
+        }
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.56, 0.27) * min(warm, 1.1) * 1.05;
       }
-      totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.56, 0.27) * min(warm, 1.1) * 1.05;
       #endif`);
 }
 

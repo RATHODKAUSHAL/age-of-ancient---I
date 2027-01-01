@@ -29,7 +29,7 @@ import { OFFICES, QUARTER, type Office, type Quarter, QUARTERS } from './sim/cou
 import { courtNote, courtPage, rulePage } from './courtnotes';
 import type { CourtOrder } from './sim/court';
 import type { Gear } from './sim/army';
-import { ANIMALS, type BoatKind, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isLow, isStreet, isWall, PARTNERS, type PartnerName, RESOURCES, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
+import { ANIMALS, type BoatKind, BUILD_MENUS, type BuildMenuName, type BuildingKind, BUILDINGS, FIGHTERS, type FighterKind, isLine, isLow, isWall, PARTNERS, type PartnerName, RESOURCES, CROPS, type GuardKind, type NodeKind, NODES, RECIPES, type Resource, shortOf } from './sim/defs';
 import { droughtAt, hourOf, seasonAt } from './sim/climate';
 import { Governor } from './sim/governor';
 import { Ledger, workplaces } from './sim/ledger';
@@ -43,11 +43,16 @@ import { distanceTo, EVENING, isField, isWorkshop, TICKS_PER_SECOND, type SellRu
 import { CHAPTERS } from './story/chapters';
 import { SITES } from './story/sites';
 import { iconUrl } from './ui/icons';
+import { Contest } from './Contest';
+import { type Contest as Contests, CONTEST_LIST } from './sim/games';
+import { gloryNote, gloryPage } from './glorynotes';
+import type { GloryOrder } from './sim/glory';
+import { Ruins } from './render/Ruins';
 import { KingPlay } from './KingPlay';
 import { TouchPlay } from './TouchPlay';
 import { KING_ID, type KingState } from './sim/king';
 import { Tutorial } from './tutorial';
-import { type BookPage, type CityNote, type MenuPage, preferences, pushHudState, useHud } from './ui/store';
+import { type BookPage, type CityNote, type Feat, type MenuPage, preferences, pushHudState, useHud } from './ui/store';
 
 const TICK = 1 / TICKS_PER_SECOND;
 const DRAG_THRESHOLD = 5;
@@ -168,7 +173,15 @@ export class Game {
   private shadowFrame = 0;
   private shadowRest = 2;
   private lastIdle = 0;
-  private reached: Set<string>;
+  private contest: Contest | null = null;
+  /** What was celebrated already. */
+  private cheered = { goal: -1, great: -1, feat: 0, count: 0 };
+  private ruins: Ruins;
+  /** Seconds for which the people still cheer. */
+  private joy = 0;
+  /** Seconds of slow motion that are left. */
+  private slow = 0;
+  private drumming = 0;
   private caravan: CaravanView;
   /** The village's own carts on their way to trade partners. */
   private carts: CaravanView[];
@@ -212,7 +225,11 @@ export class Game {
     this.world = options.saved ? World.load(options.saved.world) : new World(options.seed, options.villagers, undefined, options.site, options.difficulty);
     this.seenAge = this.world.progress.state.age;
     this.seenWon = this.world.progress.state.won;
-    this.reached = new Set(options.saved?.goals);
+    this.world.goals.start(this.world.site && SITES[this.world.site].objectives.map((o) => ({ ...o, reward: { gold: 15, food: 40 } })), options.saved?.goals);
+    this.cheered.goal = this.world.goals.state.last?.tick ?? -1;
+    this.cheered.feat = this.world.glory.state.feats;
+    const today = new Date();
+    this.world.issue({ type: 'glory', act: 'day', day: Math.floor(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86_400_000) });
     this.rig = new CameraRig(this.world.map.size);
     this.minimap = new MinimapView(this.world, this.rig);
     // An older village keeps growing without being told what it already did.
@@ -282,7 +299,9 @@ export class Game {
       new THREE.MeshBasicMaterial({ color: '#ffe27a', transparent: true, depthTest: false }),
     );
     this.marker.visible = false;
+    this.ruins = new Ruins(this.world, this.ground, this.buildings.materials);
     this.scene.add(
+      this.ruins.group,
       this.sky.group,
       this.oxen.group,
       this.ground.group,
@@ -342,7 +361,7 @@ export class Game {
     this.sky.dayAndNight = choices.dayAndNight;
     this.sky.weather = choices.weather;
     this.applyGraphics(choices.graphics);
-    useHud.setState({ ...choices, auto: null, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null, partnersOpen: false, book: null, overlay: null, wholeMap: false, patrolling: false, quartering: null, office: null, travelling: false });
+    useHud.setState({ ...choices, auto: null, menu: null, chapter: null, told: [...this.told], place: this.world.site ?? 'valley', category: null, partnersOpen: false, book: null, contest: null, gamesOpen: false, games: null, feats: [], overlay: null, wholeMap: false, patrolling: false, quartering: null, office: null, travelling: false });
     useHud.setState({ saving: options.autosave ? 'on' : 'off' });
     this.touch = this.fingers();
     // On a phone held sideways, people would be tiny from the usual height.
@@ -358,6 +377,8 @@ export class Game {
 
   dispose() {
     this.king.letGo();
+    this.ruins.dispose();
+    this.contest?.dispose();
     this.renderer.setAnimationLoop(null);
     this.listeners.abort();
     this.resizer.disconnect();
@@ -404,7 +425,10 @@ export class Game {
       useHud.setState({ book: null, agesOpen: false, partnersOpen: false, category: null, overlay: null });
       this.overlay.show(null);
       this.king.start();
-    } else this.king.stop();
+    } else {
+      this.endContest();
+      this.king.stop();
+    }
     this.ground.veil.low = on;
     this.sound.play('click');
     this.pushHud();
@@ -422,7 +446,7 @@ export class Game {
   /** Everything needed to go on later. */
   private pack(): SavedGame {
     const { x, z } = this.rig.target;
-    return { world: this.world.save(), goals: [...this.reached], camera: { x, z }, story: [...this.told] };
+    return { world: this.world.save(), goals: [...this.world.goals.state.done], camera: { x, z }, story: [...this.told] };
   }
 
   /** Gives the village to the player as a file. */
@@ -740,6 +764,19 @@ export class Game {
     this.haze.open = open;
   }
 
+  /** Raiders were here a moment ago. */
+  private embattled = false;
+  /** Drums from far away, faster the nearer they come. */
+  private beatDrums(dt: number) {
+    const { from, next, raiders } = this.world.raids.state;
+    if (!from || raiders.length || next === null || !dt) return;
+    this.drumming -= dt;
+    if (this.drumming > 0) return;
+    const left = (next - this.world.tick) / TICKS_PER_SECOND;
+    this.drumming = THREE.MathUtils.clamp(left / 12, 0.42, 1.8);
+    this.sound.play('drum', { pan: 0, near: THREE.MathUtils.clamp(1 - left / 45, 0.25, 0.9) });
+  }
+
   private nextCrackle = 0;
 
   private crackle(dt: number) {
@@ -833,8 +870,8 @@ export class Game {
     this.sound.play('click');
   }
 
-  sendGoods(partner: PartnerName, give: Resource, amount: number, get: Resource) {
-    this.world.issue({ type: 'send', partner, give, amount, get });
+  sendGoods(partner: PartnerName, give: Resource, amount: number, get: Resource, bold = false) {
+    this.world.issue({ type: 'send', partner, give, amount, get, bold });
     this.sound.play('coins');
   }
 
@@ -1140,7 +1177,9 @@ export class Game {
     this.last = now;
     const speed = this.held ? 0 : this.speed;
     this.chapterWait -= dt;
-    this.accumulator += dt * speed;
+    // The blow that ends a fight is worth a longer look.
+    this.slow = Math.max(0, this.slow - dt);
+    this.accumulator += dt * speed * (this.slow ? 0.3 : 1);
     while (this.accumulator >= TICK) {
       this.world.step();
       this.ledger.tick();
@@ -1152,21 +1191,27 @@ export class Game {
     }
 
     const alpha = this.accumulator / TICK;
+    const { state: king } = this.world.king;
     // Whatever wants to be read or clicked needs the mouse.
     if (this.held && this.king.gripped) this.king.letGo();
     this.king.update(dt, alpha, speed > 0);
     this.rig.update(dt, this.host.clientWidth, this.host.clientHeight);
     if (!this.king.on) this.goAlong(dt);
+    this.fly(dt);
+    const fighting = this.world.raids.state.raiders.length > 0;
+    if (this.contest && (fighting || king.hurt || !this.king.on)) this.endContest();
+    this.contest?.update(speed ? dt : 0);
+    // The result has a button, which needs the mouse.
+    if (this.contest?.ended && this.king.gripped) this.king.letGo();
     // Nothing moves while the game is paused.
     const moving = speed ? dt : 0;
     const { window } = this.rig;
     this.sky.update(this.world.seconds, dt, moving, this.rig);
     // Raiders at the walls: the lookouts shoot, and the gates are shut.
     const foes = this.world.raids.state.raiders.filter((r) => this.world.fog.knows(r.x, r.z));
-    const { state: king } = this.world.king;
     this.view.steed = king.mounted || !this.world.fog.knows(king.horse.x, king.horse.z) ? null : king.horse;
     this.updateHearth();
-    const own = [this.king.figure(alpha), ...this.people, ...this.royals, ...this.playing, ...this.buildings.watch(foes, moving)];
+    const own = [this.king.figure(alpha), ...this.people, ...this.royals, ...this.playing, ...(this.contest?.figures ?? []), ...this.buildings.watch(foes, moving)];
     this.view.update(own, this.child === null ? this.selected : new Set([this.child]), alpha, moving, this.rig.camera, window);
     this.caravan.update(this.world.caravan, alpha, moving);
     const onLand = this.world.fleet.state.voyages.filter((v) => !v.swims && (v.phase !== 'away' || v.far));
@@ -1195,7 +1240,18 @@ export class Game {
     for (const hit of this.world.king.hits) {
       this.sound.play(hit.fatal ? 'fall' : 'clash', this.placeOf(hit.x, hit.z));
       this.haze.strike(hit.x, hit.z, 'soil', 0.5);
+      if (hit.fatal && this.king.on && !fighting && this.embattled) this.slow = 0.9;
     }
+    if (this.embattled && !fighting) {
+      this.sound.play('clap');
+      this.joy = 12;
+    }
+    if (this.contest?.won) this.joy = 3;
+    this.joy = Math.max(0, this.joy - moving);
+    this.view.cheering = this.joy > 0;
+    this.ruins.update();
+    this.embattled = fighting;
+    this.beatDrums(moving);
     this.world.king.hits.length = 0;
     this.shotView.update(this.world.raids.shots, dt);
     this.nodes.update(moving, window);
@@ -1308,7 +1364,8 @@ export class Game {
     const { clientWidth: width, clientHeight: height } = this.host;
     const half = bar.offsetWidth / 2 + 8;
     const x = THREE.MathUtils.clamp(((at.x + 1) / 2) * width, half, Math.max(half, width - half));
-    const y = THREE.MathUtils.clamp(((1 - at.y) / 2) * height, bar.offsetHeight + 50, height - 8);
+    // On a small screen the goods lie in a row below the head.
+    const y = THREE.MathUtils.clamp(((1 - at.y) / 2) * height, bar.offsetHeight + (useHud.getState().small ? 96 : 50), height - 8);
     bar.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     bar.style.visibility = 'visible';
   }
@@ -1405,6 +1462,7 @@ export class Game {
     if (this.tutorial.update({ world, selectedVillagers: workers, looked: this.looked, agesOpen: useHud.getState().agesOpen })) this.sound.play('good');
     if (useHud.getState().patrolling && !units.some((u) => u.kind !== 'villager')) useHud.setState({ patrolling: false });
     this.listen();
+    this.rejoice();
     this.tellMoment();
     this.tellStory();
     const { progress } = world;
@@ -1465,6 +1523,11 @@ export class Game {
       placing: this.placing,
       notices: world.notices.slice(-4),
       goals: this.goals(),
+      glory: gloryNote(world),
+      gloryPage: useHud.getState().book === 'glory' || useHud.getState().book === 'seals' ? gloryPage(world) : null,
+      goalsDone: world.goals.state.done.length,
+      goalsAll: world.goals.total,
+      games: world.games.state.open && { seconds: Math.max(0, Math.ceil((world.games.state.open.until - world.tick) / TICKS_PER_SECOND)), played: [...world.games.state.open.played], left: CONTEST_LIST.length - world.games.state.open.played.length, best: { ...world.games.state.best } },
       enemy: this.enemy ? { name: world.rivals.nameOf(this.enemy.from), men: this.enemy.men } : null,
       ...this.bookPage(),
       fleet: {
@@ -1513,42 +1576,104 @@ export class Game {
     }
   }
 
+  /** What the village reached since the last look is worth a moment of joy. */
+  private rejoice() {
+    const { last } = this.world.goals.state;
+    if (last && last.tick !== this.cheered.goal) {
+      this.cheered.goal = last.tick;
+      this.celebrate({ glyph: 'trophy', title: 'Goal reached', text: last.text, reward: last.reward });
+    }
+    const great = this.world.great.last;
+    if (great && great.tick !== this.cheered.great) {
+      this.cheered.great = great.tick;
+      this.celebrate({ glyph: 'hall', title: 'A great work is finished', text: BUILDINGS[great.kind].name });
+      this.sound.play('horn');
+      this.joy = 14;
+      if (!this.king.on && !this.placing && !this.governor) this.flyTo(great);
+    }
+    const { last: feat, feats } = this.world.glory.state;
+    if (feat && feats !== this.cheered.feat) {
+      this.cheered.feat = feats;
+      this.celebrate({ glyph: feat.glyph, title: feat.title, text: feat.text, reward: feat.reward });
+    }
+  }
+
+  /** An order that brings fame: a challenge, a gift, or a walk in disguise. */
+  glory(order: GloryOrder) {
+    this.world.issue({ type: 'glory', ...order });
+    this.sound.play('click');
+  }
+
+  private celebrate(feat: Omit<Feat, 'id'>) {
+    this.sound.play('good');
+    this.sound.play('clap');
+    useHud.setState((s) => ({ feats: [...s.feats, { ...feat, id: ++this.cheered.count }].slice(-3) }));
+  }
+
+  /** The camera glides to a place, until the player moves it. */
+  private flight: { x: number; z: number; t: number; at: { x: number; z: number } } | null = null;
+  private flyTo({ x, z }: { x: number; z: number }) {
+    this.following = null;
+    this.flight = { x, z, t: 0, at: { x: this.rig.target.x, z: this.rig.target.z } };
+  }
+
+  private fly(dt: number) {
+    const f = this.flight;
+    if (!f) return;
+    const { target } = this.rig;
+    if (this.king.on || Math.hypot(target.x - f.at.x, target.z - f.at.z) > 0.01 || Math.hypot(f.x - target.x, f.z - target.z) < 0.15) {
+      this.flight = null;
+      return;
+    }
+    const k = 1 - Math.exp(-dt * 2.6);
+    this.rig.lookAt(target.x + (f.x - target.x) * k, target.z + (f.z - target.z) * k);
+    f.at = { x: target.x, z: target.z };
+  }
+
+  // ---- Festival games ------------------------------------------------------------------
+
+  openGames(open: boolean) {
+    if (open) {
+      this.stopPlacing();
+      this.king.letGo();
+    }
+    useHud.setState({ gamesOpen: open, ...(open && { book: null, agesOpen: false, partnersOpen: false }) });
+    this.sound.play('click');
+  }
+
+  startContest(kind: Contests) {
+    const { open } = this.world.games.state;
+    if (!open || open.played.includes(kind) || this.contest) return;
+    useHud.setState({ gamesOpen: false });
+    if (!this.king.on) this.playKing(true);
+    else this.king.grip();
+    const contest = new Contest(kind, { world: this.world, rig: this.rig, ground: this.ground, sound: this.sound, materials: this.buildings.materials });
+    if (!contest.fits) {
+      contest.dispose();
+      this.world.notify('There is no way around the village that is wide enough for a race.', 'info');
+      return;
+    }
+    this.contest = this.king.contest = contest;
+    this.king.release();
+    this.scene.add(contest.group);
+    if (this.speed !== 1) this.setSpeed(1);
+  }
+
+  /** The mark and the field of the wrestlers, for the page. */
+  get grip() {
+    return this.contest?.bar;
+  }
+
+  /** Back to the village, with the prize or without. */
+  endContest() {
+    this.contest?.dispose();
+    this.contest = this.king.contest = null;
+    this.pushHud();
+  }
+
+  /** The chain of goals, or those of a historic place first. */
   private goals() {
-    const { world } = this;
-    const all = [...world.buildings.values()];
-    const goal = (text: string, now: number | boolean, need = 1) => {
-      const have = Math.min(need, Math.floor(Number(now)));
-      if (have >= need) this.reached.add(text);
-      return { text, done: this.reached.has(text), have, need };
-    };
-    if (world.site) return SITES[world.site].objectives.map((o) => goal(o.text, o.have(world), o.need));
-    return [
-      goal('Plant a farm by the river', world.has('farm')),
-      goal('Stack 30 bricks', world.stock.bricks, 30),
-      goal('Grow to 12 villagers', world.units.length, 12),
-      goal('Dig 10 tiles of canal', all.filter((b) => b.kind === 'canal' && b.progress >= 1).length, 10),
-      goal('Raise 3 mud-brick houses', all.filter((b) => b.kind === 'house' && b.level >= 2).length, 3),
-      goal('Fire 10 pots', world.stock.pottery, 10),
-      goal('Make 3 trades', world.trades, 3),
-      goal('Become a town', world.progress.state.age >= 2),
-      goal('Send your first ship or cart to a trade partner', world.fleet.voyages, 1),
-      goal('Reach 75% happiness with 15 people', world.units.length >= 15 && world.city.state.happiness, 75),
-      goal('Answer 3 requests from afar', world.city.state.answered, 3),
-      goal('Learn 3 new things', world.progress.state.known.length, 3),
-      goal('Lay 20 tiles of street', all.filter((b) => isStreet(b.kind) && b.progress >= 1).length, 20),
-      goal('Weave 10 cloth', world.stock.cloth, 10),
-      goal('Trade with 3 partners', Object.keys(world.fleet.state.trust).length, 3),
-      goal('Raise a courtyard house', all.some((b) => b.level === 3)),
-      goal('Become a city', world.progress.state.age >= 3),
-      goal('Train 4 soldiers', world.units.filter((u) => u.kind !== 'villager').length, 4),
-      goal('Beat a raid without losing goods', world.raids.state.beaten, 1),
-      goal('Build the Great Bath', world.has('greatBath')),
-      goal('Build a palace', world.has('palace')),
-      goal('Give out 5 offices at the court', Object.keys(world.court.state.offices).length, 5),
-      goal('Hold a feast', world.court.state.feasts, 1),
-      goal('Set up an army camp', world.has('camp')),
-      goal('Win: a great, rich and happy city', world.progress.state.won !== null),
-    ];
+    return this.world.goals.open.map((g) => ({ ...g, done: false }));
   }
 
   private resize() {
@@ -1566,6 +1691,8 @@ export class Game {
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
     canvas.addEventListener('pointerdown', (e) => {
+      // A touch on the map puts away what lies open over it on a small screen.
+      if (useHud.getState().sheet) useHud.setState({ sheet: null });
       if (this.king.gripped) {
         this.king.press(e.button);
         return;
@@ -1709,6 +1836,14 @@ export class Game {
           this.startPatrol(false);
           return;
         }
+        if (this.contest) {
+          this.endContest();
+          return;
+        }
+        if (useHud.getState().gamesOpen) {
+          this.openGames(false);
+          return;
+        }
         if (useHud.getState().book) {
           this.openBook(null);
           return;
@@ -1739,7 +1874,13 @@ export class Game {
 
   private fingers(): TouchPlay {
     return new TouchPlay({
-      rig: this.rig,
+      rig: {
+        drag: (right, down, height) => {
+          this.king.looked();
+          this.rig.drag(right, down, height);
+        },
+        pinch: (...change) => this.rig.pinch(...change),
+      },
       size: () => ({ width: this.host.clientWidth, height: this.host.clientHeight }),
       hold: (p) => {
         if (useHud.getState().boxing) return 'box';
@@ -1780,6 +1921,8 @@ export class Game {
     const { quartering, patrolling } = useHud.getState();
     if (quartering) this.quarterAt(p);
     else if (patrolling) this.patrolTo(p);
+    // In a fight a thumb often lands beside its button. What he stands before has a button of its own.
+    else if (this.king.on && useHud.getState().small && !this.placing && !this.selected.size) return;
     else if (this.placing) {
       this.pointer = p;
       if (isLine(this.placing)) this.placeWall(false);

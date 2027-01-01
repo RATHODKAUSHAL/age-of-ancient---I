@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import type { Game } from '../../Game';
 import { AGES, HOUSE_AGE } from '../../sim/ages';
 import {
-  BOATS, type BoatKind, BUILDINGS, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, type FighterKind, GUARD_KINDS, GUARDS, HERD, HOMES, type HouseLevel, HOUSES, RECIPES, RESOURCE_NAMES, RESOURCES, shortOf, VILLAGER,
+  BOATS, type BoatKind, BUILDINGS, COPPER_TOOLS, CROPS, type Cost, FIGHTERS, type FighterKind, GUARD_KINDS, GREAT, GUARDS, HERD, HOMES, type HouseLevel, HOUSES, RECIPES, RESOURCE_NAMES, RESOURCES, shortOf, VILLAGER,
 } from '../../sim/defs';
 import type { PersonCard, Relative } from '../../persons';
 import { ILLNESSES } from '../../sim/people';
+import { isGreat } from '../../sim/great';
 import { slotsOf } from '../../sim/world';
 import { GEAR_LIST, isBarracks } from '../../sim/army';
 import { Glyph, type GlyphName } from '../Glyph';
@@ -157,7 +158,7 @@ function describe({ building: b, workers, floodZone, dry, boats, waterFlow, men 
 }
 
 function BuildingDetails({ game, info }: { game: Game; info: BuildingInfo }) {
-  const { people, housing, copperTools, caravan, age, guards, gear, court } = useHudFields('people', 'housing', 'copperTools', 'caravan', 'age', 'guards', 'gear', 'court');
+  const { people, housing, copperTools, caravan, age, guards, gear, court, stock } = useHudFields('people', 'housing', 'copperTools', 'caravan', 'age', 'guards', 'gear', 'court', 'stock');
   const { building: b, hasWater, boats } = info;
   const ready = b.progress >= 1;
   const level = (b.level + 1) as HouseLevel;
@@ -167,6 +168,13 @@ function BuildingDetails({ game, info }: { game: Game; info: BuildingInfo }) {
   if (ready && b.kind === 'tradingYard') {
     notes.push(caravan ? `${caravan.name} ${{ coming: 'are on their way.', trading: `trade for ${caravan.secondsLeft}s more.`, leaving: 'are heading home.' }[caravan.phase]}` : 'Waiting for the next caravan.');
   }
+  if (isGreat(b.kind)) {
+    const { stages } = GREAT[b.kind];
+    const paid = b.paid ?? 1;
+    if (!ready) facts.push(['hammer', `Stage ${paid} of ${stages.length}`, stages[paid - 1].name]);
+    if (!ready) notes.push(b.waits ? 'The builders wait for the goods for the next stage.' : GREAT[b.kind].power);
+  }
+  const stage = !ready && isGreat(b.kind) ? GREAT[b.kind].stages[b.paid ?? 1] : undefined;
   if (next && early) notes.push(`${next.name}: needs the age ${AGES[HOUSE_AGE[level]].name}.`);
   else if (next && !hasWater) notes.push(`${next.name}: needs a well nearby.`);
   return (
@@ -174,6 +182,7 @@ function BuildingDetails({ game, info }: { game: Game; info: BuildingInfo }) {
       <img className="picture" src={game.thumbnails[b.kind]} alt="" />
       <p className="muted">{notes.join(' ') || BUILDINGS[b.kind].about}</p>
       {facts.map(([glyph, name, value]) => <p key={name} className="line"><Glyph name={glyph} /><span>{name}</span><b>{value}</b></p>)}
+      {stage && <p className="line stage"><Glyph name="arrow" /><span>Next: {stage.name.toLowerCase()}</span><Price cost={stage.cost} short={missing(stock, stage.cost)} /></p>}
       <div className="actions">
         {ready && b.kind === 'center' && !copperTools && <Action glyph="tools" onClick={() => game.makeTools()} cost={COPPER_TOOLS.cost}>Copper tools</Action>}
         {ready && b.kind === 'tradingYard' && caravan?.phase === 'trading' && <Offers game={game} />}

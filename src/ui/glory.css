@@ -1,0 +1,52 @@
+/* Titles, challenges, ways to win, and the album of old seals. */
+.glory-page { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.glory-page h3 { margin: 12px 0 6px; }
+.glory-page h3:first-child { margin-top: 0; }
+.glory-page .box { padding: 8px 11px; margin-bottom: 8px; background: rgb(0 0 0 / 0.22); border: 1px solid rgb(176 133 63 / 0.4); border-radius: 8px; }
+.glory-page .box p { margin: 3px 0; }
+.glory-page .box.won { border-color: var(--gold); background: rgb(217 169 74 / 0.13); }
+.glory-page .far { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-variant-numeric: tabular-nums; }
+.glory-page .far .bar { grid-column: 1 / -1; height: 6px; }
+.glory-page .gift, .glory-page .ruin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.glory-page .gift button, .glory-page .ruin button { margin-left: auto; }
+.glory-page .ruin small { display: block; }
+.glory-page .offer { display: block; width: 100%; margin-top: 5px; text-align: left; white-space: normal; }
+.titles { margin: 0; padding: 0; list-style: none; }
+.titles li { display: flex; align-items: center; gap: 9px; padding: 5px 4px; border-bottom: 1px solid rgb(176 133 63 / 0.25); }
+.titles li:not(.done) { opacity: 0.72; }
+.titles .glyph { flex: none; width: 21px; height: 21px; }
+.titles .done .glyph { color: var(--gold); }
+.titles span { flex: 1; }
+.titles b { display: block; }
+.titles b::first-letter { text-transform: uppercase; }
+.titles small { color: var(--muted); }
+.titles em { font-style: normal; font-variant-numeric: tabular-nums; }
+
+.album { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 8px; margin: 10px 0; }
+.album > * { aspect-ratio: 48 / 56; padding: 0; border-radius: 6px; overflow: hidden; }
+.album .empty { display: grid; place-items: center; color: var(--muted); font-size: 20px; opacity: 0.45; border: 1px dashed var(--line); }
+.album button { border-color: #6d5a3a; }
+.album button[aria-pressed='true'] { outline: 2px solid var(--gold); }
+.stamp { display: block; width: 100%; height: 100%; background: radial-gradient(circle at 32% 22%, #e9dcbc, #c7b288 62%, #97815a); box-shadow: inset 0 0 9px rgb(70 45 15 / 0.75); }
+.stamp svg { display: block; width: 100%; height: 100%; }
+/* Cut into the stone: a dark groove with light on its lower edge. */
+.stamp path { fill: none; stroke: #573d1f; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0.5px 0.9px 0 rgb(255 246 216 / 0.85)); }
+.stamp .signs { stroke-width: 1.5; }
+.seal-note { min-height: 74px; padding: 9px 13px; background: rgb(0 0 0 / 0.25); border-left: 3px solid var(--gold); border-radius: 6px; }
+.seal-note p { margin: 3px 0 0; }
+
+/* Ten pages fit in one row, and nothing covers the button to close them. */
+.hud:not(.phone) > .window.city-book { z-index: 6; width: min(1060px, calc(100vw - 40px)); }
+.hud:not(.phone) .city-book .tabs { flex-wrap: nowrap; gap: 4px; }
+.hud:not(.phone) .city-book .tabs button { padding: 3px 8px 3px 5px; gap: 4px; font-size: 14px; white-space: nowrap; }
+.hud:not(.phone) .city-book .tabs .glyph { width: 20px; height: 20px; }
+@media (max-width: 1080px) { .hud:not(.phone) .city-book .tabs { flex-wrap: wrap; } }
+
+.news-note { padding: 6px 10px; border-left: 3px solid var(--gold); background: rgb(217 169 74 / 0.12); }
+.bold-way { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; cursor: pointer; }
+.bold-way input { width: 18px; height: 18px; accent-color: #d9a94a; }
+.words { position: fixed; left: 50%; bottom: 250px; transform: translateX(-50%); z-index: 2; max-width: min(460px, calc(100vw - 24px)); margin: 0; padding: 11px 17px; font: 17px/1.4 var(--serif); animation: rise 0.25s ease-out; }
+.words b { display: block; color: var(--gold); }
+.phone .words { bottom: calc(300px + var(--safe-bottom)); font-size: 15px; }
+@media (max-width: 760px) { .glory-page { grid-template-columns: 1fr; gap: 6px; } .album { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; } }
+@media (orientation: landscape) { .phone .words { bottom: 70px; } }

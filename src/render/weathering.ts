@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createRng } from '../sim/rng';
-import { glow } from './lamps';
+import { glow, lamplit } from './lamps';
 
 let decay: THREE.Texture | null = null;
 /** Red: cracks. Green: where the plaster is loose. Blue: how unevenly soot settles. */
@@ -53,7 +53,8 @@ function wear(): THREE.Texture {
   for (let i = 0; i < 15; i++) crack(rng() * side, rng() * side, rng() * Math.PI * 2, 9 + rng() * 15, 1.4 + rng() * 1.5);
   const t = new THREE.CanvasTexture(canvas);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
+  // Broad stains need no sharper look-up, and this one is on every wall.
+  t.anisotropy = 1;
   return t;
 }
 
@@ -104,23 +105,26 @@ export function weather(material: THREE.MeshLambertMaterial, soil = '#8a6240', [
         float grain = dot(diffuseColor.rgb, vec3(0.4));
         diffuseColor.rgb *= vShade;
         #ifdef STREAKS
-          float streak = texture2D(map, vec2(vMapUv.x * 0.9 + 0.31, vMapUv.y * 0.06)).g;
-          diffuseColor.rgb *= 1.0 - vWall * 0.38 * smoothstep(0.55, 0.12, streak);
           if (uWorn.x > 0.0) {
             // In steps of land, not of the picture, and different for every house.
             vec2 there = vMapUv * uWorn.z;
             vec3 old = texture2D(uDecay, there * 0.42 + vShade.zy * 9.0).rgb;
-            float off = smoothstep(0.5, 0.56, old.g) * uWorn.y * vWall;
-            // Where the coat has come off, the courses of mud brick show.
-            float row = vFoot * 10.5;
-            vec2 joint = abs(fract(vec2(there.x * 4.6 + 0.5 * floor(row), row)) - 0.5);
-            float gap = max(smoothstep(0.43, 0.48, joint.x), smoothstep(0.36, 0.44, joint.y));
-            vec3 clay = vec3(0.4, 0.25, 0.155) * (0.6 + grain * 0.75) * (1.0 - gap * 0.45);
-            diffuseColor.rgb = mix(diffuseColor.rgb, clay, off);
-            diffuseColor.rgb *= 1.0 - 0.4 * smoothstep(0.44, 0.5, old.g) * (1.0 - smoothstep(0.5, 0.56, old.g)) * uWorn.y * vWall;
+            float off = 0.0;
+            if (uWorn.y > 0.0 && vWall > 0.5) {
+              off = smoothstep(0.5, 0.56, old.g) * uWorn.y;
+              // Where the coat has come off, the courses of mud brick show.
+              float row = vFoot * 10.5;
+              vec2 joint = abs(fract(vec2(there.x * 4.6 + 0.5 * floor(row), row)) - 0.5);
+              float gap = max(smoothstep(0.43, 0.48, joint.x), smoothstep(0.36, 0.44, joint.y));
+              vec3 clay = vec3(0.4, 0.25, 0.155) * (0.6 + grain * 0.75) * (1.0 - gap * 0.45);
+              diffuseColor.rgb = mix(diffuseColor.rgb, clay, off);
+              diffuseColor.rgb *= 1.0 - 0.4 * smoothstep(0.44, 0.5, old.g) * (1.0 - smoothstep(0.5, 0.56, old.g)) * uWorn.y;
+            }
             diffuseColor.rgb *= 1.0 - 0.62 * old.r * uWorn.x * (1.0 - off);
             float black = clamp(vSoot * (0.75 + old.b * 0.9), 0.0, 1.0);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.026, 0.02), black * black * 0.8);
+            // Sun and rain have changed the colour in broad patches.
+            diffuseColor.rgb *= mix(vec3(0.86, 0.83, 0.8), vec3(1.2, 1.17, 1.1), smoothstep(0.2, 0.75, old.b * 0.5 + old.g * 0.5));
           }
         #endif
         float mud = (1.0 - smoothstep(0.04, 0.24 + grain * 0.55, vFoot)) * step(0.5, vWall);
@@ -128,5 +132,27 @@ export function weather(material: THREE.MeshLambertMaterial, soil = '#8a6240', [
         // Little light gets down to where the wall meets the ground.
         diffuseColor.rgb *= 1.0 - 0.42 * vWall * pow(1.0 - clamp(vFoot / 0.5, 0.0, 1.0), 2.0);`);
   };
+  return material;
+}
+
+/** Roofs of straw and boards: bleached on one spot, grey and dark with old rain on the next. */
+export function sunworn(material: THREE.MeshLambertMaterial, deep = 1): THREE.MeshLambertMaterial {
+  lamplit(material);
+  material.onBeforeCompile = (shader) => {
+    glow(shader);
+    shader.uniforms.uDecay = { value: (decay ??= wear()) };
+    shader.uniforms.uDeep = { value: deep };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDecay;\nuniform float uDeep;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float grain = dot(diffuseColor.rgb, vec3(0.4));
+        diffuseColor.rgb *= 0.62 + grain * 0.95;
+        #ifdef LAMPS
+          vec3 old = texture2D(uDecay, vSpot.xz * 0.21 + vSpot.y * 0.13).rgb;
+          float wet = smoothstep(0.62, 0.22, old.g * 0.6 + old.b * 0.4) * uDeep;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(grain) * vec3(0.62, 0.53, 0.42), wet * 0.62);
+        #endif`);
+  };
+  material.customProgramCacheKey = () => 'sunworn';
   return material;
 }

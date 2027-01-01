@@ -134,7 +134,7 @@ const LOADS: Record<Resource, { shape: () => THREE.BufferGeometry; map?: () => T
 };
 
 /** What the view needs to know about a person: villagers, soldiers and raiders alike. */
-type Figure = Walker & Pick<Unit, 'id' | 'hp' | 'working' | 'focus' | 'carry'> & {
+export type Figure = Walker & Pick<Unit, 'id' | 'hp' | 'working' | 'focus' | 'carry'> & {
   kind: FighterKind;
   task?: Task;
   ploughing?: boolean;
@@ -163,6 +163,8 @@ type Figure = Walker & Pick<Unit, 'id' | 'hp' | 'working' | 'focus' | 'carry'> &
   /** Of the house of the king. */
   royal?: boolean;
   woman?: boolean;
+  /** Wrestles with bare hands. */
+  grapples?: boolean;
 };
 
 /** Half the villagers are women. It only changes how they look. */
@@ -173,7 +175,7 @@ const isRaider = (u: Figure) => u.kind === 'bandit' || u.kind === 'bowman' || u.
 const isArmed = (u: Figure) => u.kind !== 'villager';
 const isKing = (u: Figure) => u.kind === 'king';
 const rides = (u: Figure) => u.kind === 'horseman' || !!u.mounted;
-const hasShield = (u: Figure) => (isKing(u) && u.weapon !== 'bow') || u.kind === 'swordsman' || u.kind === 'spearman' || u.kind === 'horseman';
+const hasShield = (u: Figure) => !u.grapples && ((isKing(u) && u.weapon !== 'bow') || u.kind === 'swordsman' || u.kind === 'spearman' || u.kind === 'horseman');
 const isGuard = (u: Figure) => isArmed(u) && !isRaider(u) && !isKing(u);
 const isVeiled = (u: Figure) => isWoman(u) && u.years === undefined && (u.id % 6 === 0 || !!u.office || !!u.royal);
 /** Whoever holds an office wears its colour. */
@@ -290,7 +292,7 @@ const ARMS: Partial<Record<FighterKind, ToolKind>> = {
 
 const DEEDS: Partial<Record<FighterKind, Deed>> = { swordsman: 'slash', spearman: 'stab', horseman: 'slash', archer: 'shoot', slinger: 'sling', bandit: 'slash', bowman: 'shoot', brute: 'smash' };
 const KING_ARMS: Record<KingWeapon, readonly [ToolKind, Deed]> = { sword: ['sword', 'slash'], spear: ['spear', 'stab'], bow: ['bow', 'shoot'], mace: ['club', 'smash'] };
-const armOf = (u: Figure) => (u.weapon ? KING_ARMS[u.weapon][0] : ARMS[u.kind]);
+const armOf = (u: Figure) => (u.grapples ? undefined : u.weapon ? KING_ARMS[u.weapon][0] : ARMS[u.kind]);
 const GATHER = { tree: 'chop', stone: 'pick', copper: 'pick', gold: 'pick', clay: 'dig', bush: 'gather' } as const;
 /** What each piece of work needs in the right hand, and in the left. */
 const NEEDS: Partial<Record<Deed, readonly [ToolKind | null, (ToolKind | null)?]>> = {
@@ -299,6 +301,7 @@ const NEEDS: Partial<Record<Deed, readonly [ToolKind | null, (ToolKind | null)?]
 };
 /** What work somebody is on, whether they are at it already or still on their way. */
 function deedOf(u: Figure, stage?: string, place?: BuildingKind, feast?: string): Deed | null {
+  if (u.grapples) return 'grapple';
   const own = u.weapon ? KING_ARMS[u.weapon][1] : DEEDS[u.kind];
   if (own) return own;
   if (!u.task || u.dropId != null || u.ploughing) return null;
@@ -431,6 +434,8 @@ export class UnitView {
   private props = new Map<Deed | 'wheel' | 'dice', THREE.InstancedMesh>();
   /** Which feast is held. */
   feast: string | undefined;
+  /** A raid was beaten or a great work finished: whoever has nothing to do dances for joy. */
+  cheering = false;
   private mover: Mover = { id: 0, kind: 'villager', woman: false, old: false, carry: null, ploughing: false, deed: null, tool: null, shield: false, mounted: false, guard: 0, run: 0 };
   private parts: Part[] = [];
   private horses: { rig: Rig; beast: Beast; meshes: THREE.InstancedMesh[] } | null = null;
@@ -580,7 +585,7 @@ export class UnitView {
       look.z = z;
       look.y = this.ground.footingAt(x, z) + (u.lift ?? 0);
       const id = u.task && 'id' in u.task ? u.task.id : -1;
-      const deed = deedOf(u, u.task?.type === 'farm' ? this.stageOf?.(id) : undefined, u.task?.type === 'craft' ? this.placeOf?.(id) : undefined, this.feast);
+      const deed = this.cheers(u) ? (u.id % 3 ? 'clap' : 'dance') : deedOf(u, u.task?.type === 'farm' ? this.stageOf?.(id) : undefined, u.task?.type === 'craft' ? this.placeOf?.(id) : undefined, this.feast);
       // Nobody changes tools in the middle of a stroke.
       if (deed !== look.deed && (look.labour < 0.15 || !deed || !look.deed || HOW[deed].low !== HOW[look.deed].low)) look.deed = deed;
       this.live(u, look, moved, dt);
@@ -679,7 +684,7 @@ export class UnitView {
       if (look.blow < BLOW.lands && p >= BLOW.lands) this.onStroke?.(u, armOf(u) ?? null);
       look.blow = p;
     } else look.blow = 0;
-    const busy = (u.working && !walking) || striking;
+    const busy = (u.working && !walking) || striking || (!walking && this.cheers(u));
     const met = !walking && !busy ? this.met.get(u.id) : undefined;
     look.still = walking || busy ? 0 : look.still + dt;
     // First a drink, if there is a well; then a talk; later they sit down.
@@ -714,6 +719,10 @@ export class UnitView {
       h.run = look.effort * trots;
       h.graze += ((!walking && !u.working && Math.sin(h.time * 0.2 + u.id) > 0.55 ? 0.8 : 0) - h.graze) * (1 - Math.exp(-dt * 2));
     }
+  }
+
+  private cheers(u: Figure): boolean {
+    return this.cheering && u.task?.type === 'idle' && !u.path.length && !u.carry;
   }
 
   /** What is in the right hand and in the left. */

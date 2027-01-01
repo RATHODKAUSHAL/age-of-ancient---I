@@ -10,7 +10,7 @@ export type Deed =
   | 'chop' | 'pick' | 'dig' | 'hoe' | 'hammer' | 'lay' | 'reap' | 'gather' | 'sow'
   | 'stab' | 'slash' | 'smash' | 'shoot' | 'sling'
   | 'throw' | 'weave' | 'drill' | 'saw' | 'forge' | 'carve' | 'mould' | 'milk' | 'grind' | 'gut' | 'churn'
-  | 'dip' | 'pour' | 'dance' | 'clap' | 'drum' | 'lamp';
+  | 'dip' | 'pour' | 'dance' | 'clap' | 'drum' | 'lamp' | 'grapple';
 
 interface How {
   /** Strokes in a second. */
@@ -26,7 +26,7 @@ export const HOW: Record<Deed, How> = {
   stab: { pace: 0.95 }, slash: { pace: 1, heavy: true }, smash: { pace: 0.75, heavy: true }, shoot: { pace: 0.75 }, sling: { pace: 1.1 },
   throw: { pace: 0.5, low: true }, weave: { pace: 0.75, low: true }, drill: { pace: 1.5, low: true }, saw: { pace: 1.1, low: true }, forge: { pace: 1, low: true, heavy: true }, carve: { pace: 2, low: true },
   mould: { pace: 0.55, low: true, heavy: true }, milk: { pace: 1.2, low: true }, grind: { pace: 0.8, low: true }, gut: { pace: 0.9, low: true }, churn: { pace: 0.85, low: true },
-  dip: { pace: 0.8 }, pour: { pace: 1.1 }, dance: { pace: 0.75 }, clap: { pace: 1.5 }, drum: { pace: 1.5 }, lamp: { pace: 0.25 },
+  dip: { pace: 0.8 }, pour: { pace: 1.1 }, dance: { pace: 0.75 }, clap: { pace: 1.5 }, drum: { pace: 1.5 }, lamp: { pace: 0.25 }, grapple: { pace: 0.55 },
 };
 /** The craft of each workshop. */
 export const CRAFTS: Partial<Record<BuildingKind, Deed>> = {
@@ -573,6 +573,15 @@ export class Poser {
         for (const k of [0, 1]) this.hold(k, (k ? 1 : -1) * 0.09, 0.42, 0.27 + (k ? wave : -wave) * 0.08, 0, 0.1, 1, k ? 1 : -1, 0, -0.3);
         this.back = 0.16;
         this.turn = wave * 0.14;
+        return true;
+      case 'grapple':
+        // Bent low, hands on the shoulders of the other, pushing with the whole weight.
+        for (const k of [0, 1]) this.hold(k, (k ? 1 : -1) * 0.13, 0.74 + (k ? wave : -wave) * 0.05, 0.4 + wave * 0.03, k ? -0.5 : 0.5, 0.25, 0.8, k ? 1 : -1, -0.3, -0.2);
+        this.grips = [0.7, 0.7];
+        this.back = 0.5 + wave * 0.07;
+        this.turn = turn * 0.16;
+        this.sink = 0.08;
+        this.sway = 0.05 + wave * 0.03;
         return true;
       case 'dip':
         // Down to the water with the jar, and up again.
